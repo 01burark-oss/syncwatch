@@ -248,6 +248,9 @@ function onMessage(m) {
     case "pos":
       if (typeof onPos === "function") onPos(m);
       break;
+    case "link":
+      if (typeof onLinkMessage === "function") onLinkMessage(m);
+      break;
     case "presence":
       members = m.members || [];
       renderPeople();
@@ -313,7 +316,9 @@ function applyState(force) {
   if (!state.playing && !video.paused) doPause();
 
   const diff = video.currentTime - target;
-  if (Math.abs(diff) > HARD_SYNC || (!state.playing && Math.abs(diff) > 0.05)) {
+  // YouTube konumu kare kare değil yaklaşık bildirir; durmuşken boşuna sarmasın.
+  const pauseTol = typeof linkMode !== "undefined" && linkMode === "youtube" ? 0.4 : 0.05;
+  if (Math.abs(diff) > HARD_SYNC || (!state.playing && Math.abs(diff) > pauseTol)) {
     doSeek(target);
     video.playbackRate = 1;
   } else if (state.playing && Math.abs(diff) > SOFT_SYNC) {
@@ -377,6 +382,7 @@ $("readyBtn").addEventListener("click", () => {
 // ---------- Dosyalar ----------
 function loadFile(f) {
   if (!f) return;
+  if (typeof onLocalFileOpened === "function") onLocalFileOpened();
   const prev = myFileObj;
   if (prev) savePos(prev, video.currentTime);
   fileLoaded = false;

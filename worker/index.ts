@@ -262,11 +262,13 @@ type Shared = { key: string; name: string; size: number; by: string };
 type Attachment = { id: string; name: string; file: FileInfo | null; voice?: boolean; net?: string };
 type PlayState = { playing: boolean; position: number; serverTime: number; touched: boolean };
 type SubState = { name: string; data: string; by: string; offset: number };
+type LinkState = { url: string; by: string };
 
 export class Room extends DurableObject<Env> {
   private play: PlayState = { playing: false, position: 0, serverTime: Date.now(), touched: false };
   private shared: Shared | null = null;
   private sub: SubState | null = null;
+  private link: LinkState | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -275,6 +277,7 @@ export class Room extends DurableObject<Env> {
       this.play = (await ctx.storage.get<PlayState>("play")) ?? this.play;
       this.shared = (await ctx.storage.get<Shared>("shared")) ?? null;
       this.sub = (await ctx.storage.get<SubState>("sub")) ?? null;
+      this.link = (await ctx.storage.get<LinkState>("link")) ?? null;
     });
   }
 
@@ -289,6 +292,7 @@ export class Room extends DurableObject<Env> {
 
     this.sendTo(server, { type: "welcome", id: me.id, storage: !!this.env.FILES, shared: this.shared, ai: !!this.env.AI });
     if (this.sub) this.sendTo(server, { type: "subtitle", ...this.sub, quiet: true });
+    if (this.link) this.sendTo(server, { type: "link", ...this.link, quiet: true });
     this.sendTo(server, this.stateMsg(""));
     this.broadcast({ type: "system", text: `${name} odaya katıldı`, time: Date.now() });
     this.broadcast(this.presence());
@@ -400,6 +404,26 @@ export class Room extends DurableObject<Env> {
         await this.ctx.storage.delete("sub");
         this.broadcast({ type: "subClear", by: me.name });
         break;
+
+      // Odada izlenen video linki (YouTube ya da doğrudan video). Boş = kaldır.
+      case "link": {
+        const raw = typeof m.url === "string" ? m.url.trim() : "";
+        if (!raw) {
+          if (!this.link) return;
+          this.link = null;
+          await this.ctx.storage.delete("link");
+          this.broadcast({ type: "link", url: "", by: me.name });
+          return;
+        }
+        if (raw.length > 2048) return;
+        let u: URL;
+        try { u = new URL(raw); } catch { return; }
+        if (u.protocol !== "https:" && u.protocol !== "http:") return;
+        this.link = { url: u.href, by: me.name };
+        await this.ctx.storage.put("link", this.link);
+        this.broadcast({ type: "link", ...this.link });
+        break;
+      }
 
       case "diag": {
         const text = cleanText(m.text, 800);

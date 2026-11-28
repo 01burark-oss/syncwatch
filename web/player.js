@@ -143,7 +143,9 @@ video.addEventListener("progress", renderTime);
 video.addEventListener("loadedmetadata", () => {
   renderTime();
   $("cTitle").textContent = myFile ? myFile.name.replace(/\.[^.]+$/, "") : "";
-  prevVideo.src = video.src;
+  // Önizleme yalnızca cihazdaki dosyada: linkte ikinci kez indirmesin.
+  if (video.src && video.src.startsWith("blob:")) prevVideo.src = video.src;
+  else { prevVideo.removeAttribute("src"); $("seekPrev").classList.remove("hasThumb"); }
   seekEl.setAttribute("aria-valuemax", String(Math.floor(video.duration || 0)));
 });
 

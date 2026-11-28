@@ -190,7 +190,7 @@ function syncStatus(text) { $("smAutoSub").textContent = text; }
 
 async function autoSync() {
   if (syncBusy || !subCues.length) return;
-  if (!myFileObj) { toast("Önce video dosyasını seç"); return; }
+  if (!myFileObj) { toast(typeof linkMode !== "undefined" && linkMode ? "Otomatik eşitleme yalnızca cihazındaki dosyalarda çalışır, ±0,5 ile ayarlayabilirsin" : "Önce video dosyasını seç"); return; }
   syncBusy = true;
   renderSubMenu();
   try {
