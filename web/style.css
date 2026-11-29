@@ -775,3 +775,28 @@ body.immersive .dockOpen video { width: calc(100% - min(340px, 40vw) - 20px); }
 .chatDock .composer input { background: transparent; border: 0; padding: 9px 6px 9px 14px; min-width: 0; }
 .chatDock .composer .send { width: 36px; height: 36px; }
 body.immersive .dockOpen .ctrls, body.immersive .dockOpen .subLayer, body.immersive .dockOpen .reactLayer, body.immersive .dockOpen .driftBar { right: calc(min(340px, 40vw) + 20px); }
+
+/* ---------- Tam ekranda gelen mesaj baloncukları ---------- */
+.bubbleLayer {
+  position: absolute; left: max(16px, env(safe-area-inset-left)); bottom: 96px; z-index: 7;
+  display: none; flex-direction: column; align-items: flex-start; gap: 8px;
+  max-width: min(420px, 60%); pointer-events: none;
+}
+body.immersive .bubbleLayer { display: flex; }
+.chatBubble {
+  pointer-events: auto; cursor: pointer; text-align: left;
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 9px 14px 10px; border-radius: 20px 20px 20px 6px;
+  background: rgba(24, 24, 24, .78); color: #fff; font: inherit; font-size: 14px; line-height: 1.35;
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .4), inset 0 0 0 1px rgba(255, 255, 255, .08);
+  overflow-wrap: anywhere;
+  transform-origin: 0 100%;
+  animation: bubbleIn .42s cubic-bezier(.2, 1.4, .4, 1) both;
+}
+.chatBubble strong { font-size: 12px; font-weight: 600; color: var(--accent); }
+.chatBubble.out { animation: bubbleOut .38s ease forwards; }
+@keyframes bubbleIn { from { opacity: 0; transform: translateY(18px) scale(.6); } to { opacity: 1; transform: none; } }
+@keyframes bubbleOut { to { opacity: 0; transform: translateY(-14px) scale(.92); } }
+.videoWrap.cHidden .bubbleLayer { bottom: 24px; transition: bottom .25s ease; }
+@media (prefers-reduced-motion: reduce) { .chatBubble, .chatBubble.out { animation-duration: .01s; } }

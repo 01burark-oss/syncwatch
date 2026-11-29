@@ -900,6 +900,7 @@ placePtt();
 
 function setDock(open) {
   $("videoWrap").classList.toggle("dockOpen", open);
+  if (open) $("bubbleLayer").replaceChildren();
   if (open) { unread = 0; renderBadge(); const m = $("messages"); m.scrollTop = m.scrollHeight; }
 }
 function renderBadge() {
@@ -911,7 +912,27 @@ function noteIncomingChat(from, text) {
   if (!immersive || $("videoWrap").classList.contains("dockOpen")) return;
   unread++;
   renderBadge();
-  toast(`${from}: ${text.length > 80 ? text.slice(0, 80) + "…" : text}`);
+  popBubble(from, text);
+}
+
+// Tam ekranda sohbet kapalıyken gelen mesaj, videonun üstünde baloncukla belirir.
+function popBubble(from, text) {
+  const layer = $("bubbleLayer");
+  const el = document.createElement("button");
+  el.type = "button";
+  el.className = "chatBubble";
+  const who = document.createElement("strong");
+  who.textContent = from;
+  const body = document.createElement("span");
+  body.textContent = text.length > 140 ? text.slice(0, 140) + "…" : text;
+  el.append(who, body);
+  el.addEventListener("click", (e) => { e.stopPropagation(); layer.replaceChildren(); setDock(true); });
+  layer.appendChild(el);
+  while (layer.children.length > 3) layer.firstElementChild.remove();
+  setTimeout(() => {
+    el.classList.add("out");
+    setTimeout(() => el.remove(), 400);
+  }, Math.min(9000, 4500 + text.length * 40));
 }
 
 $("chatToggle").addEventListener("click", () => setDock(!$("videoWrap").classList.contains("dockOpen")));
