@@ -36,12 +36,16 @@ class MainActivity : TauriActivity() {
 
     // Sayfa durum çubuğunun ve alttaki gezinme çubuğunun altına girmesin;
     // klavye açılınca da sohbet kutusu klavyenin üstünde kalsın.
-    ViewCompat.setOnApplyWindowInsetsListener(webView) { v, insets ->
+    // WebView kendi iç boşluğunu (padding) yok saydığı için boşluk onu saran kaba verilir.
+    val content = findViewById<ViewGroup>(android.R.id.content)
+    content.setBackgroundColor(android.graphics.Color.BLACK)
+    ViewCompat.setOnApplyWindowInsetsListener(content) { v, insets ->
       val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
       val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
       v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
       WindowInsetsCompat.CONSUMED
     }
+    ViewCompat.requestApplyInsets(content)
 
     // Tam ekran video: Tauri'nin varsayılan istemcisi tam ekranı hemen kapatıyor.
     // İstemci bu çağrıdan sonra atandığı için bir sonraki adımda sarıyoruz.
