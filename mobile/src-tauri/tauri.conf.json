@@ -26,7 +26,7 @@
   "plugins": {
     "deep-link": {
       "mobile": [
-        { "scheme": ["https"], "host": "syncwatch.01burark.workers.dev", "appLink": true }
+        { "scheme": ["https"], "host": "syncwatch.01burark.workers.dev", "pathPattern": ["/"], "appLink": true }
       ]
     }
   }
