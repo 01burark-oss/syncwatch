@@ -94,3 +94,18 @@ ICE/TURN: `GET /api/ice`. Dosya uçları: `POST /api/upload/start`, `PUT /api/up
 - [x] Dosyayı odaya yükleme / karşıdan indirme (kaldığı yerden devam)
 - [x] Sesli sohbet (WebRTC, yalnızca ses, TURN destekli)
 - [ ] Gerekirse her formatı oynatan masaüstü istemci (Tauri + mpv)
+
+## Android uygulaması
+
+`mobile/` klasörü, siteyi saran bir Capacitor uygulamasıdır. Uygulama doğrudan
+canlı siteyi (syncwatch.01burark.workers.dev) açar; site güncellenince uygulama da
+güncellenmiş olur, yeniden kurmak gerekmez.
+
+- `mobile/**` değişince GitHub Actions APK'yı derler ve `web/indir/syncwatch.apk`
+  olarak işler. Android tarayıcısında giriş ekranında "Android uygulamasını indir"
+  bağlantısı çıkar.
+- APK her zaman `mobile/android/app/syncwatch.keystore` ile imzalanır, böylece yeni
+  sürüm eskisinin üstüne kurulur. `web/.well-known/assetlinks.json` bu anahtarla
+  eşleşir ve davet linklerinin uygulamada açılmasını sağlar.
+- Simgeleri değiştirmek için `mobile/assets/` içindeki PNG'leri güncelleyip
+  `npx @capacitor/assets generate --android` çalıştır.

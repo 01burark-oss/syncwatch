@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">SyncWatch</string>
+    <string name="title_activity_main">SyncWatch</string>
+    <string name="package_name">dev.syncwatch.app</string>
+    <string name="custom_url_scheme">dev.syncwatch.app</string>
+</resources>
