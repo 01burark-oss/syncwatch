@@ -39,30 +39,34 @@ jobs:
           java-version: 21
           cache: gradle
 
-      - name: Capacitor
-        working-directory: mobile
-        run: |
-          npm ci
-          npx cap sync android
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
 
-      - name: APK derle
-        working-directory: mobile/android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mobile/src-tauri
+
+      - name: APK derle (Tauri)
+        working-directory: mobile
         env:
           VERSION_CODE: ${{ github.run_number }}
         run: |
-          chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          npm ci
+          npx tauri android build --apk --target aarch64 --target armv7
+          cp src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk syncwatch.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: syncwatch-apk
-          path: mobile/android/app/build/outputs/apk/release/app-release.apk
+          path: mobile/syncwatch.apk
 
       - name: APK'yı siteye koy
         if: github.ref == 'refs/heads/main'
         run: |
           mkdir -p web/indir
-          cp mobile/android/app/build/outputs/apk/release/app-release.apk web/indir/syncwatch.apk
+          cp mobile/syncwatch.apk web/indir/syncwatch.apk
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add web/indir/syncwatch.apk

@@ -2,15 +2,9 @@
   "name": "syncwatch-mobile",
   "private": true,
   "scripts": {
-    "sync": "cap sync android"
-  },
-  "dependencies": {
-    "@capacitor/android": "^8.6.3",
-    "@capacitor/app": "^8.1.2",
-    "@capacitor/core": "^8.6.3",
-    "@capacitor/share": "^8.0.3"
+    "tauri": "tauri"
   },
   "devDependencies": {
-    "@capacitor/cli": "^8.6.3"
+    "@tauri-apps/cli": "^2.10.0"
   }
 }

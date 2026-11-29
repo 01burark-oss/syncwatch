@@ -438,7 +438,7 @@ function guessType(name) {
 // Bellekteki dosyayı istenirse cihaza kaydetmek için link.
 function offerSave(file) {
   // Android uygulamasının WebView'i bellekteki dosyayı indiremiyor; düğmeyi gösterme.
-  if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) return;
+  if (/ SyncWatchApp/.test(navigator.userAgent)) return;
   const a = $("saveLink");
   if (a.href) URL.revokeObjectURL(a.href);
   a.href = URL.createObjectURL(file);

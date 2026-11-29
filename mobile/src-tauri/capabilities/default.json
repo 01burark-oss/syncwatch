@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "default",
+  "description": "Uygulama açılış sayfası",
+  "windows": ["main"],
+  "permissions": ["core:default", "deep-link:default"]
+}
