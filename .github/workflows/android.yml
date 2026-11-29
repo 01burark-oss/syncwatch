@@ -65,13 +65,20 @@ jobs:
       - name: APK'yı siteye koy
         if: github.ref == 'refs/heads/main'
         run: |
-          mkdir -p web/indir
-          cp mobile/syncwatch.apk web/indir/syncwatch.apk
+          # Derleme gen/ altında dosyaları değiştiriyor; onları bırakıp yalnızca APK'yı
+          # en güncel main'in üstüne işle (önceki sürümde bu yüzden APK hiç gönderilemiyordu).
+          cp mobile/syncwatch.apk "$RUNNER_TEMP/syncwatch.apk"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add web/indir/syncwatch.apk
-          git commit -m "Android APK güncellendi (derleme ${{ github.run_number }})"
-          for i in 1 2 3; do
-            git pull --rebase origin main && git push origin HEAD:main && break
+          for i in 1 2 3 4; do
+            git fetch origin main
+            git reset --hard origin/main
+            git clean -fdq
+            mkdir -p web/indir
+            cp "$RUNNER_TEMP/syncwatch.apk" web/indir/syncwatch.apk
+            git add web/indir/syncwatch.apk
+            git commit -m "Android APK güncellendi (derleme ${{ github.run_number }})"
+            if git push origin HEAD:main; then exit 0; fi
             sleep 5
           done
+          exit 1

@@ -127,45 +127,81 @@ function startJoin(name) {
 }
 
 function initJoin() {
-  const invited = normalizeCode(new URLSearchParams(location.search).get("oda"));
-  if (invited) {
-    $("createBlock").hidden = true;
-    $("inviteJoin").hidden = false;
-    $("joinLead").textContent = `${invited} kodlu odaya davet edildin.`;
-  } else {
-    const last = safeGet("sw-room");
-    if (last && /^[A-Z0-9]{4,10}$/.test(last)) $("codeInput").placeholder = `Oda kodu (son: ${last})`;
-  }
-
-  // Sayfa yenilendiyse (aynı sekme, aynı oda) sormadan odaya dön.
-  let inRoom = null;
-  try { inRoom = sessionStorage.getItem("sw-in"); } catch {}
-  if (invited && inRoom === invited) {
-    $("join").hidden = true;
-    enterRoom(invited);
-    return;
-  }
+  const params = new URLSearchParams(location.search);
+  const invited = normalizeCode(params.get("oda"));
+  const missing = params.get("yok");
+  const last = safeGet("sw-room");
+  if (last && /^[A-Z0-9]{4,10}$/.test(last)) $("codeInput").placeholder = `Oda kodu (son: ${last})`;
 
   const err = (t) => { $("joinErr").textContent = t; $("joinErr").hidden = !t; };
+  const noRoomText = (c) => `“${c}” kodlu bir oda bulunamadı. Kodu kontrol et ya da yeni oda oluştur.`;
   $("codeInput").addEventListener("input", () => err(""));
+
+  // Odaya girmeden önce oda gerçekten var mı bak; yanlış yazılan kodla yeni oda açılmasın.
+  let busy = false;
+  async function joinExisting(code) {
+    if (busy) return;
+    busy = true;
+    err("");
+    const btns = document.querySelectorAll("#joinForm button");
+    btns.forEach((b) => (b.disabled = true));
+    let exists = true;
+    try {
+      const r = await fetch("/api/room?code=" + encodeURIComponent(code), { cache: "no-store" });
+      if (r.ok) exists = !!(await r.json()).exists;
+    } catch {}  // sunucuya sorulamadıysa bağlanmayı dene; sunucu yine de engeller
+    btns.forEach((b) => (b.disabled = false));
+    busy = false;
+    if (!exists) {
+      history.replaceState(null, "", location.pathname);
+      $("createBlock").hidden = false;
+      $("join").hidden = false;
+      $("joinLead").textContent = "Uzaktayken de aynı anda izleyin.";
+      $("codeInput").value = code;
+      err(noRoomText(code));
+      $("codeInput").focus();
+      $("codeInput").select();
+      return;
+    }
+    enterRoom(code);
+  }
 
   $("createBtn").addEventListener("click", () => {
     if (!$("joinForm").reportValidity()) return;
-    enterRoom(newRoomCode());
+    enterRoom(newRoomCode(), true);
   });
   $("joinForm").addEventListener("submit", (e) => {
     e.preventDefault();
-    if (invited) { enterRoom(invited); return; }
     let code = normalizeCode($("codeInput").value);
     if (!code && $("codeInput").placeholder.includes("son:")) code = safeGet("sw-room");
     if (!code) { err("Katılmak için oda kodunu yaz ya da yeni oda oluştur."); $("codeInput").focus(); return; }
-    enterRoom(code);
+    joinExisting(code);
   });
+
+  if (missing) {
+    // Bağlanırken sunucu "böyle bir oda yok" dedi.
+    history.replaceState(null, "", location.pathname);
+    $("codeInput").value = normalizeCode(missing);
+    err(noRoomText(normalizeCode(missing)));
+    return;
+  }
+
+  // Davet linkiyle gelindiyse (ya da sayfa yenilendiyse) sormadan odaya gir.
+  if (invited) {
+    $("createBlock").hidden = true;
+    $("joinLead").textContent = `${invited} kodlu odaya giriliyor…`;
+    let inRoom = null;
+    try { inRoom = sessionStorage.getItem("sw-in"); } catch {}
+    if (inRoom === invited) enterRoom(invited);
+    else joinExisting(invited);
+  }
 }
 
-function enterRoom(code) {
+let createRoom = false; // ilk bağlantıda odayı oluştur (yalnızca "Yeni oda oluştur" ile)
+function enterRoom(code, create) {
   roomId = code;
   if (!myName || !roomId) return;
+  createRoom = !!create;
   safeSet("sw-room", roomId);
   try { sessionStorage.setItem("sw-in", roomId); } catch {}
   history.replaceState(null, "", "?oda=" + encodeURIComponent(roomId));
@@ -173,11 +209,20 @@ function enterRoom(code) {
   $("app").hidden = false;
   $("roomLabel").textContent = roomId;
   $("roomLabel").classList.toggle("code", /^[A-Z0-9]{4,10}$/.test(roomId));
+  $("rcCode").textContent = roomId;
   document.title = roomId + " · SyncWatch";
   renderPeople();
   connect();
-  // Sesli sohbet odaya girince açılır (varsayılan bas-konuş).
+  // Sesli sohbet odaya girince açılır (varsayılan açık mikrofon).
   if (typeof joinVoice === "function" && safeGet("sw-voice-auto") !== "0") joinVoice();
+}
+
+// Bağlanılan oda sunucuda yok (yanlış kod ya da silinmiş oda): giriş ekranına dön.
+function roomMissing() {
+  try { sessionStorage.removeItem("sw-in"); } catch {}
+  if (typeof voiceOn !== "undefined" && voiceOn) leaveVoice();
+  if (ws) { ws.onclose = null; try { ws.close(1000, "noroom"); } catch {} }
+  location.replace(location.pathname + "?yok=" + encodeURIComponent(roomId));
 }
 
 // Odadan çık: sesli sohbeti kapat, bağlantıyı kes, giriş ekranına dön.
@@ -199,6 +244,11 @@ if (!nativeApp && /Android/i.test(navigator.userAgent)) $("getApp").hidden = fal
 function safeGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
 function safeSet(k, v) { try { localStorage.setItem(k, v); } catch {} }
 
+$("rcCopy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(roomId); toast(`Oda kodu kopyalandı · ${roomId}`); }
+  catch { window.prompt("Oda kodu:", roomId); }
+});
+
 $("copyLink").addEventListener("click", async () => {
   const link = location.origin + location.pathname + "?oda=" + encodeURIComponent(roomId);
   try {
@@ -217,12 +267,13 @@ $("copyLink").addEventListener("click", async () => {
 // ---------- Bağlantı ----------
 function connect() {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  const url = `${proto}//${location.host}/ws?room=${encodeURIComponent(roomId)}`;
+  const url = `${proto}//${location.host}/ws?room=${encodeURIComponent(roomId)}` + (createRoom ? "&create=1" : "");
   ws = new WebSocket(url);
   let opened = false;
 
   ws.onopen = () => {
     opened = true;
+    createRoom = false; // oda artık var; yeniden bağlanırken tekrar oluşturma
     setConn(true);
     reconnectDelay = 1000;
     bestRtt = Infinity;
@@ -307,6 +358,9 @@ function onMessage(m) {
     case "system":
       addSystem(m.text);
       break;
+    case "noroom":
+      roomMissing();
+      return;
     case "welcome":
       myId = m.id;
       storageAvailable = !!m.storage;
@@ -338,6 +392,13 @@ function onMessage(m) {
       break;
     case "link":
       if (typeof onLinkMessage === "function") onLinkMessage(m);
+      break;
+    case "ask":
+      // Karşı taraf kendi videosunu izlemek istiyor.
+      if (m.fromId !== myId) {
+        toast(`${m.from} “${m.file && m.file.name}” izlemek istiyor`);
+        checkFiles();
+      }
       break;
     case "presence":
       members = m.members || [];
@@ -642,25 +703,43 @@ function checkFiles() {
   const others = members.filter((m) => m.id !== myId && m.file);
   const odd = others.find((m) => !sameFile(m.file, myFile));
   if (!odd) { showNotice(""); return; }
+  // İki taraf farklı video açtı: hangisi izlenecekse ona geçilebilsin.
+  const actions = [];
   const mine = recentFiles.find((f) => f.name === odd.file.name && f.size === odd.file.size);
+  const busyDl = typeof download !== "undefined" && download;
   if (mine) {
-    showNotice(`${odd.name} şu an “${odd.file.name}” izliyor, sen başka dosyadasın.`,
-      { label: "Ona geç", onClick: () => loadFile(mine) });
-  } else {
-    showNotice(`${odd.name} başka bir dosya açtı: “${odd.file.name}” (${fmtTime(odd.file.duration)}). Senin açtığın: “${myFile.name}”. Aynı bölümü açın, yoksa sahneler kayar.`);
+    actions.push({ label: "Ona geç", onClick: () => loadFile(mine) });
+  } else if (!busyDl && odd.file.size > 0) {
+    const inCloud = typeof storageAvailable !== "undefined" && storageAvailable && shared &&
+      shared.name === odd.file.name && shared.size === odd.file.size;
+    actions.push({
+      label: "İndirip ona geç",
+      onClick: () => {
+        if (inCloud) startCloudDownload(shared); else startDownload(odd);
+        setTimeout(checkFiles, 400);
+      },
+    });
   }
+  actions.push({
+    label: "Benimkini izleyelim", alt: true,
+    onClick: () => { send({ type: "ask" }); toast(`${odd.name} kişisine senin videona geçmesi için haber verildi`); },
+  });
+  showNotice(`${odd.name} “${odd.file.name}” izliyor, sen “${myFile.name}” açtın. Hangisini izleyeceksiniz?`, actions);
 }
 
 function showNotice(text, action) {
   const el = $("fileWarn");
   el.textContent = text;
-  if (text && action) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "noticeBtn";
-    b.textContent = action.label;
-    b.addEventListener("click", action.onClick);
-    el.appendChild(b);
+  const list = !action ? [] : Array.isArray(action) ? action : [action];
+  if (text) {
+    for (const a of list) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "noticeBtn" + (a.alt ? " alt" : "");
+      b.textContent = a.label;
+      b.addEventListener("click", a.onClick);
+      el.appendChild(b);
+    }
   }
   el.hidden = !text;
 }
