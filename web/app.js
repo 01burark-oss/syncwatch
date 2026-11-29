@@ -883,7 +883,20 @@ function updateImmersive() {
     setDock(false);
     if (screen.orientation && screen.orientation.unlock) { try { screen.orientation.unlock(); } catch {} }
   }
+  placePtt();
 }
+
+// Telefonda dik tutarken bas-konuş düğmesi yazı satırına geçer, diğer durumlarda videonun üstünde durur.
+const pttHome = { parent: $("pttBtn").parentNode, next: $("pttBtn").nextSibling };
+const narrowMq = matchMedia("(max-width: 820px)");
+function placePtt() {
+  const b = $("pttBtn");
+  const inComposer = narrowMq.matches && !immersive;
+  if (inComposer && b.parentNode !== $("chatForm")) $("chatForm").prepend(b);
+  else if (!inComposer && b.parentNode !== pttHome.parent) pttHome.parent.insertBefore(b, pttHome.next);
+}
+narrowMq.addEventListener ? narrowMq.addEventListener("change", placePtt) : narrowMq.addListener(placePtt);
+placePtt();
 
 function setDock(open) {
   $("videoWrap").classList.toggle("dockOpen", open);
