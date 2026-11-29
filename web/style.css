@@ -89,6 +89,14 @@ input:not([type=file]):focus { outline: none; border-color: var(--accent); }
 .lead { margin: 6px 0 26px; color: var(--muted); }
 .join form { display: grid; gap: 14px; }
 .join .primary { margin-top: 4px; }
+.authForm { display: grid; gap: 14px; }
+.authTabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; background: var(--surface); border-radius: 99px; }
+.authTab { background: transparent; color: var(--muted); border-radius: 99px; padding: 10px 12px; font-weight: 600; }
+.authTab.on { background: var(--surface-2); color: var(--text); }
+.who { margin: 0 0 4px; color: var(--muted); font-size: 14px; }
+.who strong { color: var(--text); font-weight: 600; }
+.linkBtn { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; }
+.linkBtn:hover { text-decoration: underline; }
 .hint { margin-top: 22px; font-size: 13px; color: var(--muted); }
 .getApp { display: inline-block; margin-top: 14px; font-size: 13px; font-weight: 500; color: var(--accent); text-decoration: none; }
 .getApp[hidden] { display: none; }

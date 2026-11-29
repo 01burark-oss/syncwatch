@@ -51,9 +51,83 @@ function normalizeCode(v) {
   return /^[A-Z0-9]{4,10}$/.test(c) ? c : raw;
 }
 
-(function initJoin() {
+// ---------- Hesap ----------
+// Önce oturum var mı bakılır; yoksa giriş/kayıt formu, varsa oda ekranı açılır.
+(async function initAuth() {
+  let me = null;
+  try {
+    const r = await fetch("/api/auth/me", { cache: "no-store" });
+    me = await r.json();
+  } catch {}
+  if (me && me.ok) { startJoin(me.name); return; }
+  showAuth(me && me.signupCode);
+})();
+
+function showAuth(needCode) {
+  const form = $("authForm");
+  let register = false;
+  form.hidden = false;
+  $("joinLead").textContent = new URLSearchParams(location.search).get("oda")
+    ? "Odaya girmek için önce giriş yap." : "Uzaktayken de aynı anda izleyin.";
+  const last = safeGet("sw-user") || safeGet("sw-name") || "";
+  $("authName").value = last;
+  (last ? $("authPass") : $("authName")).focus();
+  const err = (t) => { $("authErr").textContent = t; $("authErr").hidden = !t; };
+  const setMode = (reg) => {
+    register = reg;
+    $("tabLogin").classList.toggle("on", !reg);
+    $("tabRegister").classList.toggle("on", reg);
+    $("tabLogin").setAttribute("aria-selected", String(!reg));
+    $("tabRegister").setAttribute("aria-selected", String(reg));
+    $("authBtn").textContent = reg ? "Hesap oluştur" : "Giriş yap";
+    $("authPass").autocomplete = reg ? "new-password" : "current-password";
+    $("authPass").placeholder = reg ? "En az 6 karakter" : "Şifren";
+    $("authCodeField").hidden = !(reg && needCode);
+    $("authCode").required = !!(reg && needCode);
+    err("");
+  };
+  $("tabLogin").addEventListener("click", () => setMode(false));
+  $("tabRegister").addEventListener("click", () => setMode(true));
+  form.addEventListener("input", () => err(""));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = $("authBtn");
+    btn.disabled = true;
+    try {
+      const r = await fetch(register ? "/api/auth/register" : "/api/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: $("authName").value.trim(), password: $("authPass").value, code: $("authCode").value.trim() }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.ok) { err(d.error || "Bir sorun oldu, tekrar dene."); return; }
+      safeSet("sw-user", d.name);
+      form.hidden = true;
+      $("authPass").value = "";
+      startJoin(d.name);
+    } catch {
+      err("Sunucuya ulaşılamadı. İnternetini kontrol et.");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
+$("logoutBtn").addEventListener("click", async () => {
+  try { await fetch("/api/auth/logout", { method: "POST" }); } catch {}
+  try { sessionStorage.removeItem("sw-in"); } catch {}
+  location.replace(location.pathname + location.search);
+});
+
+function startJoin(name) {
+  myName = name;
+  $("whoName").textContent = name;
+  $("joinForm").hidden = false;
+  initJoin();
+}
+
+function initJoin() {
   const invited = normalizeCode(new URLSearchParams(location.search).get("oda"));
-  $("nameInput").value = safeGet("sw-name") || "";
   if (invited) {
     $("createBlock").hidden = true;
     $("inviteJoin").hidden = false;
@@ -62,14 +136,14 @@ function normalizeCode(v) {
     const last = safeGet("sw-room");
     if (last && /^[A-Z0-9]{4,10}$/.test(last)) $("codeInput").placeholder = `Oda kodu (son: ${last})`;
   }
-  if ($("nameInput").value) $("nameInput").select();
 
-  // Sayfa yenilendiyse (aynı sekme, aynı oda) adı yeniden sormadan odaya dön.
+  // Sayfa yenilendiyse (aynı sekme, aynı oda) sormadan odaya dön.
   let inRoom = null;
   try { inRoom = sessionStorage.getItem("sw-in"); } catch {}
-  if (invited && inRoom === invited && $("nameInput").value.trim()) {
+  if (invited && inRoom === invited) {
     $("join").hidden = true;
-    document.addEventListener("DOMContentLoaded", () => enterRoom(invited));
+    enterRoom(invited);
+    return;
   }
 
   const err = (t) => { $("joinErr").textContent = t; $("joinErr").hidden = !t; };
@@ -87,13 +161,11 @@ function normalizeCode(v) {
     if (!code) { err("Katılmak için oda kodunu yaz ya da yeni oda oluştur."); $("codeInput").focus(); return; }
     enterRoom(code);
   });
-})();
+}
 
 function enterRoom(code) {
-  myName = $("nameInput").value.trim();
   roomId = code;
   if (!myName || !roomId) return;
-  safeSet("sw-name", myName);
   safeSet("sw-room", roomId);
   try { sessionStorage.setItem("sw-in", roomId); } catch {}
   history.replaceState(null, "", "?oda=" + encodeURIComponent(roomId));
@@ -165,10 +237,12 @@ $("copyLink").addEventListener("click", async () => {
 // ---------- Bağlantı ----------
 function connect() {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  const url = `${proto}//${location.host}/ws?room=${encodeURIComponent(roomId)}&name=${encodeURIComponent(myName)}`;
+  const url = `${proto}//${location.host}/ws?room=${encodeURIComponent(roomId)}`;
   ws = new WebSocket(url);
+  let opened = false;
 
   ws.onopen = () => {
+    opened = true;
     setConn(true);
     reconnectDelay = 1000;
     bestRtt = Infinity;
@@ -180,8 +254,15 @@ function connect() {
     try { m = JSON.parse(e.data); } catch { return; }
     onMessage(m);
   };
-  ws.onclose = () => {
+  ws.onclose = async () => {
     setConn(false);
+    // Hiç açılamadıysa oturum düşmüş olabilir: öyleyse giriş ekranına dön.
+    if (!opened) {
+      try {
+        const r = await fetch("/api/auth/me", { cache: "no-store" });
+        if (r.status === 401) { location.reload(); return; }
+      } catch {}
+    }
     setTimeout(connect, reconnectDelay);
     // Ücretsiz sunucu uykudan uyanırken ilk denemeler başarısız olabilir;
     // bekleme süresini kısa tutuyoruz ki uyanır uyanmaz bağlanalım.
