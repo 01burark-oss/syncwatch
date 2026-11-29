@@ -2,7 +2,7 @@
   --bg: #000000;
   --surface: #141414;
   --surface-2: #222222;
-  --line: #2a2a2a;
+  --line: rgba(255, 255, 255, .07);
   --text: #ffffff;
   --muted: #8a8a8a;
   --accent: #4fcf7f;
@@ -140,7 +140,7 @@ body:not(.immersive) .videoWrap:not(.empty) { background: #141414; box-shadow: i
   background:
     radial-gradient(80% 60% at 50% 0%, rgba(79, 207, 127, .07), transparent 70%),
     var(--surface);
-  border: 1.5px dashed var(--line);
+  border: 1px solid rgba(255, 255, 255, .05);
   border-radius: var(--radius);
   color: var(--muted);
   cursor: pointer;
@@ -719,3 +719,59 @@ body.immersive .subLayer { left: max(6%, env(safe-area-inset-left)); right: max(
 .linkDlgCard > strong { font-size: 17px; }
 .linkDlgCard > span { color: var(--muted); font-size: 13px; }
 .linkDlgBtns { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* ---------- Telefonda sohbet (dik tutarken) ---------- */
+@media (max-width: 820px) {
+  body:not(.immersive) .chat { background: transparent; border-radius: 0; }
+  body:not(.immersive) .chatHead { display: none; }
+  body:not(.immersive) .messages { padding: 12px 14px 6px; gap: 3px; }
+  /* Mesajlar alttan dizilsin, boşluk üstte kalsın */
+  body:not(.immersive) .messages::before { content: ""; margin-top: auto; }
+  body:not(.immersive) .who.mine { display: none; }
+  body:not(.immersive) .chatEmpty { margin: auto auto 6px; }
+
+  body:not(.immersive) .composer {
+    align-items: center; gap: 8px;
+    margin: 4px 10px max(10px, env(safe-area-inset-bottom));
+    padding: 4px 4px 4px 4px;
+    background: var(--surface-2); border-radius: 99px;
+  }
+  body:not(.immersive) .composer input { background: transparent; border: 0; padding: 9px 6px 9px 14px; min-width: 0; }
+  body:not(.immersive) .composer .send { width: 38px; height: 38px; }
+}
+/* Sistem mesajları küçük bir hap */
+.sys { padding: 4px 12px; border-radius: 99px; background: var(--surface-2); }
+.chatDock .sys { background: rgba(255,255,255,.08); }
+
+/* Bas konuş, telefonda yazı satırının içinde */
+body:not(.immersive) .composer .pttBtn {
+  position: static; bottom: auto; right: auto; flex: none; order: -1;
+  width: 38px; height: 38px; padding: 0; gap: 0; justify-content: center;
+  border-radius: 50%; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
+  background: var(--surface); color: var(--accent); border: 1px solid rgba(79,207,127,.45);
+}
+body:not(.immersive) .composer .pttBtn svg { flex: none; width: 20px; height: 20px; }
+.composer .pttBtn span { display: none; }
+body:not(.immersive) .composer .pttBtn.talking { background: var(--accent); color: var(--accent-ink); transform: scale(1.12); }
+.composer .pttBtn[hidden] { display: none; }
+
+/* ---------- Yan çevirince: sohbet yüzen yumuşak bir kart ---------- */
+body.immersive .chatDock {
+  top: 10px; bottom: 10px; right: max(10px, env(safe-area-inset-right));
+  padding-right: 0; border-radius: 24px; overflow: hidden;
+  background: rgba(22, 22, 22, .82);
+  backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .45), inset 0 0 0 1px rgba(255, 255, 255, .06);
+  transform: translateX(calc(100% + 20px));
+}
+body.immersive .dockOpen .chatDock { transform: none; }
+body.immersive .dockOpen video { width: calc(100% - min(340px, 40vw) - 20px); }
+.chatDock .chatHead { font-size: 14px; color: var(--muted); font-weight: 500; }
+.chatDock .who.mine { display: none; }
+.chatDock .composer {
+  align-items: center; margin: 4px 8px 8px; padding: 4px;
+  background: rgba(255, 255, 255, .07); border-radius: 99px;
+}
+.chatDock .composer input { background: transparent; border: 0; padding: 9px 6px 9px 14px; min-width: 0; }
+.chatDock .composer .send { width: 36px; height: 36px; }
+body.immersive .dockOpen .ctrls, body.immersive .dockOpen .subLayer, body.immersive .dockOpen .reactLayer, body.immersive .dockOpen .driftBar { right: calc(min(340px, 40vw) + 20px); }
