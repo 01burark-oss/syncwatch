@@ -1,0 +1,68 @@
+# Android uygulamasını (mobile/) derler. APK, sitede /indir/syncwatch.apk adresinden
+# indirilebilsin diye web/indir/ içine işlenir; ayrıca derleme çıktısı olarak da saklanır.
+name: Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "mobile/**"
+      - ".github/workflows/android.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Capacitor
+        working-directory: mobile
+        run: |
+          npm ci
+          npx cap sync android
+
+      - name: APK derle
+        working-directory: mobile/android
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: syncwatch-apk
+          path: mobile/android/app/build/outputs/apk/release/app-release.apk
+
+      - name: APK'yı siteye koy
+        run: |
+          mkdir -p web/indir
+          cp mobile/android/app/build/outputs/apk/release/app-release.apk web/indir/syncwatch.apk
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add web/indir/syncwatch.apk
+          git commit -m "Android APK güncellendi (derleme ${{ github.run_number }})"
+          for i in 1 2 3; do
+            git pull --rebase origin main && git push origin HEAD:main && break
+            sleep 5
+          done

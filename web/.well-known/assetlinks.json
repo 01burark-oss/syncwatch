@@ -1,0 +1,8 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "dev.syncwatch.app",
+    "sha256_cert_fingerprints": ["CB:48:3C:91:3B:DB:E2:FB:54:6E:0A:9A:FA:73:AF:55:67:C1:80:35:35:30:30:E8:7F:53:55:4B:90:DF:26:E5"]
+  }
+}]
