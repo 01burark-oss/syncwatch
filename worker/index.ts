@@ -1,15 +1,21 @@
 // SyncWatch sunucusu (Cloudflare Workers).
 //
-//  /ws?room=..&name=..        -> odanın Durable Object'ine WebSocket
+//  /api/auth/*               -> giriş, kayıt, çıkış (bkz. auth.ts)
+//  /ws?room=..                -> odanın Durable Object'ine WebSocket
 //  /api/upload/*              -> R2'ye parça parça (multipart) yükleme
 //  /api/files/<key>           -> R2'den indirme (Range destekli, kaldığı yerden devam)
 //  /api/subsync?room=..       -> altyazı eşitleme: kısa ses parçasını Workers AI
 //                                (Whisper) ile çözümler, konuşma zamanlarını döndürür
 //  diğer her şey              -> web/ klasöründeki arayüz dosyaları
 import { DurableObject } from "cloudflare:workers";
+import { Accounts, AuthUser, cleanUsername, readToken, sessionCookie, sha256 } from "./auth";
+export { Accounts };
 
 export interface Env {
   ROOMS: DurableObjectNamespace<Room>;
+  ACCOUNTS: DurableObjectNamespace<Accounts>;
+  // İsteğe bağlı: tanımlanırsa yeni hesap açmak için bu kod istenir.
+  SIGNUP_CODE?: string;
   FILES?: R2Bucket;
   // Cloudflare Realtime TURN (isteğe bağlı). Panelden "secret" olarak eklenir.
   TURN_KEY_ID?: string;
@@ -41,19 +47,34 @@ export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
 
+    if (url.pathname === "/healthz") return new Response("ok");
+
+    if (url.pathname.startsWith("/api/auth/")) {
+      try {
+        return await authApi(req, url, env);
+      } catch (err) {
+        console.error("auth", err);
+        return json({ error: "Sunucu hatası" }, 500);
+      }
+    }
+
+    // Bundan sonrası (oda bağlantısı, dosyalar, ses, altyazı) giriş ister.
+    const isApi = url.pathname === "/ws" || url.pathname.startsWith("/api/");
+    const who = isApi ? await currentUser(req, url, env) : null;
+    if (isApi && !who) return json({ error: "Giriş yapman gerekiyor", auth: false }, 401);
+
     if (url.pathname === "/ws") {
       const room = cleanText(url.searchParams.get("room"), MAX_ROOM);
-      const name = cleanText(url.searchParams.get("name"), MAX_NAME);
+      const name = cleanText(who!.name, MAX_NAME);
       if (!room || !name) return new Response("room ve name gerekli", { status: 400 });
       if (req.headers.get("Upgrade") !== "websocket") return new Response("WebSocket bekleniyor", { status: 426 });
       const stub = env.ROOMS.get(env.ROOMS.idFromName(room));
       const fwd = new URL(req.url);
       fwd.searchParams.set("room", room);
       fwd.searchParams.set("name", name);
+      fwd.searchParams.delete("token");
       return stub.fetch(new Request(fwd, req));
     }
-
-    if (url.pathname === "/healthz") return new Response("ok");
 
     if (url.pathname === "/api/ice") return iceServers(env);
 
@@ -77,7 +98,7 @@ export default {
     if (url.pathname.startsWith("/api/")) {
       if (!env.FILES) return json({ error: "Depolama ayarlı değil" }, 503);
       try {
-        return await api(req, url, env, env.FILES);
+        return await api(req, url, env, env.FILES, who!.name);
       } catch (err) {
         console.error(err);
         return json({ error: "Sunucu hatası" }, 500);
@@ -87,6 +108,69 @@ export default {
     return new Response("Bulunamadı", { status: 404 });
   },
 } satisfies ExportedHandler<Env>;
+
+// ---------- Giriş ----------
+const accounts = (env: Env) => env.ACCOUNTS.get(env.ACCOUNTS.idFromName("all"));
+
+// Her istekte hesap nesnesine gitmemek için oturumları kısa süre bellekte tut.
+const authCache = new Map<string, { u: AuthUser; until: number }>();
+async function currentUser(req: Request, url: URL, env: Env): Promise<AuthUser | null> {
+  const token = readToken(req, url);
+  if (!/^[a-f0-9]{64}$/.test(token)) return null;
+  const h = await sha256(token);
+  const c = authCache.get(h);
+  if (c && c.until > Date.now()) return c.u;
+  const u = await accounts(env).check(h);
+  if (u) {
+    if (authCache.size > 500) authCache.clear();
+    authCache.set(h, { u, until: Date.now() + 60_000 });
+  }
+  return u;
+}
+
+async function authApi(req: Request, url: URL, env: Env): Promise<Response> {
+  const p = url.pathname;
+  const signupCode = !!env.SIGNUP_CODE;
+
+  if (p === "/api/auth/me") {
+    const u = await currentUser(req, url, env);
+    return json(u ? { ok: true, name: u.name } : { ok: false, signupCode }, u ? 200 : 401);
+  }
+
+  if (p === "/api/auth/logout" && req.method === "POST") {
+    const token = readToken(req, url);
+    if (/^[a-f0-9]{64}$/.test(token)) {
+      const h = await sha256(token);
+      authCache.delete(h);
+      await accounts(env).logout(h);
+    }
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { "content-type": "application/json", "set-cookie": sessionCookie("", url) },
+    });
+  }
+
+  if ((p === "/api/auth/login" || p === "/api/auth/register") && req.method === "POST") {
+    let body: { name?: unknown; password?: unknown; code?: unknown };
+    try { body = await req.json(); } catch { return json({ error: "Eksik bilgi" }, 400); }
+    const name = cleanUsername(body.name);
+    const password = typeof body.password === "string" ? body.password : "";
+    const register = p === "/api/auth/register";
+    if (!name) return json({ error: register ? "Kullanıcı adı 3-24 karakter olmalı (harf, rakam, . _ -)" : "Kullanıcı adı ya da şifre yanlış" }, 400);
+    if (password.length < (register ? 6 : 1) || password.length > 200) {
+      return json({ error: register ? "Şifre en az 6 karakter olmalı" : "Şifreni yaz" }, 400);
+    }
+    if (register && env.SIGNUP_CODE && String(body.code ?? "").trim() !== env.SIGNUP_CODE) {
+      return json({ error: "Kayıt kodu yanlış" }, 403);
+    }
+    const r = register ? await accounts(env).register(name, password) : await accounts(env).login(name, password);
+    if (!r.ok) return json({ error: r.error }, r.status);
+    return new Response(JSON.stringify({ ok: true, name: r.name, token: r.token }), {
+      headers: { "content-type": "application/json", "set-cookie": sessionCookie(r.token, url) },
+    });
+  }
+
+  return json({ error: "Bulunamadı" }, 404);
+}
 
 // ---------- ICE / TURN ----------
 // Telefon şebekeleri gibi doğrudan bağlantıya izin vermeyen ağlarda ses ve
@@ -161,7 +245,7 @@ async function subSync(req: Request, url: URL, env: Env): Promise<Response> {
 }
 
 // ---------- R2 ----------
-async function api(req: Request, url: URL, env: Env, bucket: R2Bucket): Promise<Response> {
+async function api(req: Request, url: URL, env: Env, bucket: R2Bucket, by: string): Promise<Response> {
   const p = url.pathname;
 
   // Yeni yükleme başlat
@@ -203,7 +287,7 @@ async function api(req: Request, url: URL, env: Env, bucket: R2Bucket): Promise<
     const obj = await bucket.resumeMultipartUpload(key, body.uploadId).complete(parts);
     const name = key.split("/").slice(2).join("/");
     const stub = env.ROOMS.get(env.ROOMS.idFromName(room));
-    const old = await stub.setShared({ key, name, size: obj.size, by: cleanText(body.by, MAX_NAME) });
+    const old = await stub.setShared({ key, name, size: obj.size, by: cleanText(by, MAX_NAME) });
     if (old && old !== key) await bucket.delete(old).catch(() => {});
     return json({ ok: true, size: obj.size });
   }
