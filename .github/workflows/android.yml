@@ -9,12 +9,16 @@ on:
     paths:
       - "mobile/**"
       - ".github/workflows/android.yml"
+  pull_request:
+    paths:
+      - "mobile/**"
+      - ".github/workflows/android.yml"
 
 permissions:
   contents: write
 
 concurrency:
-  group: android-apk
+  group: android-apk-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -55,6 +59,7 @@ jobs:
           path: mobile/android/app/build/outputs/apk/release/app-release.apk
 
       - name: APK'yı siteye koy
+        if: github.ref == 'refs/heads/main'
         run: |
           mkdir -p web/indir
           cp mobile/android/app/build/outputs/apk/release/app-release.apk web/indir/syncwatch.apk
