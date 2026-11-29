@@ -24,11 +24,28 @@
       </div>
       <h1>SyncWatch</h1>
       <p id="joinLead" class="lead">Uzaktayken de aynı anda izleyin.</p>
-      <form id="joinForm" autocomplete="off">
+      <form id="authForm" class="authForm" hidden>
+        <div class="authTabs" role="tablist">
+          <button id="tabLogin" class="authTab on" type="button" role="tab" aria-selected="true">Giriş yap</button>
+          <button id="tabRegister" class="authTab" type="button" role="tab" aria-selected="false">Kayıt ol</button>
+        </div>
         <label class="field">
-          <span>Adın</span>
-          <input id="nameInput" maxlength="32" required autocomplete="nickname" placeholder="Adını yaz">
+          <span>Kullanıcı adı</span>
+          <input id="authName" maxlength="24" required autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="ör. burak">
         </label>
+        <label class="field">
+          <span>Şifre</span>
+          <input id="authPass" type="password" maxlength="200" required autocomplete="current-password" placeholder="Şifren">
+        </label>
+        <label id="authCodeField" class="field" hidden>
+          <span>Kayıt kodu</span>
+          <input id="authCode" maxlength="64" autocomplete="off" placeholder="Sana verilen kod">
+        </label>
+        <button id="authBtn" class="primary big" type="submit">Giriş yap</button>
+        <p id="authErr" class="joinErr" hidden></p>
+      </form>
+      <form id="joinForm" autocomplete="off" hidden>
+        <p class="who">Merhaba, <strong id="whoName"></strong> · <button id="logoutBtn" class="linkBtn" type="button">Çıkış yap</button></p>
         <div id="createBlock" class="createBlock">
           <button id="createBtn" class="primary big" type="button">Yeni oda oluştur</button>
           <div class="joinOr"><span>ya da koda katıl</span></div>

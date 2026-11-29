@@ -10,9 +10,16 @@
 
   // Her oda bir Durable Object: oynatma durumu, sohbet ve kimin odada olduğu.
   "durable_objects": {
-    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+    "bindings": [
+      { "name": "ROOMS", "class_name": "Room" },
+      // Hesaplar ve oturumlar (tek nesne).
+      { "name": "ACCOUNTS", "class_name": "Accounts" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Room"] },
+    { "tag": "v2", "new_sqlite_classes": ["Accounts"] }
+  ],
 
   // Odaya yüklenen video dosyaları.
   // Altyazı eşitleme için Workers AI (Whisper). Ücretsiz günlük kota yeterli.
