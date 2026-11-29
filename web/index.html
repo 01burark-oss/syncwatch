@@ -54,7 +54,6 @@
             <button class="ghost codeJoin" type="submit">Katıl</button>
           </div>
         </div>
-        <button id="inviteJoin" class="primary big" type="submit" hidden>Odaya gir</button>
         <p id="joinErr" class="joinErr" hidden></p>
       </form>
       <p class="hint">İkiniz de kendi cihazınızdaki dosyayı açarsınız. Dosyası olmayan, diğerinden tek dokunuşla indirebilir.</p>
@@ -79,7 +78,7 @@
         <svg class="micOff" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path d="M4 4l16 16"/></svg>
       </button>
       <div id="voiceMenu" class="voiceMenu" role="menu" hidden>
-        <button id="vmPtt" class="vmRow" type="button" role="menuitemcheckbox" aria-checked="true">
+        <button id="vmPtt" class="vmRow" type="button" role="menuitemcheckbox" aria-checked="false">
           <span><strong>Bas konuş</strong><small id="vmPttSub"></small></span>
           <span class="switch" aria-hidden="true"></span>
         </button>
@@ -210,6 +209,10 @@
               <small id="linkErr" class="linkErr" hidden></small>
             </form>
 
+            <div class="roomCode">
+              <span class="rcText"><small>Oda kodu</small><strong id="rcCode"></strong></span>
+              <button id="rcCopy" class="ghost small" type="button">Kopyala</button>
+            </div>
             <div id="offer" class="offer" hidden>
               <span class="or">ya da</span>
               <p id="offerText"></p>
@@ -262,6 +265,11 @@
         <div id="upProgress" class="upProgress" hidden><div></div></div>
 
         <div id="fileWarn" class="notice" hidden></div>
+        <div id="dlMini" class="dlMini" hidden>
+          <span id="dlMiniText" class="dlMiniText"></span>
+          <div class="dlMiniBar"><div id="dlMiniFill"></div></div>
+          <button id="dlMiniCancel" class="ghost small" type="button">Vazgeç</button>
+        </div>
       </section>
 
       <aside class="chat">

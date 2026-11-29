@@ -372,6 +372,7 @@ function cancelDownload() {
   download = null;
   renderDownload();
   renderOffer();
+  if (typeof checkFiles === "function") checkFiles();
 }
 
 // Diske yaz (Chrome/Edge masaüstü) ya da belleğe topla (diğerleri).
@@ -447,9 +448,32 @@ function offerSave(file) {
 }
 
 // İlerleme göstergesi
+// Video açıkken başka videoya geçmek için indiriliyorsa ilerleme videonun altında görünür.
+function renderDlMini(dl) {
+  const box = $("dlMini");
+  const show = !!dl && $("placeholder").hidden;
+  box.hidden = !show;
+  if (!show) return;
+  const pct = dl.file.size ? Math.min(100, (dl.received / dl.file.size) * 100) : 0;
+  $("dlMiniFill").style.width = pct.toFixed(1) + "%";
+  let t = `“${dl.file.name}” iniyor · %${Math.floor(pct)}`;
+  if (dl.state === "connecting") t = `“${dl.file.name}” için bağlanılıyor…`;
+  else if (dl.state === "saving") t = "Kaydediliyor…";
+  else if (dl.state === "failed") t = `${dl.error} (%${Math.floor(pct)} indi)`;
+  else if (dl.speed > 0) t += ` · ${fmtDuration((dl.file.size - dl.received) / dl.speed)} kaldı`;
+  $("dlMiniText").textContent = t;
+  $("dlMiniText").title = t;
+  $("dlMiniCancel").textContent = dl.state === "failed" ? "Devam et" : "Vazgeç";
+}
+$("dlMiniCancel").addEventListener("click", () => {
+  if (download && download.state === "failed") $("dlRetry").click();
+  else cancelDownload();
+});
+
 function renderDownload() {
   const box = $("download");
   const dl = download;
+  renderDlMini(dl);
   $("placeholder").classList.toggle("busy", !!dl);
   if (!dl) { box.hidden = true; renderOffer(); return; }
   box.hidden = false;

@@ -26,7 +26,8 @@ let audioCtx = null;         // konuşanı algılamak için
 let strongNs = readStrongNs();
 // Bas-konuş: varsayılan açık. Mikrofon yalnızca buton basılıyken (ya da V
 // tuşu basılıyken) karşıya ses gönderir.
-let pttMode = (() => { try { return localStorage.getItem("sw-ptt") !== "0"; } catch { return true; } })();
+// Varsayılan: açık mikrofon (normal sesli sohbet). Bas konuş menüden açılır.
+let pttMode = (() => { try { return localStorage.getItem("sw-ptt2") === "1"; } catch { return false; } })();
 let pttHeld = false;
 const vpeers = new Map(); // peerId -> { pc, audio, analyser, buf, pendingIce, speaking }
 let seenVoice = new Set();  // önceki presence'ta sesli sohbette olanlar
@@ -45,7 +46,7 @@ $("vmLeave").addEventListener("click", () => { closeVoiceMenu(); leaveVoice(); }
 $("vmNs").addEventListener("click", () => setStrongNs(!strongNs));
 $("vmPtt").addEventListener("click", () => {
   pttMode = !pttMode;
-  try { localStorage.setItem("sw-ptt", pttMode ? "1" : "0"); } catch {}
+  try { localStorage.setItem("sw-ptt2", pttMode ? "1" : "0"); } catch {}
   pttHeld = false;
   applyMicGate();
   renderVoiceMenu();

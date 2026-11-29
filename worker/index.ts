@@ -1,7 +1,8 @@
 // SyncWatch sunucusu (Cloudflare Workers).
 //
 //  /api/auth/*               -> giriş, kayıt, çıkış (bkz. auth.ts)
-//  /ws?room=..                -> odanın Durable Object'ine WebSocket
+//  /ws?room=..[&create=1]     -> odanın Durable Object'ine WebSocket (oda yoksa create=1 ile açılır)
+//  /api/room?code=..          -> oda var mı
 //  /api/upload/*              -> R2'ye parça parça (multipart) yükleme
 //  /api/files/<key>           -> R2'den indirme (Range destekli, kaldığı yerden devam)
 //  /api/subsync?room=..       -> altyazı eşitleme: kısa ses parçasını Workers AI
@@ -77,6 +78,14 @@ export default {
     }
 
     if (url.pathname === "/api/ice") return iceServers(env);
+
+    // Oda var mı? Yanlış yazılan kodla yeni oda açılmasın diye katılmadan önce sorulur.
+    if (url.pathname === "/api/room") {
+      const room = cleanText(url.searchParams.get("code"), MAX_ROOM);
+      if (!room) return json({ error: "Oda kodu gerekli" }, 400);
+      const stub = env.ROOMS.get(env.ROOMS.idFromName(room));
+      return json({ exists: await stub.exists() });
+    }
 
     // Hata ayıklama: odada son aktarım hatalarının kısa kaydı (kişisel veri yok).
     if (url.pathname === "/api/diag") {
@@ -353,6 +362,7 @@ export class Room extends DurableObject<Env> {
   private shared: Shared | null = null;
   private sub: SubState | null = null;
   private link: LinkState | null = null;
+  private created = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -362,6 +372,7 @@ export class Room extends DurableObject<Env> {
       this.shared = (await ctx.storage.get<Shared>("shared")) ?? null;
       this.sub = (await ctx.storage.get<SubState>("sub")) ?? null;
       this.link = (await ctx.storage.get<LinkState>("link")) ?? null;
+      this.created = (await ctx.storage.get<boolean>("created")) ?? false;
     });
   }
 
@@ -370,6 +381,20 @@ export class Room extends DurableObject<Env> {
     const name = url.searchParams.get("name") || "?";
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
+    // Oda yalnızca "Yeni oda oluştur" ile açılır. Olmayan bir koda bağlanan
+    // (ör. yanlış yazılmış kod) "noroom" alır ve bağlantı kapanır.
+    if (!(await this.exists())) {
+      if (url.searchParams.get("create") !== "1") {
+        server.accept();
+        this.sendTo(server, { type: "noroom" });
+        try { server.close(4404, "noroom"); } catch {}
+        return new Response(null, { status: 101, webSocket: client });
+      }
+    }
+    if (!this.created) {
+      this.created = true;
+      await this.ctx.storage.put("created", true);
+    }
     this.ctx.acceptWebSocket(server);
     const me: Attachment = { id: randomId(), name, file: null, net: await netTag(req, this.ctx.id.toString()) };
     server.serializeAttachment(me);
@@ -391,6 +416,11 @@ export class Room extends DurableObject<Env> {
     this.broadcast({ type: "shared", shared: s });
     this.broadcast({ type: "system", text: `${s.by} “${s.name}” dosyasını odaya yükledi`, time: Date.now() });
     return old;
+  }
+
+  // Oda daha önce oluşturulmuş mu (ya da eski bir odada iz var mı)?
+  async exists(): Promise<boolean> {
+    return this.created || this.play.touched || !!this.shared || !!this.sub || !!this.link || this.openSockets().length > 0;
   }
 
   async getDiag(): Promise<unknown[]> {
@@ -530,6 +560,14 @@ export class Room extends DurableObject<Env> {
         me.file = { name: cleanText(f.name, 200), size: Number(f.size) || 0, duration: Number(f.duration) || 0 };
         ws.serializeAttachment(me);
         this.broadcast(this.presence());
+        break;
+      }
+
+      case "ask": {
+        // "Benimkini izleyelim": karşı tarafa hangi videoya geçmesini istediğini duyur.
+        if (!me.file) return;
+        this.broadcast({ type: "ask", fromId: me.id, from: me.name, file: me.file });
+        this.broadcast({ type: "system", text: `${me.name} “${me.file.name}” videosunu birlikte izlemek istiyor`, time: now });
         break;
       }
 
