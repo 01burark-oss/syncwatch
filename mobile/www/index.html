@@ -1,2 +1,37 @@
-<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<script>location.replace("https://syncwatch.01burark.workers.dev/")</script>
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>SyncWatch</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;color:#fff;font-family:system-ui,sans-serif}
+  main{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;box-sizing:border-box;text-align:center}
+  svg{width:72px;height:72px}
+  h1{margin:0;font-size:22px}
+  p{margin:0;color:#9a9a9a;line-height:1.5}
+  button{margin-top:8px;border:0;border-radius:999px;padding:14px 28px;background:#4fcf7f;color:#04170b;font-weight:600;font-size:16px}
+  [hidden]{display:none}
+</style></head>
+<body><main>
+  <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M24 18l22 14-22 14z" fill="#4fcf7f"/></svg>
+  <div id="off" hidden>
+    <h1>Bağlanılamadı</h1>
+    <p>İnternet bağlantını kontrol edip tekrar dene.</p>
+    <button id="retry">Tekrar dene</button>
+  </div>
+</main>
+<script>
+  // Arayüz sitede duruyor. İnternet varsa siteye geç, yoksa "Tekrar dene" göster.
+  const SITE = "https://syncwatch.01burark.workers.dev/";
+  async function go() {
+    document.getElementById("off").hidden = true;
+    try {
+      await fetch(SITE + "healthz", { mode: "no-cors", cache: "no-store" });
+      location.replace(SITE);
+    } catch {
+      document.getElementById("off").hidden = false;
+    }
+  }
+  document.getElementById("retry").onclick = go;
+  go();
+</script>
+</body></html>

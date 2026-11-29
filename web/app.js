@@ -189,25 +189,9 @@ $("leaveBtn").addEventListener("click", () => {
   location.replace(location.pathname);
 });
 
-// Android uygulaması (Capacitor) içinde mi çalışıyoruz?
-const Cap = window.Capacitor;
-const nativeApp = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
+// Android uygulamasının içinde mi çalışıyoruz? (uygulama tarayıcı kimliğine bu eki koyar)
+const nativeApp = / SyncWatchApp/.test(navigator.userAgent);
 if (nativeApp) document.documentElement.classList.add("nativeApp");
-
-// Uygulamada davet linki (…/?oda=KOD) açılınca o odaya git.
-if (nativeApp && Cap.Plugins.App) {
-  const openInvite = (u) => {
-    try {
-      const url = new URL(u);
-      if (url.host !== location.host || !url.searchParams.get("oda")) return;
-      if (sessionStorage.getItem("handledLaunch") === u) return;
-      sessionStorage.setItem("handledLaunch", u);
-      location.replace(url.pathname + url.search);
-    } catch {}
-  };
-  Cap.Plugins.App.getLaunchUrl().then((r) => r && r.url && openInvite(r.url)).catch(() => {});
-  Cap.Plugins.App.addListener("appUrlOpen", (e) => openInvite(e.url));
-}
 
 // Android tarayıcısında uygulamayı indirme bağlantısını göster.
 if (!nativeApp && /Android/i.test(navigator.userAgent)) $("getApp").hidden = false;
@@ -218,10 +202,6 @@ function safeSet(k, v) { try { localStorage.setItem(k, v); } catch {} }
 $("copyLink").addEventListener("click", async () => {
   const link = location.origin + location.pathname + "?oda=" + encodeURIComponent(roomId);
   try {
-    if (nativeApp && Cap.Plugins.Share) {
-      await Cap.Plugins.Share.share({ title: "SyncWatch", text: `Birlikte izleyelim mi? Oda kodu: ${roomId}`, url: link, dialogTitle: "Davet gönder" });
-      return;
-    }
     if (navigator.share && matchMedia("(pointer: coarse)").matches) {
       await navigator.share({ title: "SyncWatch", text: `Birlikte izleyelim mi? Oda kodu: ${roomId}`, url: link });
       return;

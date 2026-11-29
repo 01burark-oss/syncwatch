@@ -97,15 +97,17 @@ ICE/TURN: `GET /api/ice`. Dosya uçları: `POST /api/upload/start`, `PUT /api/up
 
 ## Android uygulaması
 
-`mobile/` klasörü, siteyi saran bir Capacitor uygulamasıdır. Uygulama doğrudan
-canlı siteyi (syncwatch.01burark.workers.dev) açar; site güncellenince uygulama da
-güncellenmiş olur, yeniden kurmak gerekmez.
+`mobile/` klasörü, Rust ile yazılmış bir Tauri 2 uygulamasıdır. Uygulama canlı
+siteyi (syncwatch.01burark.workers.dev) açar; site güncellenince uygulama da
+güncellenmiş olur, yeniden kurmak gerekmez. İnternet yoksa "Tekrar dene" ekranı çıkar.
 
+- `mobile/src-tauri/src/lib.rs`: Rust tarafı. Davet linkleri (`?oda=KOD`) uygulamada açılır.
+- `mobile/src-tauri/gen/android/.../MainActivity.kt`: tam ekran video, kenar boşlukları
+  ve klavye. Site, tarayıcı kimliğindeki `SyncWatchApp` ekinden uygulamada olduğunu anlar.
 - `mobile/**` değişince GitHub Actions APK'yı derler ve `web/indir/syncwatch.apk`
   olarak işler. Android tarayıcısında giriş ekranında "Android uygulamasını indir"
   bağlantısı çıkar.
-- APK her zaman `mobile/android/app/syncwatch.keystore` ile imzalanır, böylece yeni
-  sürüm eskisinin üstüne kurulur. `web/.well-known/assetlinks.json` bu anahtarla
-  eşleşir ve davet linklerinin uygulamada açılmasını sağlar.
-- Simgeleri değiştirmek için `mobile/assets/` içindeki PNG'leri güncelleyip
-  `npx @capacitor/assets generate --android` çalıştır.
+- APK her zaman `mobile/syncwatch.keystore` ile imzalanır, böylece yeni sürüm eskisinin
+  üstüne kurulur. `web/.well-known/assetlinks.json` bu anahtarla eşleşir.
+- Simgeyi değiştirmek için `mobile/assets/icon-only.png`'yi güncelleyip `mobile` içinde
+  `npx tauri icon assets/icon-only.png` çalıştır.
