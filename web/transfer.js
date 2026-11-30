@@ -349,7 +349,7 @@ async function finishDownload(dl) {
     renderDownload();
     toast("İndirme bitti");
     loadFile(file);
-    if (dl.sink.kind === "memory") offerSave(file);
+    if (dl.sink.kind !== "disk") offerSave(file);
   } catch (err) {
     console.warn(err);
     failDownload("Dosya kaydedilemedi.");
@@ -390,7 +390,33 @@ async function makeSink(fileInfo) {
     });
     return diskSink(handle);
   }
+  // Telefon / Android uygulaması: kaydetme penceresi yok. Videoyu belleğe değil
+  // tarayıcının kendi depolamasına (OPFS) yaz; büyük dosyada uygulama çökmez,
+  // kesilirse kaldığı yerden sürer. Desteklenmiyorsa belleğe topla.
+  try { const s = await opfsSink(fileInfo); if (s) return s; } catch (err) { diag(`opfs yok: ${err && err.name}`); }
   return memorySink();
+}
+
+async function opfsSink(fileInfo) {
+  if (!navigator.storage || !navigator.storage.getDirectory) return null;
+  const root = await navigator.storage.getDirectory();
+  const dir = await root.getDirectoryHandle("indirilenler", { create: true });
+  const fname = `${fileInfo.size}-${fileInfo.name.replace(/[\\/:*?"<>|]/g, "_")}`;
+  // Eski indirmeleri sil (yer kaplamasın); aynı dosyanın yarım kalanı kalsın.
+  // Şu an açık olan video silinmesin.
+  const keep = new Set([fname]);
+  if (typeof myFileObj !== "undefined" && myFileObj && myFileObj._opfsName) keep.add(myFileObj._opfsName);
+  for await (const name of dir.keys()) {
+    if (!keep.has(name)) await dir.removeEntry(name).catch(() => {});
+  }
+  const handle = await dir.getFileHandle(fname, { create: true });
+  if (!handle.createWritable) return null;
+  if (navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  const sink = diskSink(handle);
+  sink.kind = "opfs";
+  const finish = sink.finish;
+  sink.finish = async () => { const f = await finish(); f._handle = null; f._opfsName = fname; return f; };
+  return sink;
 }
 
 function diskSink(handle) {
@@ -443,13 +469,57 @@ function guessType(name) {
 
 // Bellekteki dosyayı istenirse cihaza kaydetmek için link.
 function offerSave(file) {
-  // Android uygulamasının WebView'i bellekteki dosyayı indiremiyor; düğmeyi gösterme.
-  if (/ SyncWatchApp/.test(navigator.userAgent)) return;
   const a = $("saveLink");
-  if (a.href) URL.revokeObjectURL(a.href);
+  if (a.href && a.href.startsWith("blob:")) URL.revokeObjectURL(a.href);
+  a.textContent = "Cihaza kaydet";
+  a._file = file;
+  if (/ SyncWatchApp/.test(navigator.userAgent)) {
+    // Android uygulamasının WebView'i blob linkini indiremez; dosyayı
+    // uygulamanın kendi köprüsüyle telefonun İndirilenler klasörüne yaz.
+    if (!window.SyncWatchNative) return; // eski APK
+    a.removeAttribute("href");
+    a.removeAttribute("download");
+    a.onclick = (e) => { e.preventDefault(); saveToPhone(file); };
+    a.hidden = false;
+    return;
+  }
+  a.onclick = null;
   a.href = URL.createObjectURL(file);
   a.download = file.name;
   a.hidden = false;
+}
+
+let phoneSaving = false;
+async function saveToPhone(file) {
+  if (phoneSaving) return;
+  phoneSaving = true;
+  const a = $("saveLink");
+  const N = window.SyncWatchNative;
+  let id = "";
+  try {
+    id = N.begin(file.name, file.type || guessType(file.name) || "video/*");
+    if (!id) throw new Error("başlamadı");
+    toast("Telefona kaydediliyor…");
+    const CH = 3 * 1024 * 1024; // 3'ün katı: base64 parçaları ek dolgu almasın
+    for (let pos = 0; pos < file.size; pos += CH) {
+      const buf = new Uint8Array(await file.slice(pos, pos + CH).arrayBuffer());
+      let bin = "";
+      for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+      if (!N.write(id, btoa(bin))) throw new Error("yazılamadı");
+      a.textContent = `Kaydediliyor · %${Math.floor(((pos + buf.length) / file.size) * 100)}`;
+    }
+    const where = N.finish(id);
+    if (!where) throw new Error("bitmedi");
+    a.textContent = "Telefona kaydedildi";
+    toast(`Kaydedildi: ${where}`);
+  } catch (err) {
+    if (id) try { N.abort(id); } catch {}
+    diag(`telefona kaydetme: ${err && err.message}`);
+    a.textContent = "Cihaza kaydet";
+    toast("Telefona kaydedilemedi. Telefonda yer olduğundan emin ol.");
+  } finally {
+    phoneSaving = false;
+  }
 }
 
 // İlerleme göstergesi

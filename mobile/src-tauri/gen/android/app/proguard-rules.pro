@@ -19,3 +19,7 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+# Sayfanın çağırdığı köprü (SyncWatchNative): küçültmede adları korunsun.
+-keepclassmembers class dev.syncwatch.app.SaveBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}

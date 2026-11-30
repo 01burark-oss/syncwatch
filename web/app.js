@@ -552,6 +552,7 @@ function loadFile(f) {
     fileLoaded = true;
     myFile = { name: f.name, size: f.size, duration: video.duration || 0 };
     myFileObj = f;
+    if ($("saveLink")._file !== f) $("saveLink").hidden = true; // kaydet linki eski dosyada kalmasın
     rememberFile(f);
     // Başka bir dosyadan geçildiyse ve bu dosyayı odada izleyen yoksa odayı
     // bu dosyanın kaldığı yere al (durmuş). Biri zaten izliyorsa ona katıl.
@@ -673,7 +674,10 @@ function openSheet() {
   $("sUploadSub").hidden = up.textContent !== "Odaya yükle";
   const save = $("saveLink");
   $("sSave").hidden = save.hidden;
-  if (!save.hidden) { $("sSave").href = save.href; $("sSave").download = save.download; }
+  if (!save.hidden) {
+    if (save.getAttribute("href")) { $("sSave").href = save.href; $("sSave").download = save.download; }
+    else { $("sSave").removeAttribute("href"); $("sSave").removeAttribute("download"); }
+  }
   const rec = $("sRecent");
   rec.textContent = "";
   if (recentFiles.length > 1) {
@@ -696,7 +700,11 @@ $("sheet").addEventListener("click", (e) => { if (e.target.closest("[data-close]
 $("sUpload").addEventListener("click", () => { closeSheet(); $("uploadBtn").click(); });
 $("sSub").addEventListener("click", () => { closeSheet(); $("subInput").click(); });
 $("sChange").addEventListener("click", () => { closeSheet(); $("fileInput2").click(); });
-$("sSave").addEventListener("click", () => closeSheet());
+$("sSave").addEventListener("click", (e) => {
+  closeSheet();
+  // Android uygulamasında kaydetme link değil, uygulamanın köprüsüyle yapılır.
+  if (!$("sSave").getAttribute("href")) { e.preventDefault(); $("saveLink").click(); }
+});
 $("sInvite").addEventListener("click", () => { closeSheet(); $("copyLink").click(); });
 
 // Aynı dosya mı? Ad ya da süre tutuyorsa aynı bölüm sayılır.
