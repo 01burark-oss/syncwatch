@@ -102,7 +102,13 @@ function renderVoiceMenu() {
     : "Kapalı · tarayıcının normal engellemesi çalışıyor";
 }
 
+let voiceJoining = false;
 async function joinVoice() {
+  if (voiceOn || voiceJoining) return; // çift dokunuşta mikrofon iki kez açılmasın
+  voiceJoining = true;
+  try { await joinVoiceNow(); } finally { voiceJoining = false; }
+}
+async function joinVoiceNow() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     toast("Bu tarayıcı mikrofonu desteklemiyor");
     return;
@@ -298,6 +304,12 @@ function syncVoicePeers() {
   for (const m of inVoice) {
     if (!vpeers.has(m.id) && myId < m.id) callVoicePeer(m.id);
   }
+}
+
+// Sunucuya yeniden bağlanınca (yeni kimlik) tüm ses bağlantılarını bırak;
+// sonraki presence ile yeniden kurulur.
+function resetVoicePeers() {
+  for (const id of [...vpeers.keys()]) closeVoicePeer(id, false);
 }
 
 // ---------- Bağlantı ----------

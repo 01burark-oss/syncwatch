@@ -249,6 +249,8 @@ function linkFailed(text) {
   $("placeholder").hidden = false;
   $("fileBar").hidden = true;
   $("readyOverlay").hidden = true;
+  if (typeof renderOffer === "function") { renderOffer(); renderUploadUi(); }
+  checkFiles();
   setLinkError(text);
   if (info) $("linkInput").value = info.url;
 }
