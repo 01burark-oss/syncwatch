@@ -33,6 +33,8 @@ class MainActivity : TauriActivity() {
     webView.settings.userAgentString = webView.settings.userAgentString + " SyncWatchApp"
     webView.settings.mediaPlaybackRequiresUserGesture = false
     webView.setBackgroundColor(android.graphics.Color.BLACK)
+    // İndirilen videoyu telefona kaydetmek için (WebView blob linkini indiremiyor).
+    webView.addJavascriptInterface(SaveBridge(applicationContext), "SyncWatchNative")
 
     // Sayfa durum çubuğunun ve alttaki gezinme çubuğunun altına girmesin;
     // klavye açılınca da sohbet kutusu klavyenin üstünde kalsın.
