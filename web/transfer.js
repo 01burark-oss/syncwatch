@@ -12,9 +12,14 @@ let iceServersCache = null;
 let iceFetchedAt = 0;
 function loadIceServers() {
   if (iceServersCache && Date.now() - iceFetchedAt < 12 * 3600 * 1000) return Promise.resolve(iceServersCache);
+  // Giriş yapılmadan (401) ya da hata olursa önbelleğe alma: giriş sonrası
+  // tekrar sorulsun, yoksa TURN 12 saat boyunca hiç kullanılmaz.
   return fetch("/api/ice")
-    .then((r) => r.json())
-    .then((d) => { iceServersCache = d.iceServers || ICE_FALLBACK; iceFetchedAt = Date.now(); return iceServersCache; })
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error("ice " + r.status))))
+    .then((d) => {
+      if (!Array.isArray(d.iceServers) || !d.iceServers.length) return ICE_FALLBACK;
+      iceServersCache = d.iceServers; iceFetchedAt = Date.now(); return iceServersCache;
+    })
     .catch(() => ICE_FALLBACK);
 }
 loadIceServers();

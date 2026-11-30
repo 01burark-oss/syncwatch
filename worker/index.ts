@@ -277,8 +277,14 @@ async function api(req: Request, url: URL, env: Env, bucket: R2Bucket, by: strin
     const n = Number(url.searchParams.get("n"));
     if (!key || !uploadId || !(n >= 1 && n <= 10000) || !req.body) return json({ error: "Eksik bilgi" }, 400);
     const up = bucket.resumeMultipartUpload(key, uploadId);
-    const part = await up.uploadPart(n, req.body);
-    return json({ partNumber: part.partNumber, etag: part.etag });
+    try {
+      const part = await up.uploadPart(n, req.body);
+      return json({ partNumber: part.partNumber, etag: part.etag });
+    } catch (err) {
+      // Yarım kalan yüklemenin süresi dolmuş: istemci baştan başlasın (404).
+      if (/does not exist|NoSuchUpload|10024/i.test(String(err))) return json({ error: "Yükleme bulunamadı" }, 404);
+      throw err;
+    }
   }
 
   // Yüklemeyi bitir ve odaya duyur
@@ -462,7 +468,7 @@ export class Room extends DurableObject<Env> {
         this.play.serverTime = now;
         this.play.touched = true;
         await this.ctx.storage.put("play", this.play);
-        this.broadcast({ ...this.stateMsg(me.name), text: m.type });
+        this.broadcast({ ...this.stateMsg(me.name), byId: me.id, text: m.type });
         break;
       }
 
@@ -550,14 +556,15 @@ export class Room extends DurableObject<Env> {
 
       case "chat": {
         const text = cleanText(m.text, MAX_CHAT);
-        if (text) this.broadcast({ type: "chat", from: me.name, text, time: now });
+        if (text) this.broadcast({ type: "chat", from: me.name, fromId: me.id, text, time: now });
         break;
       }
 
       case "file": {
+        // null = dosyayı kapattı (ör. açılamayan link); odadakiler eski dosyayı görmesin.
         const f = m.file;
-        if (!f || typeof f !== "object") return;
-        me.file = { name: cleanText(f.name, 200), size: Number(f.size) || 0, duration: Number(f.duration) || 0 };
+        if (f !== null && (!f || typeof f !== "object")) return;
+        me.file = f ? { name: cleanText(f.name, 200), size: Number(f.size) || 0, duration: Number(f.duration) || 0 } : null;
         ws.serializeAttachment(me);
         this.broadcast(this.presence());
         break;
@@ -602,7 +609,11 @@ export class Room extends DurableObject<Env> {
     await this.leave(ws);
   }
 
+  private left = new WeakSet<WebSocket>();
   private async leave(ws: WebSocket) {
+    // Hata ve kapanma olayı ikisi birden gelirse "ayrıldı" iki kez yazılmasın.
+    if (this.left.has(ws)) return;
+    this.left.add(ws);
     const me = ws.deserializeAttachment() as Attachment | null;
     try { ws.close(1000, ""); } catch {}
     if (!me) return;
@@ -610,7 +621,8 @@ export class Room extends DurableObject<Env> {
     // Biri çıkınca diğerinin videosu yalnız oynamaya devam etmesin.
     if (this.play.playing) {
       const now = Date.now();
-      this.play.position += (now - this.play.serverTime) / 1000;
+      // Geri sayım sürerken (serverTime ileride) konum geriye gitmesin.
+      this.play.position += Math.max(0, now - this.play.serverTime) / 1000;
       this.play.playing = false;
       this.play.serverTime = now;
       await this.ctx.storage.put("play", this.play);

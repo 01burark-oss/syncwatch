@@ -346,14 +346,14 @@ function onMessage(m) {
         break;
       }
       state = { playing: !!m.playing, position: m.position || 0, serverTime: m.serverTime };
-      if (m.by && m.by !== myName) {
+      if (m.by && (m.byId ? m.byId !== myId : m.by !== myName)) {
         const verb = { play: "oynattı", pause: "durdurdu", seek: "sardı" }[m.text];
         if (verb) toast(`${m.by} ${verb} · ${fmtTime(m.position || 0)}`);
       }
       applyState(true);
       break;
     case "chat":
-      addChat(m.from, m.text, m.from === myName);
+      addChat(m.from, m.text, m.fromId ? m.fromId === myId : m.from === myName);
       break;
     case "system":
       addSystem(m.text);
@@ -362,6 +362,9 @@ function onMessage(m) {
       roomMissing();
       return;
     case "welcome":
+      // Yeniden bağlanınca sunucu yeni kimlik verir; eski kimlikle kurulan
+      // ses bağlantıları karşı tarafta kapanır, burada da baştan kurulsun.
+      if (myId && myId !== m.id && typeof resetVoicePeers === "function") resetVoicePeers();
       myId = m.id;
       storageAvailable = !!m.storage;
       if (typeof aiAvailable !== "undefined") aiAvailable = !!m.ai;
@@ -566,6 +569,15 @@ function loadFile(f) {
   };
   const onError = () => {
     video.removeEventListener("loadedmetadata", onMeta);
+    // Başka bir dosyadan geçerken açılamadıysa önceki videoya geri dön.
+    if (prev && prev !== f) {
+      toast("Bu dosya tarayıcıda açılamadı, önceki videoya dönüldü");
+      loadFile(prev);
+      return;
+    }
+    myFile = null;
+    myFileObj = null;
+    send({ type: "file", file: null });
     $("videoWrap").classList.add("empty");
     $("placeholder").hidden = false;
     $("fileBar").hidden = true;
@@ -707,7 +719,11 @@ function checkFiles() {
   const actions = [];
   const mine = recentFiles.find((f) => f.name === odd.file.name && f.size === odd.file.size);
   const busyDl = typeof download !== "undefined" && download;
-  if (mine) {
+  const otherLink = !odd.file.size && typeof roomLink !== "undefined" && roomLink && roomLink.by === odd.name ? roomLink.url : "";
+  if (otherLink) {
+    // Karşı taraf bir video linki izliyor: aynı linki aç.
+    actions.push({ label: "Ona geç", onClick: () => openLink(otherLink, true) });
+  } else if (mine) {
     actions.push({ label: "Ona geç", onClick: () => loadFile(mine) });
   } else if (!busyDl && odd.file.size > 0) {
     const inCloud = typeof storageAvailable !== "undefined" && storageAvailable && shared &&
@@ -888,6 +904,8 @@ $("chatForm").addEventListener("submit", (e) => {
   e.preventDefault();
   const text = $("chatInput").value.trim();
   if (!text) return;
+  // Bağlantı yokken mesaj sessizce kaybolmasın; yazı kutuda kalsın.
+  if (!ws || ws.readyState !== WebSocket.OPEN) { toast("Bağlantı yok, mesaj gönderilemedi"); return; }
   send({ type: "chat", text });
   $("chatInput").value = "";
 });
@@ -895,12 +913,13 @@ $("chatForm").addEventListener("submit", (e) => {
 let lastSender = null;
 function addChat(from, text, mine) {
   if (!mine && typeof noteIncomingChat === "function") noteIncomingChat(from, text);
-  if (from !== lastSender) {
+  const senderKey = (mine ? "\u0000" : "") + from;
+  if (senderKey !== lastSender) {
     const who = document.createElement("div");
     who.className = "who" + (mine ? " mine" : "");
     who.textContent = mine ? "Sen" : from;
     appendMsg(who);
-    lastSender = from;
+    lastSender = senderKey;
   }
   const div = document.createElement("div");
   div.className = "msg" + (mine ? " mine" : "");
