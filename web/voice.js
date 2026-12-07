@@ -63,8 +63,14 @@ function applyMicGate() {
   b.classList.toggle("talking", voiceOn && pttMode && pttHeld);
   $("voiceBtn").classList.toggle("live", voiceOn && on);
 }
+let lastAloneHint = 0;
 function talk(on) {
   if (!pttMode || !voiceOn || pttHeld === on) return;
+  // Sesli sohbet artık isteğe bağlı: karşı taraf katılmadıysa konuşan bilsin.
+  if (on && !members.some((m) => m.id !== myId && m.voice) && Date.now() - lastAloneHint > 8000) {
+    lastAloneHint = Date.now();
+    toast("Karşı taraf sesli sohbette değil, seni duyamaz. Onun da mikrofon butonuna dokunması gerek.");
+  }
   pttHeld = on;
   applyMicGate();
 }
