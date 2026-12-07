@@ -276,7 +276,7 @@ function renderOffer() {
 async function startDownload(m, resume) {
   const fileInfo = { name: m.file.name, size: m.file.size };
   let sink;
-  if (resume && download && download.sink && download.file.name === fileInfo.name && download.file.size === fileInfo.size) {
+  if (resume && download && download.sink && !download.sinkBroken && download.file.name === fileInfo.name && download.file.size === fileInfo.size) {
     sink = download.sink;
   } else {
     try {
@@ -355,10 +355,10 @@ async function finishDownload(dl) {
     if (file.size !== dl.file.size) {
       // Yazma sessizce başarısız olduysa (ör. telefonda yer kalmadı) boş/eksik
       // dosyayı açıp "biçim desteklenmiyor" dememek için burada dur.
-      dl.received = Math.min(dl.received, file.size);
-      fail(file.size === 0
-        ? "Dosya telefona yazılamadı (0 B). Telefonda yeterli boş yer olduğundan emin olup tekrar dene."
-        : "Dosya eksik kaydedildi. Telefonda yeterli boş yer olduğundan emin olup tekrar dene.");
+      // Bu kayıt yeri bozuk: "Devam et" yeni bir yere baştan yazsın.
+      dl.received = 0;
+      dl.sinkBroken = true;
+      fail("Dosya cihaza kaydedilemedi. Sayfayı yenileyip tekrar indir.");
       return;
     }
     dl.state = "done";
@@ -400,7 +400,9 @@ function cancelDownload() {
 
 // Diske yaz (Chrome/Edge masaüstü) ya da belleğe topla (diğerleri).
 async function makeSink(fileInfo) {
-  if (window.showSaveFilePicker) {
+  // Android Chrome'da kaydetme penceresi var ama seçilen klasöre yazılan büyük
+  // dosya 0 B kalıyor (2026-12-07, Chrome 158). Telefonda OPFS kullan.
+  if (window.showSaveFilePicker && !/Android/i.test(navigator.userAgent)) {
     const ext = (fileInfo.name.match(/\.[a-z0-9]+$/i) || [""])[0];
     const handle = await window.showSaveFilePicker({
       suggestedName: fileInfo.name,
@@ -823,7 +825,7 @@ function renderUploadProgress(up, bytes) {
 async function startCloudDownload(sh, resume) {
   const fileInfo = { name: sh.name, size: sh.size };
   let sink;
-  if (resume && download && download.sink && download.shared && download.shared.key === sh.key) {
+  if (resume && download && download.sink && !download.sinkBroken && download.shared && download.shared.key === sh.key) {
     sink = download.sink;
   } else {
     try {
