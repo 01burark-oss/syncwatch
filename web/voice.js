@@ -64,8 +64,45 @@ function applyMicGate() {
   $("voiceBtn").classList.toggle("live", voiceOn && on);
 }
 let lastAloneHint = 0;
+// Bas konuş sırasında mikrofondan gerçekten ses geliyor mu, karşıya gidiyor mu?
+let micMeter = null; // { an, buf }
+let holdInfo = null;
+function micLevel() {
+  if (!micMeter) return -1;
+  micMeter.an.getFloatTimeDomainData(micMeter.buf);
+  let p = 0;
+  for (const x of micMeter.buf) p = Math.max(p, Math.abs(x));
+  return p;
+}
+async function sentBytes() {
+  let n = 0;
+  for (const v of vpeers.values()) {
+    try { (await v.pc.getStats()).forEach((r) => { if (r.type === "outbound-rtp" && r.kind === "audio") n += r.bytesSent || 0; }); } catch {}
+  }
+  return n;
+}
+function startHold() {
+  const h = { t: Date.now(), peak: 0, bytes0: 0, timer: 0 };
+  holdInfo = h;
+  sentBytes().then((b) => { h.bytes0 = b; });
+  h.timer = setInterval(() => { h.peak = Math.max(h.peak, micLevel()); }, 100);
+}
+async function endHold() {
+  const h = holdInfo;
+  holdInfo = null;
+  if (!h) return;
+  clearInterval(h.timer);
+  const dur = (Date.now() - h.t) / 1000;
+  if (dur < 1.5) return;
+  const sent = (await sentBytes()) - h.bytes0;
+  const t = micStream && micStream.getAudioTracks()[0];
+  const ts = sendStream && sendStream.getAudioTracks()[0];
+  vdiag(`bas konuş ${dur.toFixed(1)}sn seviye=${h.peak.toFixed(3)} giden=${sent}B mik="${t ? t.label.slice(0, 40) : "-"}" muted=${t ? t.muted : "-"} enabled=${ts ? ts.enabled : "-"} eş=${vpeers.size}`);
+  if (h.peak >= 0 && h.peak < 0.003) toast("Mikrofonundan ses gelmiyor. Tarayıcıda doğru mikrofonun seçili olduğunu ve sessize alınmadığını kontrol et.");
+}
 function talk(on) {
   if (!pttMode || !voiceOn || pttHeld === on) return;
+  if (on) startHold(); else endHold();
   // Sesli sohbet artık isteğe bağlı: karşı taraf katılmadıysa konuşan bilsin.
   if (on && !members.some((m) => m.id !== myId && m.voice) && Date.now() - lastAloneHint > 8000) {
     lastAloneHint = Date.now();
@@ -173,6 +210,16 @@ async function openMic(strong) {
   micStream = mic;
   sendStream = out;
   micChain = chain;
+  micMeter = null;
+  try {
+    ensureAudioCtx();
+    if (audioCtx) {
+      const an = audioCtx.createAnalyser();
+      an.fftSize = 1024;
+      audioCtx.createMediaStreamSource(mic).connect(an);
+      micMeter = { an, buf: new Float32Array(an.fftSize) };
+    }
+  } catch {}
 }
 
 function closeMic() {
