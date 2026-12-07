@@ -213,8 +213,7 @@ function enterRoom(code, create) {
   document.title = roomId + " · SyncWatch";
   renderPeople();
   connect();
-  // Sesli sohbet odaya girince açılır (varsayılan açık mikrofon).
-  if (typeof joinVoice === "function" && safeGet("sw-voice-auto") !== "0") joinVoice();
+  // Sesli sohbet kendiliğinden açılmaz: isteyen mikrofon butonuna dokunup katılır.
 }
 
 // Bağlanılan oda sunucuda yok (yanlış kod ya da silinmiş oda): giriş ekranına dön.
@@ -538,6 +537,11 @@ let codecWarn = null;
 function setCodecWarn(text, file) { codecWarn = { text, file }; showNotice(text); }
 function loadFile(f) {
   if (!f) return;
+  if (!f.size) {
+    fileDiag(f, "boş dosya");
+    showNotice(`“${f.name}” boş (0 B). Dosya düzgün inmemiş ya da kopyalanmamış, tekrar indirmeyi dene.`);
+    return;
+  }
   if (typeof onLocalFileOpened === "function") onLocalFileOpened();
   codecWarn = null;
   const prev = myFileObj;

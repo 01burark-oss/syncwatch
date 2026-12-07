@@ -24,7 +24,7 @@ let sendStream = null;       // karşıya giden ses (güçlü modda RNNoise çı
 let micChain = null;         // { ctx, nodes, rn } yalnız güçlü modda
 let audioCtx = null;         // konuşanı algılamak için
 let strongNs = readStrongNs();
-// Sesli sohbete otomatik bağlanılır, bas konuş varsayılan açık: mikrofon
+// Sesli sohbete butona dokununca bağlanılır, bas konuş varsayılan açık: mikrofon
 // yalnızca buton (ya da V tuşu) basılıyken karşıya ses gönderir.
 // Menüden kapatılınca mikrofon hep açık kalır.
 const PTT_KEY = "sw-ptt3";

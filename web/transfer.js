@@ -316,7 +316,8 @@ async function startDownload(m, resume) {
     dl.received += e.data.byteLength;
   };
   ch.onclose = () => {
-    if (download === dl && dl.state !== "done") failDownload("Bağlantı koptu.");
+    // Kaydedilirken kanalı biz kapatıyoruz; bu "koptu" sayılmamalı.
+    if (download === dl && dl.state !== "done" && dl.state !== "saving") failDownload("Bağlantı koptu.");
   };
   pc.onconnectionstatechange = () => {
     if (download !== dl) return;
@@ -342,8 +343,24 @@ async function finishDownload(dl) {
   dl.state = "saving";
   renderDownload();
   if (dl.peerId) closePeer(dl.peerId);
+  // failDownload "saving" durumunu yok sayar; buradan gelen hatalar sayılsın.
+  const fail = (reason) => { dl.state = "receiving"; failDownload(reason); };
   try {
+    if (dl.received < dl.file.size) {
+      fail(`Dosya eksik geldi.`);
+      return;
+    }
     const file = await dl.sink.finish(dl.file);
+    diag(`indirme bitti ${dl.sink.kind} alınan=${dl.received} dosya=${file.size}/${dl.file.size}`);
+    if (file.size !== dl.file.size) {
+      // Yazma sessizce başarısız olduysa (ör. telefonda yer kalmadı) boş/eksik
+      // dosyayı açıp "biçim desteklenmiyor" dememek için burada dur.
+      dl.received = Math.min(dl.received, file.size);
+      fail(file.size === 0
+        ? "Dosya telefona yazılamadı (0 B). Telefonda yeterli boş yer olduğundan emin olup tekrar dene."
+        : "Dosya eksik kaydedildi. Telefonda yeterli boş yer olduğundan emin olup tekrar dene.");
+      return;
+    }
     dl.state = "done";
     download = null;
     renderDownload();
@@ -352,13 +369,14 @@ async function finishDownload(dl) {
     if (dl.sink.kind !== "disk") offerSave(file);
   } catch (err) {
     console.warn(err);
-    failDownload("Dosya kaydedilemedi.");
+    diag(`kaydetme hatası ${err && err.name}: ${err && err.message}`);
+    fail(err && err.name === "QuotaExceededError" ? "Cihazda yer kalmadı. Biraz yer açıp tekrar dene." : "Dosya kaydedilemedi.");
   }
 }
 
 function failDownload(reason) {
   const dl = download;
-  if (!dl || dl.state === "failed") return;
+  if (!dl || dl.state === "failed" || dl.state === "saving" || dl.state === "done") return;
   diag(`indirme durdu: ${reason} alınan=${dl.received}/${dl.file.size} durum=${dl.state}`);
   dl.state = "failed";
   dl.error = reason;
@@ -423,12 +441,25 @@ function diskSink(handle) {
   let writable = null;
   let chain = Promise.resolve();
   let written = 0;
+  // Aynı akışı iki kez kapatmak (ör. bitiş ile hata aynı anda) yazılanı
+  // kaybettirebiliyor: kapatma tek bir sözle yapılır.
+  let closing = null;
+  const closeW = () => {
+    if (!writable) return closing || Promise.resolve();
+    const w = writable;
+    writable = null;
+    closing = w.close().finally(() => { if (closing === c) closing = null; });
+    const c = closing;
+    return c;
+  };
   return {
     kind: "disk",
     async reopen() {
       // Daha önce yarım kaldıysa, yazılmış kısmı koru ve sonuna ekle.
-      await chain;
-      if (writable) { try { await writable.close(); } catch {} }
+      await chain.catch(() => {});
+      chain = Promise.resolve();
+      try { await closeW(); } catch {}
+      this.failed = null;
       const existing = (await handle.getFile()).size;
       written = existing;
       writable = await handle.createWritable({ keepExistingData: existing > 0 });
@@ -437,10 +468,27 @@ function diskSink(handle) {
     },
     write(buf) {
       chain = chain.then(() => writable.write(buf)).then(() => { written += buf.byteLength; });
+      chain.catch((err) => {
+        if (this.failed) return;
+        this.failed = err;
+        diag(`diske yazma hatası ${err && err.name}: ${err && err.message} yazılan=${written}`);
+        if (download && download.sink === this) {
+          failDownload(err && err.name === "QuotaExceededError"
+            ? "Cihazda yer kalmadı. Biraz yer açıp tekrar dene, kaldığı yerden devam eder."
+            : "Dosya cihaza yazılamadı.");
+        }
+      });
     },
     flush() { return chain; },
-    async pause() { await chain.catch(() => {}); if (writable) { await writable.close(); writable = null; } },
-    async finish() { await chain; await writable.close(); writable = null; const f = await handle.getFile(); f._handle = handle; f._src = "indirme"; return f; },
+    async pause() { await chain.catch(() => {}); await closeW(); },
+    async finish() {
+      await chain;
+      await closeW();
+      const f = await handle.getFile();
+      f._handle = handle;
+      f._src = "indirme";
+      return f;
+    },
     async abort() { if (writable) { await writable.abort(); writable = null; } },
   };
 }
@@ -492,6 +540,7 @@ function offerSave(file) {
 let phoneSaving = false;
 async function saveToPhone(file) {
   if (phoneSaving) return;
+  if (!file.size) { toast("Dosya boş (0 B), kaydedilecek bir şey yok"); return; }
   phoneSaving = true;
   const a = $("saveLink");
   const N = window.SyncWatchNative;
