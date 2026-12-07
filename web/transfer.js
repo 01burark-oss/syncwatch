@@ -267,10 +267,28 @@ function renderOffer() {
   }
   const m = offerFor();
   if (!m) { box.hidden = true; return; }
+  autoOpenCopy(m.file);
   box.hidden = false;
   $("offerText").textContent = `${m.name} “${m.file.name}” dosyasını açtı (${fmtSize(m.file.size)}).`;
   $("offerNote").textContent = "Dosya doğrudan onun cihazından gelir, indirme bitene kadar onun sayfası açık kalmalı.";
   $("offerBtn").onclick = () => startDownload(m);
+}
+
+// Karşı tarafın açtığı film bu cihaza daha önce tam indiyse (tarayıcının
+// deposunda duruyorsa) yeniden indirmeden kendiliğinden aç.
+const autoTried = new Set();
+async function autoOpenCopy(info) {
+  const key = `${info.size}-${info.name}`;
+  if (autoTried.has(key) || typeof opfsCopy !== "function") return;
+  autoTried.add(key);
+  // Bu dosya açılırken sayfa çöktüyse tekrar tekrar açıp döngüye girmesin.
+  if (typeof crashedOpening !== "undefined" && crashedOpening && crashedOpening.size === info.size && crashedOpening.name === info.name) return;
+  const f = await opfsCopy(info);
+  if (!f || myFile || (download && download.state !== "idle" && download.state !== "failed")) return;
+  f._src = "indirme";
+  f._opfsName = key.replace(/[\\/:*?"<>|]/g, "_");
+  toast("Film bu cihazda zaten var, açılıyor");
+  loadFile(f);
 }
 
 async function startDownload(m, resume) {

@@ -559,14 +559,14 @@ function setCodecWarn(text, file, action) { codecWarn = { text, file, action }; 
 function loadFile(f) {
   if (!f) return;
   if (!f.size) {
-    fileDiag(f, "boş dosya");
+    openDiag(f, "boş dosya");
     showNotice(`“${f.name}” boş (0 B). Dosya düzgün inmemiş ya da kopyalanmamış, tekrar indirmeyi dene.`);
     return;
   }
   if (typeof onLocalFileOpened === "function") onLocalFileOpened();
   codecWarn = null;
   safeSet(OPENING_KEY, JSON.stringify({ name: f.name, size: f.size, src: f._src || "", t: Date.now() }));
-  fileDiag(f, `açılıyor (${f._src || "-"})`);
+  openDiag(f, `açılıyor (${f._src || "-"})`);
   const prev = myFileObj;
   if (prev) savePos(prev, video.currentTime);
   fileLoaded = false;
@@ -589,11 +589,11 @@ function loadFile(f) {
     video.removeEventListener("error", onError);
     // Görüntü çözülemediyse (ör. HEVC) ekran siyah kalır, yalnızca ses gelir.
     if (!video.videoWidth && !video.videoHeight) {
-      fileDiag(f, "görüntü yok");
+      openDiag(f, "görüntü yok");
       fail(videoCodecMsg(ext));
       return;
     }
-    fileDiag(f, `açıldı ${video.videoWidth}x${video.videoHeight} ${Math.round(video.duration)}sn`);
+    openDiag(f, `açıldı ${video.videoWidth}x${video.videoHeight} ${Math.round(video.duration)}sn`);
     onMeta();
   };
   const onLoaded = () => {
@@ -662,13 +662,13 @@ function loadFile(f) {
   const onError = () => {
     if (done) return;
     const e = video.error;
-    fileDiag(f, `hata ${e && e.code} ${e && e.message}`);
+    openDiag(f, `hata ${e && e.code} ${e && e.message}`);
     fail(openErrorMsg(ext, e));
   };
   // Hiçbir olay gelmezse (bozuk/çok garip dosya) sonsuza kadar bekleme.
   const stallTimer = setTimeout(() => {
     if (done) return;
-    fileDiag(f, "zaman aşımı");
+    openDiag(f, "zaman aşımı");
     fail("Bu dosya açılamadı (tarayıcı okuyamadı). Dosyayı MP4'e çevirip tekrar dene.");
   }, 25000);
   video.addEventListener("loadedmetadata", onLoaded, { once: true });
@@ -706,7 +706,7 @@ async function showCrashNotice(o) {
 
 // ---------- Kodek sorunları ----------
 const IS_SAFARI = /^((?!chrome|android|crios|fxios).)*safari/i.test(navigator.userAgent);
-function fileDiag(f, text) {
+function openDiag(f, text) {
   try { send({ type: "diag", text: `dosya ${f.name.slice(-40)} ${f.type || "-"} ${Math.round(f.size / 1048576)}MB: ${text} | ${navigator.userAgent.slice(0, 160)}` }); } catch {}
 }
 function openErrorMsg(ext, e) {
@@ -752,7 +752,7 @@ function watchAudio(f, ext) {
     if (!codec || myFileObj !== f) return;
     const warn = () => {
       if (myFileObj !== f) return;
-      fileDiag(f, `ses çalınamıyor ${codec}`);
+      openDiag(f, `ses çalınamıyor ${codec}`);
       setCodecWarn(`Bu videonun sesi ${codec} biçiminde ve bu tarayıcı o sesi çalamıyor: görüntü oynar ama ses gelmez. Sesli izlemek için sesi AAC olan bir sürüm kullan.`);
     };
     if (!("webkitAudioDecodedByteCount" in video)) { warn(); return; }
