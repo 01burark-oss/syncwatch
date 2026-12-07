@@ -692,6 +692,8 @@ async function showCrashNotice(o) {
   const actions = copy ? [
     { label: "Tekrar aç", onClick: () => { copy._src = "indirme"; copy._opfsName = `${o.size}-${o.name}`; loadFile(copy); } },
     { label: "İndirilenler'e kaydet", alt: true, onClick: () => {
+      // Android uygulaması: blob linki inmez, uygulamanın köprüsüyle kaydet.
+      if (window.SyncWatchNative && typeof saveToPhone === "function") { saveToPhone(copy); return; }
       const a = document.createElement("a");
       a.href = URL.createObjectURL(copy);
       a.download = o.name;

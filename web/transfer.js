@@ -558,6 +558,7 @@ function offerSave(file) {
 }
 
 let phoneSaving = false;
+let lastSavePct = -1;
 async function saveToPhone(file) {
   if (phoneSaving) return;
   if (!file.size) { toast("Dosya boş (0 B), kaydedilecek bir şey yok"); return; }
@@ -575,7 +576,9 @@ async function saveToPhone(file) {
       let bin = "";
       for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
       if (!N.write(id, btoa(bin))) throw new Error("yazılamadı");
-      a.textContent = `Kaydediliyor · %${Math.floor(((pos + buf.length) / file.size) * 100)}`;
+      const pct = Math.floor(((pos + buf.length) / file.size) * 100);
+      a.textContent = `Kaydediliyor · %${pct}`;
+      if (a.hidden && pct % 10 === 0 && pct !== lastSavePct) { lastSavePct = pct; toast(`Telefona kaydediliyor · %${pct}`); }
     }
     const where = N.finish(id);
     if (!where) throw new Error("bitmedi");
