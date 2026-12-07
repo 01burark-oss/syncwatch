@@ -213,6 +213,7 @@ function enterRoom(code, create) {
   document.title = roomId + " · SyncWatch";
   renderPeople();
   connect();
+  if (crashedOpening) showCrashNotice(crashedOpening);
   // Sesli sohbet kendiliğinden açılmaz: isteyen mikrofon butonuna dokunup katılır.
 }
 
@@ -300,6 +301,25 @@ function connect() {
   };
 }
 
+// Bağlantı yokken yazılan teşhis satırları bağlanınca gönderilir.
+const pendingDiag = [];
+// Video açılırken sayfa kapanırsa (telefonda bellek yetmeyince sekme çöker)
+// bir sonraki açılışta bunu kaydet ve kullanıcıya söyle.
+const OPENING_KEY = "sw-opening";
+let crashedOpening = null;
+(() => {
+  const v = safeGet(OPENING_KEY);
+  if (!v) return;
+  try { localStorage.removeItem(OPENING_KEY); } catch {}
+  try {
+    const o = JSON.parse(v);
+    if (Date.now() - o.t < 15 * 60 * 1000) {
+      crashedOpening = o;
+      pendingDiag.push(`dosya ${String(o.name).slice(-40)} ${Math.round(o.size / 1048576)}MB: açılırken sayfa kapandı (${o.src}) | ${navigator.userAgent.slice(0, 160)}`);
+    }
+  } catch {}
+})();
+
 function send(m) {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
 }
@@ -308,6 +328,7 @@ let wasConnected = false;
 let connected = false;
 function setConn(ok) {
   connected = ok;
+  if (ok && pendingDiag.length) setTimeout(() => { for (const t of pendingDiag.splice(0)) send({ type: "diag", text: t }); }, 500);
   const dot = $("connDot");
   dot.classList.toggle("ok", ok);
   dot.title = ok ? "Bağlı" : "Bağlantı bekleniyor";
@@ -534,7 +555,7 @@ $("readyBtn").addEventListener("click", () => {
 // Dosya açılamadı / ses çalınamıyor uyarısı: başka bildirimler silmesin diye
 // dosyaya bağlı tutulur, yeni dosya seçilince kalkar.
 let codecWarn = null;
-function setCodecWarn(text, file) { codecWarn = { text, file }; showNotice(text); }
+function setCodecWarn(text, file, action) { codecWarn = { text, file, action }; showNotice(text, action); }
 function loadFile(f) {
   if (!f) return;
   if (!f.size) {
@@ -544,6 +565,8 @@ function loadFile(f) {
   }
   if (typeof onLocalFileOpened === "function") onLocalFileOpened();
   codecWarn = null;
+  safeSet(OPENING_KEY, JSON.stringify({ name: f.name, size: f.size, src: f._src || "", t: Date.now() }));
+  fileDiag(f, `açılıyor (${f._src || "-"})`);
   const prev = myFileObj;
   if (prev) savePos(prev, video.currentTime);
   fileLoaded = false;
@@ -561,6 +584,7 @@ function loadFile(f) {
   const finish = () => {
     if (done) return;
     done = true;
+    try { localStorage.removeItem(OPENING_KEY); } catch {}
     clearTimeout(stallTimer);
     video.removeEventListener("error", onError);
     // Görüntü çözülemediyse (ör. HEVC) ekran siyah kalır, yalnızca ses gelir.
@@ -615,6 +639,7 @@ function loadFile(f) {
   };
   const fail = (msg) => {
     done = true;
+    try { localStorage.removeItem(OPENING_KEY); } catch {}
     clearTimeout(stallTimer);
     video.removeEventListener("loadedmetadata", onLoaded);
     video.removeEventListener("error", onError);
@@ -648,6 +673,35 @@ function loadFile(f) {
   }, 25000);
   video.addEventListener("loadedmetadata", onLoaded, { once: true });
   video.addEventListener("error", onError, { once: true });
+}
+
+// Video açılırken sekme kapandıysa: indirilen kopya telefonda (OPFS) duruyor.
+// İndirilenler'e kaydedilebilsin ki telefonun kendi oynatıcısıyla da açılsın.
+async function opfsCopy(o) {
+  try {
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("indirilenler");
+    const h = await dir.getFileHandle(`${o.size}-${String(o.name).replace(/[\\/:*?"<>|]/g, "_")}`);
+    const f = await h.getFile();
+    return f.size === o.size ? f : null;
+  } catch { return null; }
+}
+async function showCrashNotice(o) {
+  const copy = o.src === "indirme" ? await opfsCopy(o) : null;
+  const text = `“${o.name}” açılırken sayfa kapandı. Telefonun belleği bu videoyu tarayıcıda açmaya yetmemiş olabilir; diğer uygulamaları kapatıp tekrar dene.`
+    + (copy ? " Dosya telefonda hazır, tekrar indirmen gerekmez." : "");
+  const actions = copy ? [
+    { label: "Tekrar aç", onClick: () => { copy._src = "indirme"; copy._opfsName = `${o.size}-${o.name}`; loadFile(copy); } },
+    { label: "İndirilenler'e kaydet", alt: true, onClick: () => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(copy);
+      a.download = o.name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      toast("İndirilenler klasörüne kaydediliyor…");
+    } },
+  ] : undefined;
+  setCodecWarn(text, null, actions);
 }
 
 // ---------- Kodek sorunları ----------
@@ -863,11 +917,12 @@ function sameFile(a, b) {
 function checkFiles() {
   renderPeopleMenu();
   if (typeof refileWarn !== "undefined" && refileWarn) { showNotice(refileWarn.text, refileWarn.action); return; }
-  const idle = codecWarn && codecWarn.file === myFileObj ? codecWarn.text : "";
-  if (!myFile) { showNotice(idle); return; }
+  const cw = codecWarn && codecWarn.file === myFileObj ? codecWarn : null;
+  const idle = cw ? cw.text : "";
+  if (!myFile) { showNotice(idle, cw && cw.action); return; }
   const others = members.filter((m) => m.id !== myId && m.file);
   const odd = others.find((m) => !sameFile(m.file, myFile));
-  if (!odd) { showNotice(idle); return; }
+  if (!odd) { showNotice(idle, cw && cw.action); return; }
   // İki taraf farklı video açtı: hangisi izlenecekse ona geçilebilsin.
   const actions = [];
   const mine = recentFiles.find((f) => f.name === odd.file.name && f.size === odd.file.size);
