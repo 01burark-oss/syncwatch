@@ -532,9 +532,14 @@ $("readyBtn").addEventListener("click", () => {
 });
 
 // ---------- Dosyalar ----------
+// Dosya açılamadı / ses çalınamıyor uyarısı: başka bildirimler silmesin diye
+// dosyaya bağlı tutulur, yeni dosya seçilince kalkar.
+let codecWarn = null;
+function setCodecWarn(text, file) { codecWarn = { text, file }; showNotice(text); }
 function loadFile(f) {
   if (!f) return;
   if (typeof onLocalFileOpened === "function") onLocalFileOpened();
+  codecWarn = null;
   const prev = myFileObj;
   if (prev) savePos(prev, video.currentTime);
   fileLoaded = false;
@@ -547,8 +552,43 @@ function loadFile(f) {
   $("fileName").textContent = f.name;
   $("fileName").title = f.name;
 
-  const onMeta = () => {
+  let done = false;
+  const ext = (f.name.match(/\.([^.]+)$/) || [, ""])[1].toLowerCase();
+  const finish = () => {
+    if (done) return;
+    done = true;
+    clearTimeout(stallTimer);
     video.removeEventListener("error", onError);
+    // Görüntü çözülemediyse (ör. HEVC) ekran siyah kalır, yalnızca ses gelir.
+    if (!video.videoWidth && !video.videoHeight) {
+      fileDiag(f, "görüntü yok");
+      fail(videoCodecMsg(ext));
+      return;
+    }
+    fileDiag(f, `açıldı ${video.videoWidth}x${video.videoHeight} ${Math.round(video.duration)}sn`);
+    onMeta();
+  };
+  const onLoaded = () => {
+    if (done) return;
+    // Tarayıcıda kaydedilmiş webm'lerde süre yazmaz (Infinity): sona atlayıp
+    // gerçek süreyi öğrenip başa dönüyoruz, yoksa ilerleme çubuğu çalışmaz.
+    if (!isFinite(video.duration)) {
+      const restore = () => {
+        video.removeEventListener("durationchange", onDur);
+        clearTimeout(durTimer);
+        // Başa dönüş bitmeden odaya "seek" gitmesin: seeked'i bekle.
+        video.addEventListener("seeked", finish, { once: true });
+        video.currentTime = 0;
+      };
+      const onDur = () => { if (isFinite(video.duration)) restore(); };
+      const durTimer = setTimeout(restore, 8000);
+      video.addEventListener("durationchange", onDur);
+      video.currentTime = 1e101;
+      return;
+    }
+    finish();
+  };
+  const onMeta = () => {
     fileLoaded = true;
     myFile = { name: f.name, size: f.size, duration: video.duration || 0 };
     myFileObj = f;
@@ -567,13 +607,19 @@ function loadFile(f) {
     if (typeof onMyFileChanged === "function") onMyFileChanged();
     $("readyOverlay").hidden = false;
     checkFiles();
+    watchAudio(f, ext);
   };
-  const onError = () => {
-    video.removeEventListener("loadedmetadata", onMeta);
+  const fail = (msg) => {
+    done = true;
+    clearTimeout(stallTimer);
+    video.removeEventListener("loadedmetadata", onLoaded);
+    video.removeEventListener("error", onError);
+    video.removeAttribute("src");
+    video.load();
     // Başka bir dosyadan geçerken açılamadıysa önceki videoya geri dön.
     if (prev && prev !== f) {
-      toast("Bu dosya tarayıcıda açılamadı, önceki videoya dönüldü");
       loadFile(prev);
+      setCodecWarn(msg, prev);
       return;
     }
     myFile = null;
@@ -582,26 +628,118 @@ function loadFile(f) {
     $("videoWrap").classList.add("empty");
     $("placeholder").hidden = false;
     $("fileBar").hidden = true;
-    showNotice("Bu dosya tarayıcıda açılamadı. Dosyayı MP4'e çevirip tekrar dene.");
+    setCodecWarn(msg, null);
   };
-  video.addEventListener("loadedmetadata", onMeta, { once: true });
+  const onError = () => {
+    if (done) return;
+    const e = video.error;
+    fileDiag(f, `hata ${e && e.code} ${e && e.message}`);
+    fail(openErrorMsg(ext, e));
+  };
+  // Hiçbir olay gelmezse (bozuk/çok garip dosya) sonsuza kadar bekleme.
+  const stallTimer = setTimeout(() => {
+    if (done) return;
+    fileDiag(f, "zaman aşımı");
+    fail("Bu dosya açılamadı (tarayıcı okuyamadı). Dosyayı MP4'e çevirip tekrar dene.");
+  }, 25000);
+  video.addEventListener("loadedmetadata", onLoaded, { once: true });
   video.addEventListener("error", onError, { once: true });
 }
 
+// ---------- Kodek sorunları ----------
+const IS_SAFARI = /^((?!chrome|android|crios|fxios).)*safari/i.test(navigator.userAgent);
+function fileDiag(f, text) {
+  try { send({ type: "diag", text: `dosya ${f.name.slice(-40)} ${f.type || "-"} ${Math.round(f.size / 1048576)}MB: ${text} | ${navigator.userAgent.slice(0, 160)}` }); } catch {}
+}
+function openErrorMsg(ext, e) {
+  if (ext === "mkv" && IS_SAFARI) return "Safari MKV dosyalarını açamıyor. Chrome ya da Edge ile açarsan oynar.";
+  if (ext === "webm" && IS_SAFARI) return "Safari bu webm dosyasını açamıyor. Chrome, Edge ya da Firefox ile açarsan oynar.";
+  if (ext === "avi") return "Tarayıcılar AVI dosyalarını oynatamıyor. Dosyayı MP4'e çevirip tekrar dene.";
+  if (e && e.code === 4) return "Bu dosyanın görüntü biçimi tarayıcıda desteklenmiyor. Chrome ya da Edge'in güncel sürümünü dene, olmazsa MP4'e (H.264) çevir.";
+  return "Bu dosya tarayıcıda açılamadı. Dosyayı MP4'e çevirip tekrar dene.";
+}
+function videoCodecMsg(ext) {
+  return "Bu videonun görüntüsü (büyük ihtimalle HEVC/H.265) bu tarayıcıda çözülemiyor, sadece ses geliyor. "
+    + "Windows'ta Edge ya da güncel Chrome genelde açar; olmazsa dosyayı H.264'e çevir.";
+}
+
+// MKV/MP4'teki ses kodeğini dosyanın başından/sonundan bulur. Tarayıcılar
+// AC3, E-AC3, DTS ve TrueHD sesi çalamaz: video oynar ama ses gelmez.
+async function badAudioCodec(f) {
+  const mkv = /\.(mkv|webm)$/i.test(f.name);
+  const names = mkv
+    ? { "A_AC3": "AC3", "A_EAC3": "E-AC3", "A_DTS": "DTS", "A_TRUEHD": "TrueHD" }
+    : { "ac-3": "AC3", "ec-3": "E-AC3", "dtsc": "DTS", "dtsh": "DTS", "dtsl": "DTS", "mlpa": "TrueHD" };
+  const scan = async (a, b) => {
+    const buf = new Uint8Array(await f.slice(a, b).arrayBuffer());
+    let s = "";
+    for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+    const found = [];
+    for (const k of Object.keys(names)) if (s.includes(k)) found.push(names[k]);
+    // Dosyada iyi bir ses de varsa (ör. AAC ikinci iz) uyarma.
+    const good = mkv ? /A_AAC|A_OPUS|A_VORBIS|A_FLAC|A_MPEG\/L3/.test(s) : /mp4a|Opus|fLaC/.test(s);
+    return { found, good };
+  };
+  try {
+    const head = await scan(0, 4 * 1048576);
+    const tail = f.size > 8 * 1048576 ? await scan(f.size - 4 * 1048576, f.size) : { found: [], good: false };
+    const found = [...new Set([...head.found, ...tail.found])];
+    if (!found.length || head.good || tail.good) return null;
+    return found[0];
+  } catch { return null; }
+}
+function watchAudio(f, ext) {
+  if (!/^(mkv|mp4|m4v|mov)$/.test(ext) || IS_SAFARI) return; // Safari AC3'ü çalabiliyor
+  badAudioCodec(f).then((codec) => {
+    if (!codec || myFileObj !== f) return;
+    const warn = () => {
+      if (myFileObj !== f) return;
+      fileDiag(f, `ses çalınamıyor ${codec}`);
+      setCodecWarn(`Bu videonun sesi ${codec} biçiminde ve bu tarayıcı o sesi çalamıyor: görüntü oynar ama ses gelmez. Sesli izlemek için sesi AAC olan bir sürüm kullan.`);
+    };
+    if (!("webkitAudioDecodedByteCount" in video)) { warn(); return; }
+    // Chrome/Edge: birkaç saniye oynadıktan sonra gerçekten ses çözülüyor mu bak.
+    let from = null;
+    const check = () => {
+      if (myFileObj !== f) { video.removeEventListener("timeupdate", check); return; }
+      if (video.paused) return;
+      if (from == null) { from = video.currentTime; return; }
+      if (video.currentTime - from < 2) return;
+      video.removeEventListener("timeupdate", check);
+      if (video.webkitAudioDecodedByteCount === 0 && video.webkitVideoDecodedByteCount > 0) warn();
+    };
+    video.addEventListener("timeupdate", check);
+  });
+}
+
+// Seçilen/bırakılan dosyalar: video + altyazı birlikte gelebilir.
+function openFiles(list, src) {
+  const files = [...(list || [])];
+  const isSub = (x) => /\.(srt|vtt)$/i.test(x.name);
+  const vid = files.find((x) => !isSub(x));
+  const sub = files.find(isSub);
+  if (vid) { vid._src = vid._src || src; loadFile(vid); }
+  if (sub) loadSubtitle(sub);
+}
+
 for (const id of ["fileInput", "fileInput2"]) {
-  $(id).addEventListener("change", (e) => { const f = e.target.files[0]; if (f) f._src = "input"; loadFile(f); e.target.value = ""; });
+  $(id).addEventListener("change", (e) => { openFiles(e.target.files, "input"); e.target.value = ""; });
   // Masaüstü Chrome/Edge: dosyayı tutamaçla seç. Dosya diskte değişip eski
   // kopyası okunamazsa (ör. karşı taraf indirirken) yeniden seçmeye gerek kalmaz.
   if (window.showOpenFilePicker && !matchMedia("(pointer: coarse)").matches) {
     $(id).addEventListener("click", (e) => {
       e.preventDefault();
       window.showOpenFilePicker({
-        types: [{ description: "Video", accept: { "video/*": [".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi"] } }],
-      }).then(async ([h]) => {
-        const f = await h.getFile();
-        f._handle = h;
-        f._src = "picker";
-        loadFile(f);
+        multiple: true,
+        types: [{ description: "Video ve altyazı", accept: { "video/*": [".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi"], "text/plain": [".srt", ".vtt"] } }],
+      }).then(async (hs) => {
+        const files = [];
+        for (const h of hs) {
+          const f = await h.getFile();
+          f._handle = h;
+          files.push(f);
+        }
+        openFiles(files, "picker");
       }).catch((err) => { if (!err || err.name !== "AbortError") console.warn(err); });
     });
   }
@@ -614,13 +752,15 @@ wrap.addEventListener("dragleave", () => wrap.classList.remove("dragging"));
 wrap.addEventListener("drop", (e) => {
   e.preventDefault();
   wrap.classList.remove("dragging");
-  const f = e.dataTransfer.files[0];
-  if (!f) return;
-  f._src = "drop";
+  const files = [...e.dataTransfer.files];
+  if (!files.length) return;
   // Chrome: dosya tutamacını da al; dosya sonradan okunamazsa tazelenir.
-  const item = e.dataTransfer.items && e.dataTransfer.items[0];
-  if (item && item.getAsFileSystemHandle) item.getAsFileSystemHandle().then((h) => { if (h && h.kind === "file") f._handle = h; }).catch(() => {});
-  if (/\.(srt|vtt)$/i.test(f.name)) loadSubtitle(f); else loadFile(f);
+  const items = e.dataTransfer.items ? [...e.dataTransfer.items] : [];
+  items.forEach((item, i) => {
+    const f = files[i];
+    if (f && item.getAsFileSystemHandle) item.getAsFileSystemHandle().then((h) => { if (h && h.kind === "file") f._handle = h; }).catch(() => {});
+  });
+  openFiles(files, "drop");
 });
 
 // ---------- Odadakiler ----------
@@ -719,10 +859,11 @@ function sameFile(a, b) {
 function checkFiles() {
   renderPeopleMenu();
   if (typeof refileWarn !== "undefined" && refileWarn) { showNotice(refileWarn.text, refileWarn.action); return; }
-  if (!myFile) { showNotice(""); return; }
+  const idle = codecWarn && codecWarn.file === myFileObj ? codecWarn.text : "";
+  if (!myFile) { showNotice(idle); return; }
   const others = members.filter((m) => m.id !== myId && m.file);
   const odd = others.find((m) => !sameFile(m.file, myFile));
-  if (!odd) { showNotice(""); return; }
+  if (!odd) { showNotice(idle); return; }
   // İki taraf farklı video açtı: hangisi izlenecekse ona geçilebilsin.
   const actions = [];
   const mine = recentFiles.find((f) => f.name === odd.file.name && f.size === odd.file.size);
