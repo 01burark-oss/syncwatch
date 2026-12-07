@@ -269,9 +269,42 @@ function renderOffer() {
   if (!m) { box.hidden = true; return; }
   autoOpenCopy(m.file);
   box.hidden = false;
-  $("offerText").textContent = `${m.name} “${m.file.name}” dosyasını açtı (${fmtSize(m.file.size)}).`;
+  const local = localCopies.get(m.file.size);
+  if (local) {
+    // Film bu bilgisayarda var: indirmek yerine tek dokunuşla aç.
+    $("offerText").textContent = `${m.name} “${baseName(m.file)}” dosyasını açtı. Bu film bilgisayarında var: “${local.name}”.`;
+    $("offerNote").textContent = "Dosya erişimi için tarayıcı bir kez izin isteyebilir.";
+    $("offerBtn").textContent = "Bilgisayarımdakini aç";
+    $("offerBtn").onclick = () => openLocalCopy(local);
+    return;
+  }
+  $("offerBtn").textContent = "İndir ve izle";
+  $("offerText").textContent = `${m.name} “${baseName(m.file)}” dosyasını açtı (${fmtSize(m.file.size)}).`;
   $("offerNote").textContent = "Dosya doğrudan onun cihazından gelir, indirme bitene kadar onun sayfası açık kalmalı.";
   $("offerBtn").onclick = () => startDownload(m);
+}
+
+// Eski sürümler indirilen dosyayı "boyut-ad" adıyla açıyordu: öneki gösterme.
+function baseName(info) {
+  const p = `${info.size}-`;
+  return info.name.startsWith(p) ? info.name.slice(p.length) : info.name;
+}
+const localCopies = new Map(); // boyut -> { name, size, handle }
+async function openLocalCopy(rec) {
+  try {
+    let perm = await rec.handle.queryPermission({ mode: "read" });
+    if (perm !== "granted") perm = await rec.handle.requestPermission({ mode: "read" });
+    if (perm !== "granted") { toast("Dosyaya erişim izni verilmedi"); return; }
+    const f = await rec.handle.getFile();
+    if (f.size !== rec.size) { localCopies.delete(rec.size); toast("Dosya değişmiş ya da taşınmış, elle seç"); renderOffer(); return; }
+    f._handle = rec.handle;
+    f._src = "picker";
+    loadFile(f);
+  } catch {
+    localCopies.delete(rec.size);
+    toast("Dosya bulunamadı (taşınmış ya da silinmiş olabilir), elle seç");
+    renderOffer();
+  }
 }
 
 // Karşı tarafın açtığı film bu cihaza daha önce tam indiyse (tarayıcının
@@ -283,10 +316,20 @@ async function autoOpenCopy(info) {
   autoTried.add(key);
   // Bu dosya açılırken sayfa çöktüyse tekrar tekrar açıp döngüye girmesin.
   if (typeof crashedOpening !== "undefined" && crashedOpening && crashedOpening.size === info.size && crashedOpening.name === info.name) return;
-  const f = await opfsCopy(info);
-  if (!f || myFile || (download && download.state !== "idle" && download.state !== "failed")) return;
+  const f = await opfsCopy({ name: baseName(info), size: info.size });
+  if (!f) {
+    // Bilgisayarda daha önce seçilmiş aynı boyutta dosya var mı?
+    const rec = typeof findHandle === "function" ? await findHandle(info.size) : null;
+    if (!rec || myFile) return;
+    localCopies.set(info.size, rec);
+    let perm = "prompt";
+    try { perm = await rec.handle.queryPermission({ mode: "read" }); } catch {}
+    if (perm === "granted") { toast("Film bilgisayarında var, açılıyor"); openLocalCopy(rec); }
+    else renderOffer();
+    return;
+  }
+  if (myFile || (download && download.state !== "idle" && download.state !== "failed")) return;
   f._src = "indirme";
-  f._opfsName = key.replace(/[\\/:*?"<>|]/g, "_");
   toast("Film bu cihazda zaten var, açılıyor");
   loadFile(f);
 }
@@ -453,7 +496,14 @@ async function opfsSink(fileInfo) {
   const sink = diskSink(handle);
   sink.kind = "opfs";
   const finish = sink.finish;
-  sink.finish = async () => { const f = await finish(); f._handle = null; f._opfsName = fname; return f; };
+  sink.finish = async () => {
+    const f = await finish();
+    // Depodaki ad "boyut-ad"; odaya ve ekrana asıl ad gitsin.
+    const g = new File([f], fileInfo.name, { type: f.type || guessType(fileInfo.name) });
+    g._opfsName = fname;
+    g._src = "indirme";
+    return g;
+  };
   return sink;
 }
 

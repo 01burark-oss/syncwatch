@@ -682,7 +682,11 @@ async function opfsCopy(o) {
     const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("indirilenler");
     const h = await dir.getFileHandle(`${o.size}-${String(o.name).replace(/[\\/:*?"<>|]/g, "_")}`);
     const f = await h.getFile();
-    return f.size === o.size ? f : null;
+    if (f.size !== o.size) return null;
+    // Depodaki ad "boyut-ad" biçiminde; kullanıcıya ve odaya asıl ad gitsin.
+    const g = new File([f], o.name, { type: f.type });
+    g._opfsName = h.name;
+    return g;
   } catch { return null; }
 }
 async function showCrashNotice(o) {
@@ -690,7 +694,7 @@ async function showCrashNotice(o) {
   const text = `“${o.name}” açılırken sayfa kapandı. Telefonun belleği bu videoyu tarayıcıda açmaya yetmemiş olabilir; diğer uygulamaları kapatıp tekrar dene.`
     + (copy ? " Dosya telefonda hazır, tekrar indirmen gerekmez." : "");
   const actions = copy ? [
-    { label: "Tekrar aç", onClick: () => { copy._src = "indirme"; copy._opfsName = `${o.size}-${o.name}`; loadFile(copy); } },
+    { label: "Tekrar aç", onClick: () => { copy._src = "indirme"; loadFile(copy); } },
     { label: "İndirilenler'e kaydet", alt: true, onClick: () => {
       // Android uygulaması: blob linki inmez, uygulamanın köprüsüyle kaydet.
       if (window.SyncWatchNative && typeof saveToPhone === "function") { saveToPhone(copy); return; }
@@ -704,6 +708,43 @@ async function showCrashNotice(o) {
     } },
   ] : undefined;
   setCodecWarn(text, null, actions);
+}
+
+// Bilgisayarda seçilen dosyaların tutamaçları (Chrome/Edge) saklanır: sayfa
+// yenilense de aynı film odada açıldığında yeniden seçmeye gerek kalmaz.
+function handleDb() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open("sw-files", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("h");
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function saveHandle(f) {
+  if (!f || !f._handle || !window.indexedDB || /\.(srt|vtt)$/i.test(f.name)) return;
+  try {
+    const db = await handleDb();
+    const tx = db.transaction("h", "readwrite");
+    const st = tx.objectStore("h");
+    st.put({ name: f.name, size: f.size, handle: f._handle, t: Date.now() }, String(f.size));
+    // En fazla 30 dosya tutulsun.
+    const all = await new Promise((r) => { const q = st.getAll(); q.onsuccess = () => r(q.result || []); q.onerror = () => r([]); });
+    if (all.length > 30) {
+      all.sort((a, b) => a.t - b.t);
+      for (const x of all.slice(0, all.length - 30)) st.delete(String(x.size));
+    }
+  } catch {}
+}
+async function findHandle(size) {
+  if (!window.indexedDB || !window.showOpenFilePicker) return null;
+  try {
+    const db = await handleDb();
+    return await new Promise((r) => {
+      const q = db.transaction("h").objectStore("h").get(String(size));
+      q.onsuccess = () => r(q.result || null);
+      q.onerror = () => r(null);
+    });
+  } catch { return null; }
 }
 
 // ---------- Kodek sorunları ----------
@@ -797,6 +838,7 @@ for (const id of ["fileInput", "fileInput2"]) {
         for (const h of hs) {
           const f = await h.getFile();
           f._handle = h;
+          saveHandle(f);
           files.push(f);
         }
         openFiles(files, "picker");
@@ -818,7 +860,7 @@ wrap.addEventListener("drop", (e) => {
   const items = e.dataTransfer.items ? [...e.dataTransfer.items] : [];
   items.forEach((item, i) => {
     const f = files[i];
-    if (f && item.getAsFileSystemHandle) item.getAsFileSystemHandle().then((h) => { if (h && h.kind === "file") f._handle = h; }).catch(() => {});
+    if (f && item.getAsFileSystemHandle) item.getAsFileSystemHandle().then((h) => { if (h && h.kind === "file") { f._handle = h; saveHandle(f); } }).catch(() => {});
   });
   openFiles(files, "drop");
 });
@@ -910,7 +952,9 @@ $("sInvite").addEventListener("click", () => { closeSheet(); $("copyLink").click
 // Aynı dosya mı? Ad ya da süre tutuyorsa aynı bölüm sayılır.
 function sameFile(a, b) {
   if (!a || !b) return false;
-  if (a.name === b.name && a.size === b.size) return true;
+  // Eski sürüm indirilen dosyaya "boyut-" öneki ekliyordu; aynı dosya sayılsın.
+  const strip = (x) => (x.name.startsWith(`${x.size}-`) ? x.name.slice(String(x.size).length + 1) : x.name);
+  if (a.size === b.size && strip(a) === strip(b)) return true;
   return a.duration > 0 && b.duration > 0 && Math.abs(a.duration - b.duration) <= 1;
 }
 
