@@ -109,6 +109,10 @@ function renderVoiceMenu() {
     : "Kapalı · tarayıcının normal engellemesi çalışıyor";
 }
 
+function vdiag(t) {
+  if (typeof diag === "function") diag(`ses: ${t} ice=${(iceServersCache || []).length}${(iceServersCache || []).some((x) => JSON.stringify(x.urls).includes("turn")) ? "+turn" : ""} ptt=${pttMode ? 1 : 0}`);
+}
+
 let voiceJoining = false;
 async function joinVoice() {
   if (voiceOn || voiceJoining) return; // çift dokunuşta mikrofon iki kez açılmasın
@@ -124,7 +128,8 @@ async function joinVoiceNow() {
   ensureAudioCtx(); // dokunuş anında oluşsun (iOS)
   try {
     await openMic(strongNs);
-  } catch {
+  } catch (err) {
+    vdiag(`mikrofon açılamadı ${err && err.name}`);
     setVoiceBtn("off");
     toast("Mikrofon izni verilmedi");
     return;
@@ -134,6 +139,7 @@ async function joinVoiceNow() {
   pttHeld = false;
   applyMicGate();
   send({ type: "voice", on: true });
+  vdiag(`katıldı, sohbette ${members.filter((m) => m.id !== myId && m.voice).length} kişi`);
   setVoiceBtn("on");
   toast(sameNetworkPeer() ? "Aynı ağdasınız: yankı olmaması için iki tarafta da kulaklık takın"
     : pttMode ? "Sesli sohbete bağlandın · konuşmak için “Bas konuş”u basılı tut"
@@ -327,6 +333,15 @@ function newVoicePeer(peerId) {
   pc.onicecandidate = (e) => { if (e.candidate) sendSignal(peerId, { kind: "v-ice", candidate: e.candidate }); };
   pc.ontrack = (e) => attachRemoteAudio(peerId, vp, e.streams[0] || new MediaStream([e.track]));
   pc.onconnectionstatechange = () => {
+    if (pc.connectionState === "connected") {
+      pc.getStats().then((st) => {
+        let pair = null;
+        st.forEach((r) => { if (r.type === "candidate-pair" && r.state === "succeeded" && r.nominated) pair = r; });
+        const loc = pair && st.get(pair.localCandidateId);
+        vdiag(`ses bağlandı ${loc ? loc.candidateType : "?"}`);
+      }).catch(() => vdiag("ses bağlandı"));
+    }
+    if (pc.connectionState === "failed") vdiag("ses bağlantısı kurulamadı (failed)");
     if (pc.connectionState === "failed") {
       closeVoicePeer(peerId, false);
       // Biraz bekleyip yeniden dene (arayan taraf).
@@ -443,7 +458,13 @@ function attachRemoteAudio(peerId, vp, stream) {
     vp.audio = a;
   }
   vp.audio.srcObject = stream;
-  vp.audio.play().catch(() => toast("Sesi duymak için ekrana bir kez dokun"));
+  vp.audio.play().catch((err) => {
+    vdiag(`ses çalınamadı ${err && err.name}`);
+    toast("Sesi duymak için ekrana bir kez dokun");
+    // Dokunuşta tekrar dene (tarayıcı/uygulama otomatik oynatmayı engelledi).
+    const retry = () => { for (const v of vpeers.values()) if (v.audio) v.audio.play().catch(() => {}); if (audioCtx) audioCtx.resume().catch(() => {}); };
+    document.addEventListener("pointerdown", retry, { once: true, capture: true });
+  });
   // Konuşmayı algılamak için ses seviyesini ölç.
   if (audioCtx && !vp.analyser) {
     try {
