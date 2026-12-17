@@ -1,0 +1,282 @@
+// Arkadaşlar, oda davetleri ve bildirimler.
+// Giriş ekranında arkadaş listesi; odada "Odadakiler" menüsünden tek dokunuşla davet.
+"use strict";
+
+let frData = { friends: [], incoming: [], outgoing: [], invites: [] };
+let frTimer = 0;
+let frStarted = false;
+
+async function frApi(path, body) {
+  const r = await fetch(path, body === undefined ? { cache: "no-store" } : {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || "Bir sorun oldu, tekrar dene.");
+  return d;
+}
+
+function frNote(text, bad) {
+  const el = $("frMsg");
+  el.textContent = text || "";
+  el.classList.toggle("bad", !!bad);
+  el.hidden = !text;
+}
+
+async function loadFriends() {
+  try {
+    const d = await frApi("/api/friends");
+    frData = { friends: d.friends || [], incoming: d.incoming || [], outgoing: d.outgoing || [], invites: d.invites || [] };
+  } catch { return; }
+  renderFriends();
+  if (!$("peopleMenu").hidden) renderRoomFriends();
+}
+
+function frRow(name, sub) {
+  const row = document.createElement("div");
+  row.className = "frRow";
+  const av = document.createElement("span");
+  av.className = "avatar";
+  av.style.setProperty("--c", avatarColor(name));
+  av.textContent = initials(name);
+  const info = document.createElement("span");
+  info.className = "pInfo";
+  const strong = document.createElement("strong");
+  strong.textContent = name;
+  info.appendChild(strong);
+  if (sub) { const s = document.createElement("small"); s.textContent = sub; info.appendChild(s); }
+  row.append(av, info);
+  return row;
+}
+function frBtn(text, cls, fn) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = cls;
+  b.textContent = text;
+  b.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    if (b.disabled) return;
+    b.disabled = true;
+    try { await fn(b); } catch (err) { frNote(err.message, true); if (!$("app").hidden) toast(err.message); }
+    b.disabled = false;
+  });
+  return b;
+}
+const goRoom = (code) => { location.href = location.pathname + "?oda=" + encodeURIComponent(code); };
+
+// ---------- Giriş ekranı ----------
+function renderFriends() {
+  const box = $("friends");
+  if (!box || !frStarted) return;
+  // Davet linkiyle odaya girilirken liste görünmesin.
+  box.hidden = $("createBlock").hidden;
+
+  const inv = $("frInvites");
+  inv.textContent = "";
+  for (const i of frData.invites) {
+    const card = document.createElement("div");
+    card.className = "frInvite";
+    const text = document.createElement("span");
+    const b = document.createElement("strong");
+    b.textContent = i.from;
+    text.append(b, " seni birlikte izlemeye çağırıyor");
+    card.append(text,
+      frBtn("Katıl", "primary small", () => goRoom(i.room)),
+      frBtn("Kapat", "ghost small", async () => { await frApi("/api/friends/dismiss", { room: i.room }); await loadFriends(); }));
+    inv.appendChild(card);
+  }
+
+  const reqs = $("frReqs");
+  reqs.textContent = "";
+  for (const name of frData.incoming) {
+    const row = frRow(name, "Arkadaş olmak istiyor");
+    const answer = (accept) => async () => {
+      await frApi("/api/friends/answer", { name, accept });
+      frNote(accept ? `${name} artık arkadaşın` : "");
+      await loadFriends();
+    };
+    row.append(frBtn("Kabul et", "primary small", answer(true)), frBtn("Reddet", "ghost small", answer(false)));
+    reqs.appendChild(row);
+  }
+
+  const list = $("frList");
+  list.textContent = "";
+  for (const f of frData.friends) {
+    const row = frRow(f.name, f.room ? "Şu an odada" : "");
+    if (f.room) {
+      row.classList.add("live");
+      row.appendChild(frBtn("Katıl", "primary small", () => goRoom(f.room)));
+    }
+    // Yanlışlıkla silinmesin diye ikinci dokunuşta siler.
+    const rm = frBtn("Çıkar", "ghost small frRm", async (b) => {
+      if (b.dataset.sure) { await frApi("/api/friends/remove", { name: f.name }); await loadFriends(); return; }
+      b.dataset.sure = "1";
+      b.textContent = "Emin misin?";
+      setTimeout(() => { delete b.dataset.sure; b.textContent = "Çıkar"; }, 3000);
+    });
+    row.appendChild(rm);
+    list.appendChild(row);
+  }
+  for (const name of frData.outgoing) {
+    const row = frRow(name, "İstek gönderildi, yanıt bekleniyor");
+    row.classList.add("pending");
+    row.appendChild(frBtn("Geri al", "ghost small", async () => { await frApi("/api/friends/remove", { name }); await loadFriends(); }));
+    list.appendChild(row);
+  }
+  if (!frData.friends.length && !frData.outgoing.length && !frData.incoming.length) {
+    const p = document.createElement("p");
+    p.className = "frEmpty";
+    p.textContent = "Henüz arkadaşın yok. Kullanıcı adını yazıp ekle; kabul edince onu tek dokunuşla odana çağırabilirsin.";
+    list.appendChild(p);
+  }
+}
+
+// ---------- Oda: "Odadakiler" menüsünde davet ----------
+function renderRoomFriends() {
+  const box = $("peopleFriends");
+  if (!box) return;
+  box.textContent = "";
+  const here = new Set(members.map((m) => m.name.toLocaleLowerCase("tr")));
+  const away = frData.friends.filter((f) => !here.has(f.name.toLocaleLowerCase("tr")));
+  if (!away.length) return;
+  const head = document.createElement("p");
+  head.className = "menuHead";
+  head.textContent = "Arkadaşını çağır";
+  box.appendChild(head);
+  for (const f of away) {
+    const row = frRow(f.name, f.room && f.room !== roomId ? "Başka bir odada" : "");
+    row.classList.add("pRow");
+    row.appendChild(frBtn("Davet et", "primary small", async (b) => {
+      const d = await frApi("/api/friends/invite", { name: f.name, room: roomId });
+      b.textContent = "Çağrıldı";
+      toast(d.pushed ? `${f.name} çağrıldı, bildirim gitti` : `${f.name} çağrıldı · bildirimi kapalı, uygulamayı açınca görecek`);
+    }));
+    box.appendChild(row);
+  }
+}
+
+// ---------- Bildirimler (Web Push) ----------
+const pushSupported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+
+function keyBytes(b64) {
+  const bin = atob(b64.replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+}
+
+async function pushSubscription(create) {
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub && create) {
+    const { key } = await frApi("/api/push/key");
+    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
+  }
+  return sub;
+}
+
+function notifState() {
+  const btn = $("notifBtn"), hint = $("notifHint");
+  if (!btn) return;
+  const say = (t) => { hint.textContent = t || ""; hint.hidden = !t; };
+  if (!pushSupported) {
+    btn.hidden = true;
+    if (typeof nativeApp !== "undefined" && nativeApp) say("Bildirimler Android uygulamasına yakında geliyor. Şimdilik siteyi Chrome'dan açıp bildirimleri oradan açabilirsin.");
+    else if (isIOS && !standalone) say("iPhone'da bildirim için: Safari'de Paylaş → Ana Ekrana Ekle, sonra oradan aç.");
+    return;
+  }
+  btn.hidden = false;
+  const on = Notification.permission === "granted" && safeGet("sw-push") === "on";
+  btn.setAttribute("aria-pressed", String(on));
+  $("notifText").textContent = on ? "Bildirimler açık" : "Bildirimleri aç";
+  say(Notification.permission === "denied" ? "Bildirimler bu sitede engellenmiş. Tarayıcının site ayarlarından izin verebilirsin." : "");
+}
+
+async function enablePush() {
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") { notifState(); return; }
+  const sub = await pushSubscription(true);
+  await frApi("/api/push/subscribe", sub.toJSON());
+  safeSet("sw-push", "on");
+  notifState();
+  frApi("/api/push/test", {}).catch(() => frNote("Deneme bildirimi gönderilemedi. Biraz sonra tekrar dene.", true));
+}
+
+async function disablePush() {
+  safeSet("sw-push", "off");
+  try {
+    const sub = await pushSubscription(false);
+    if (sub) {
+      await frApi("/api/push/unsubscribe", { endpoint: sub.endpoint }).catch(() => {});
+      await sub.unsubscribe();
+    }
+  } catch {}
+  notifState();
+}
+
+// Çıkış yapılırken app.js çağırır.
+async function pushSignOut() {
+  if (!pushSupported || safeGet("sw-push") !== "on") return;
+  await Promise.race([disablePush(), new Promise((r) => setTimeout(r, 2500))]);
+}
+
+// Açık bırakılmışsa aboneliği her açılışta sunucuya yeniden bildir
+// (tarayıcı aboneliği yenilemiş ya da başka hesap girmiş olabilir).
+async function syncPush() {
+  if (!pushSupported || Notification.permission !== "granted" || safeGet("sw-push") !== "on") return;
+  try {
+    const sub = await pushSubscription(true);
+    await frApi("/api/push/subscribe", sub.toJSON());
+  } catch {}
+}
+
+// ---------- Başlangıç ----------
+function initFriends() {
+  if (frStarted) return;
+  frStarted = true;
+
+  $("frAdd").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = $("frName").value.trim();
+    if (!name) { $("frName").focus(); return; }
+    try {
+      const d = await frApi("/api/friends/add", { name });
+      $("frName").value = "";
+      frNote(d.state === "friends" ? `${d.name} artık arkadaşın` : `${d.name} kullanıcısına istek gönderildi`);
+      await loadFriends();
+    } catch (err) { frNote(err.message, true); }
+  });
+  $("frName").addEventListener("input", () => frNote(""));
+
+  $("notifBtn").addEventListener("click", async () => {
+    const btn = $("notifBtn");
+    btn.disabled = true;
+    try {
+      if (btn.getAttribute("aria-pressed") === "true") await disablePush();
+      else await enablePush();
+    } catch { frNote("Bildirimler açılamadı. Tarayıcın desteklemiyor olabilir.", true); }
+    btn.disabled = false;
+  });
+
+  notifState();
+  syncPush();
+  loadFriends();
+
+  // Giriş ekranı açıkken listeyi taze tut: istekler, davetler, kim odada.
+  clearInterval(frTimer);
+  frTimer = setInterval(() => {
+    if (document.visibilityState === "visible" && !$("join").hidden) loadFriends();
+  }, 15000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && !$("join").hidden) loadFriends();
+  });
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.addEventListener("message", (e) => {
+      if (e.data && e.data.type === "push") loadFriends();
+    });
+  }
+}
+
+// Odada menü açılınca listeyi tazele (kim çevrimiçi, kim başka odada).
+for (const el of [$("people"), document.querySelector(".roomInfo")]) {
+  if (el) el.addEventListener("click", () => { if (frStarted) loadFriends(); });
+}
