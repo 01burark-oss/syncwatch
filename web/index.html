@@ -167,6 +167,7 @@
             <div id="subMenu" class="voiceMenu subMenu" hidden>
               <p class="menuHead">Altyazı</p>
               <div id="smEmpty">
+                <button id="smFind1" class="vmRow" type="button"><span><strong>✨ Altyazı bul</strong><small>Film adına göre internette arar, odaya ekler</small></span></button>
                 <button id="smAdd" class="vmRow" type="button"><span><strong>Altyazı ekle</strong><small>.srt veya .vtt · odadaki herkeste görünür</small></span></button>
               </div>
               <div id="smHas" hidden>
@@ -185,8 +186,22 @@
                 <button id="smAuto" class="vmRow" type="button">
                   <span><strong>✨ Otomatik eşitle</strong><small id="smAutoSub"></small></span>
                 </button>
-                <button id="smReplace" class="vmRow" type="button"><span><strong>Başka altyazı seç</strong></span></button>
+                <button id="smFind2" class="vmRow" type="button"><span><strong>İnternette başka altyazı bul</strong></span></button>
+                <button id="smReplace" class="vmRow" type="button"><span><strong>Dosyadan altyazı seç</strong></span></button>
                 <button id="smClear" class="vmRow danger" type="button"><span><strong>Altyazıyı kaldır</strong></span></button>
+              </div>
+              <div id="smFind" hidden>
+                <form id="sfForm" class="sfForm">
+                  <input id="sfQ" type="text" placeholder="Film ya da dizi adı" autocomplete="off" enterkeyhint="search" maxlength="120">
+                  <button class="primary" type="submit">Ara</button>
+                </form>
+                <div class="sfLangs">
+                  <button type="button" data-lang="tur">Türkçe</button>
+                  <button type="button" data-lang="eng">İngilizce</button>
+                </div>
+                <p id="sfInfo" class="sfInfo"></p>
+                <div id="sfList"></div>
+                <button id="sfBack" class="vmRow" type="button"><span><strong>‹ Geri</strong></span></button>
               </div>
             </div>
           </div>
@@ -313,6 +328,10 @@
       <button id="sSub" class="sheetRow" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 13h4M13 13h4M7 16h7"/></svg>
         <span><strong>Altyazı ekle</strong><small>.srt veya .vtt dosyası</small></span>
+      </button>
+      <button id="sSubFind" class="sheetRow" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg>
+        <span><strong>Altyazı bul</strong><small>Film adına göre internette arar</small></span>
       </button>
       <div id="sRecent"></div>
       <button id="sChange" class="sheetRow" type="button">
