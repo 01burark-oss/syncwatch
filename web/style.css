@@ -213,6 +213,22 @@ body:not(.immersive) .videoWrap:not(.empty) { background: #141414; box-shadow: i
   align-self: flex-start;
 }
 .msg.mine { align-self: flex-end; background: var(--accent); color: var(--accent-ink); border-radius: 18px 18px 4px 18px; }
+/* Mesaj saati: telefonda balonun sağ altında küçük ve soluk */
+.msg { position: relative; }
+.msgTime {
+  float: right; margin: 6px -2px -3px 10px;
+  font-size: 10.5px; line-height: 1; opacity: .55; font-variant-numeric: tabular-nums;
+  user-select: none; pointer-events: none;
+}
+/* Bilgisayarda (fareyle) saat balonun yanında, üstüne gelince belirir */
+@media (hover: hover) and (pointer: fine) {
+  .msgTime {
+    float: none; position: absolute; bottom: 7px; left: calc(100% + 8px); margin: 0;
+    color: var(--muted); opacity: 0; transition: opacity .15s ease; white-space: nowrap;
+  }
+  .msg.mine .msgTime { left: auto; right: calc(100% + 8px); }
+  .msg:hover .msgTime { opacity: 1; }
+}
 .who { font-size: 12px; color: var(--muted); margin: 8px 4px 0; }
 .who.mine { align-self: flex-end; }
 .sys { align-self: center; font-size: 12px; color: var(--muted); margin: 8px 0; }

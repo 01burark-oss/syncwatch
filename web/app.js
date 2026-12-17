@@ -373,7 +373,7 @@ function onMessage(m) {
       applyState(true);
       break;
     case "chat":
-      addChat(m.from, m.text, m.fromId ? m.fromId === myId : m.from === myName);
+      addChat(m.from, m.text, m.fromId ? m.fromId === myId : m.from === myName, m.time);
       break;
     case "system":
       addSystem(m.text);
@@ -1165,7 +1165,7 @@ $("chatForm").addEventListener("submit", (e) => {
 });
 
 let lastSender = null;
-function addChat(from, text, mine) {
+function addChat(from, text, mine, time) {
   if (!mine && typeof noteIncomingChat === "function") noteIncomingChat(from, text);
   const senderKey = (mine ? "\u0000" : "") + from;
   if (senderKey !== lastSender) {
@@ -1178,6 +1178,12 @@ function addChat(from, text, mine) {
   const div = document.createElement("div");
   div.className = "msg" + (mine ? " mine" : "");
   div.textContent = text;
+  // Saat: telefonda balonun içinde hep görünür, bilgisayarda imleç balonun üstüne gelince.
+  const d = new Date(Number(time) || Date.now());
+  const t = document.createElement("span");
+  t.className = "msgTime";
+  t.textContent = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  div.appendChild(t);
   appendMsg(div);
 }
 
