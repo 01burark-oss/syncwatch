@@ -373,7 +373,7 @@ function onMessage(m) {
       applyState(true);
       break;
     case "chat":
-      addChat(m.from, m.text, m.fromId ? m.fromId === myId : m.from === myName);
+      addChat(m.from, m.text, m.fromId ? m.fromId === myId : m.from === myName, m.time);
       break;
     case "system":
       addSystem(m.text);
@@ -1165,7 +1165,7 @@ $("chatForm").addEventListener("submit", (e) => {
 });
 
 let lastSender = null;
-function addChat(from, text, mine) {
+function addChat(from, text, mine, time) {
   if (!mine && typeof noteIncomingChat === "function") noteIncomingChat(from, text);
   const senderKey = (mine ? "\u0000" : "") + from;
   if (senderKey !== lastSender) {
@@ -1178,6 +1178,12 @@ function addChat(from, text, mine) {
   const div = document.createElement("div");
   div.className = "msg" + (mine ? " mine" : "");
   div.textContent = text;
+  // Saat: telefonda balonun içinde hep görünür, bilgisayarda imleç balonun üstüne gelince.
+  const d = new Date(Number(time) || Date.now());
+  const t = document.createElement("span");
+  t.className = "msgTime";
+  t.textContent = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  div.appendChild(t);
   appendMsg(div);
 }
 
@@ -1189,12 +1195,30 @@ function addSystem(text) {
   appendMsg(div);
 }
 
+// Sohbetin kaydırma konumu. Panel açılıp kapanınca, tam ekrana girip çıkınca ya da
+// klavye açılınca kutu yeniden çizilir ve tarayıcı konumu en başa atar; burada tutup geri koyuyoruz.
+let chatStick = true; // kullanıcı en alttaysa yeni mesajlarla birlikte altta kalsın
+let chatPos = 0;
+function chatVisible(box) { return box.isConnected && box.clientHeight > 0; }
+function restoreChatScroll() {
+  const box = $("messages");
+  if (!chatVisible(box)) return;
+  box.scrollTop = chatStick ? box.scrollHeight : chatPos;
+}
+$("messages").addEventListener("scroll", () => {
+  const box = $("messages");
+  if (!chatVisible(box)) return;
+  chatStick = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  chatPos = box.scrollTop;
+}, { passive: true });
+if ("ResizeObserver" in window) new ResizeObserver(restoreChatScroll).observe($("messages"));
+
 function appendMsg(el) {
   $("chatEmpty").hidden = true;
   const box = $("messages");
-  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  const atBottom = chatVisible(box) ? box.scrollHeight - box.scrollTop - box.clientHeight < 60 : chatStick;
   box.appendChild(el);
-  if (atBottom) box.scrollTop = box.scrollHeight;
+  if (atBottom) { chatStick = true; box.scrollTop = box.scrollHeight; }
 }
 
 function fmtTime(s) {
@@ -1230,9 +1254,11 @@ function updateImmersive() {
   document.body.classList.toggle("immersive", on);
   if (on) {
     $("chatDock").appendChild(chatEl);
+    restoreChatScroll();
   } else {
     chatHome.parent.insertBefore(chatEl, chatHome.next);
     setDock(false);
+    restoreChatScroll();
     if (screen.orientation && screen.orientation.unlock) { try { screen.orientation.unlock(); } catch {} }
   }
   placePtt();
@@ -1253,7 +1279,7 @@ placePtt();
 function setDock(open) {
   $("videoWrap").classList.toggle("dockOpen", open);
   if (open) $("bubbleLayer").replaceChildren();
-  if (open) { unread = 0; renderBadge(); const m = $("messages"); m.scrollTop = m.scrollHeight; }
+  if (open) { unread = 0; renderBadge(); restoreChatScroll(); }
 }
 function renderBadge() {
   $("chatBadge").hidden = !unread;
@@ -1283,8 +1309,8 @@ function popBubble(from, text) {
   while (layer.children.length > 3) layer.firstElementChild.remove();
   setTimeout(() => {
     el.classList.add("out");
-    setTimeout(() => el.remove(), 400);
-  }, Math.min(9000, 4500 + text.length * 40));
+    setTimeout(() => el.remove(), 700);
+  }, Math.min(3500, 2200 + text.length * 15)); // 2-3 saniye görünüp uçarak kaybolur
 }
 
 $("chatToggle").addEventListener("click", () => setDock(!$("videoWrap").classList.contains("dockOpen")));
