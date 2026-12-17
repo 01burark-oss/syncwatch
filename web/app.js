@@ -1189,12 +1189,30 @@ function addSystem(text) {
   appendMsg(div);
 }
 
+// Sohbetin kaydırma konumu. Panel açılıp kapanınca, tam ekrana girip çıkınca ya da
+// klavye açılınca kutu yeniden çizilir ve tarayıcı konumu en başa atar; burada tutup geri koyuyoruz.
+let chatStick = true; // kullanıcı en alttaysa yeni mesajlarla birlikte altta kalsın
+let chatPos = 0;
+function chatVisible(box) { return box.isConnected && box.clientHeight > 0; }
+function restoreChatScroll() {
+  const box = $("messages");
+  if (!chatVisible(box)) return;
+  box.scrollTop = chatStick ? box.scrollHeight : chatPos;
+}
+$("messages").addEventListener("scroll", () => {
+  const box = $("messages");
+  if (!chatVisible(box)) return;
+  chatStick = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  chatPos = box.scrollTop;
+}, { passive: true });
+if ("ResizeObserver" in window) new ResizeObserver(restoreChatScroll).observe($("messages"));
+
 function appendMsg(el) {
   $("chatEmpty").hidden = true;
   const box = $("messages");
-  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  const atBottom = chatVisible(box) ? box.scrollHeight - box.scrollTop - box.clientHeight < 60 : chatStick;
   box.appendChild(el);
-  if (atBottom) box.scrollTop = box.scrollHeight;
+  if (atBottom) { chatStick = true; box.scrollTop = box.scrollHeight; }
 }
 
 function fmtTime(s) {
@@ -1230,9 +1248,11 @@ function updateImmersive() {
   document.body.classList.toggle("immersive", on);
   if (on) {
     $("chatDock").appendChild(chatEl);
+    restoreChatScroll();
   } else {
     chatHome.parent.insertBefore(chatEl, chatHome.next);
     setDock(false);
+    restoreChatScroll();
     if (screen.orientation && screen.orientation.unlock) { try { screen.orientation.unlock(); } catch {} }
   }
   placePtt();
@@ -1253,7 +1273,7 @@ placePtt();
 function setDock(open) {
   $("videoWrap").classList.toggle("dockOpen", open);
   if (open) $("bubbleLayer").replaceChildren();
-  if (open) { unread = 0; renderBadge(); const m = $("messages"); m.scrollTop = m.scrollHeight; }
+  if (open) { unread = 0; renderBadge(); restoreChatScroll(); }
 }
 function renderBadge() {
   $("chatBadge").hidden = !unread;
