@@ -195,7 +195,7 @@ function onMyFileChanged() {
 }
 
 async function streamFile(peerId, peerName, ch, file, offset) {
-  const up = { name: peerName, sent: offset, size: file.size };
+  const up = { name: peerName, sent: offset, size: file.size, at: Date.now() };
   uploads.set(peerId, up);
   renderUploads();
   const ref = { file };
@@ -216,6 +216,7 @@ async function streamFile(peerId, peerName, ch, file, offset) {
       }
       pos = blockEnd;
       up.sent = pos;
+      up.at = Date.now();
       renderUploads();
     }
     ch.send(JSON.stringify({ done: true }));
@@ -445,6 +446,7 @@ function failDownload(reason) {
   if (dl.peerId) closePeer(dl.peerId);
   dl.sink.pause().catch(() => {});
   renderDownload();
+  scheduleAutoResume(dl);
 }
 
 function cancelDownload() {
@@ -670,6 +672,7 @@ $("dlMiniCancel").addEventListener("click", () => {
 function renderDownload() {
   const box = $("download");
   const dl = download;
+  if (window.SyncWatchBg) setTimeout(bgSync, 0);
   renderDlMini(dl);
   $("placeholder").classList.toggle("busy", !!dl);
   if (!dl) { box.hidden = true; renderOffer(); return; }
@@ -697,7 +700,7 @@ setInterval(() => {
   if (!dl || dl.state !== "receiving") return;
   const now = performance.now();
   // 20 saniye hiç veri gelmezse takıldı say; "Devam et" kaldığı yerden sürer.
-  if (dl.received !== dl.lastBytes) dl.lastProgress = now;
+  if (dl.received !== dl.lastBytes) { dl.lastProgress = now; autoTries = 0; }
   else if (now - (dl.lastProgress || now) > 20000) {
     failDownload(dl.source === "peer"
       ? `${dl.peerName} tarafından veri gelmiyor. Onun SyncWatch sekmesi açık ve dosyası seçili olmalı.`
@@ -721,6 +724,81 @@ $("dlRetry").addEventListener("click", () => {
   if (!m) { dl.error = "Dosyayı paylaşan kişi şu an odada değil."; renderDownload(); return; }
   startDownload(m, true);
 });
+
+// ---------- Kendiliğinden devam ----------
+// Bağlantı koparsa (ör. telefon arka plandayken ağ değişti) "Devam et"e basmayı
+// beklemeden birkaç kez kendisi dener; uygulamaya dönünce ya da internet gelince hemen dener.
+let autoTries = 0;
+let autoTimer = 0;
+function canAutoResume(dl) {
+  if (!dl || download !== dl || dl.state !== "failed") return false;
+  if (dl.waitRefile || dl.sinkBroken) return false;
+  return !/Durduruldu|yer kalmadı|artık odada değil|kaydedilemedi|eksik geldi/.test(dl.error || "");
+}
+function scheduleAutoResume(dl) {
+  clearTimeout(autoTimer);
+  if (!canAutoResume(dl) || autoTries >= 20) return;
+  const wait = Math.min(30000, 3000 * 2 ** Math.min(autoTries, 4));
+  autoTimer = setTimeout(() => autoResume(dl), wait);
+}
+function autoResume(dl) {
+  clearTimeout(autoTimer);
+  if (!canAutoResume(dl)) return;
+  autoTries++;
+  diag(`kendiliğinden devam deneme=${autoTries} alınan=${dl.received}/${dl.file.size}`);
+  $("dlRetry").click();
+  // Karşı taraf odada değilse indirme "failed" kalır; biraz sonra tekrar dene.
+  if (download === dl && dl.state === "failed") scheduleAutoResume(dl);
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && download) { autoTries = 0; autoResume(download); }
+});
+window.addEventListener("online", () => { if (download) autoResume(download); });
+
+// ---------- Arka planda sürsün (Android uygulaması) ----------
+// Uygulama arka plana alınınca ya da ekran kilitlenince Android sayfayı durdurabilir.
+// Aktarım sürerken bildirimli bir servis açılır; telefonu ve Wi-Fi'yi uyanık tutar.
+const bgNative = window.SyncWatchBg || null;
+let bgOn = false;
+let bgLast = "";
+function bgState() {
+  const dl = download;
+  if (dl && dl.state !== "done" && (dl.state !== "failed" || (canAutoResume(dl) && autoTries < 20))) {
+    const pct = dl.file.size ? Math.floor((dl.received / dl.file.size) * 100) : 0;
+    let text = `%${pct} · ${fmtSize(dl.received)} / ${fmtSize(dl.file.size)}`;
+    if (dl.state === "connecting") text = "Bağlanılıyor…";
+    else if (dl.state === "saving") text = "Kaydediliyor…";
+    else if (dl.state === "failed") text = `Bağlantı bekleniyor · %${pct}`;
+    else if (dl.speed > 0) text += ` · ${fmtDuration((dl.file.size - dl.received) / dl.speed)} kaldı`;
+    return { title: `İndiriliyor: ${dl.file.name}`, text, pct };
+  }
+  if (upload && upload.state === "uploading") {
+    const pct = Math.floor((upload.sent / upload.file.size) * 100);
+    return { title: `Odaya yükleniyor: ${upload.file.name}`, text: `%${pct}`, pct };
+  }
+  const ups = [...uploads.values()].filter((u) => u.sent < u.size && Date.now() - u.at < 60000);
+  if (ups.length) {
+    const u = ups[0];
+    const pct = Math.floor((u.sent / u.size) * 100);
+    return { title: `${u.name} dosyanı indiriyor`, text: `%${pct}`, pct };
+  }
+  return null;
+}
+function bgSync() {
+  if (!bgNative) return;
+  const st = bgState();
+  try {
+    if (!st) {
+      if (bgOn) { bgOn = false; bgLast = ""; bgNative.stop(); }
+      return;
+    }
+    const key = `${st.title}|${st.text}|${st.pct}`;
+    if (!bgOn) bgOn = !!bgNative.start(st.title, st.text, st.pct);
+    else if (key !== bgLast) bgNative.update(st.title, st.text, st.pct);
+    bgLast = key;
+  } catch {}
+}
+if (bgNative) setInterval(bgSync, 2000);
 
 // ---------- Biçimlendirme ----------
 function fmtSize(b) {
