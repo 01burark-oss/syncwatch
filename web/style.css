@@ -795,9 +795,9 @@ body.immersive .bubbleLayer { display: flex; }
   animation: bubbleIn .42s cubic-bezier(.2, 1.4, .4, 1) both;
 }
 .chatBubble strong { font-size: 12px; font-weight: 600; color: var(--accent); }
-.chatBubble.out { animation: bubbleOut .38s ease forwards; }
+.chatBubble.out { animation: bubbleOut .65s cubic-bezier(.5, 0, .9, .4) forwards; pointer-events: none; }
 @keyframes bubbleIn { from { opacity: 0; transform: translateY(18px) scale(.6); } to { opacity: 1; transform: none; } }
-@keyframes bubbleOut { to { opacity: 0; transform: translateY(-14px) scale(.92); } }
+@keyframes bubbleOut { to { opacity: 0; transform: translate(26px, -90px) scale(.85); } }
 .videoWrap.cHidden .bubbleLayer { bottom: 24px; transition: bottom .25s ease; }
 @media (prefers-reduced-motion: reduce) { .chatBubble, .chatBubble.out { animation-duration: .01s; } }
 

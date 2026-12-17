@@ -1303,8 +1303,8 @@ function popBubble(from, text) {
   while (layer.children.length > 3) layer.firstElementChild.remove();
   setTimeout(() => {
     el.classList.add("out");
-    setTimeout(() => el.remove(), 400);
-  }, Math.min(9000, 4500 + text.length * 40));
+    setTimeout(() => el.remove(), 700);
+  }, Math.min(3500, 2200 + text.length * 15)); // 2-3 saniye görünüp uçarak kaybolur
 }
 
 $("chatToggle").addEventListener("click", () => setDock(!$("videoWrap").classList.contains("dockOpen")));
