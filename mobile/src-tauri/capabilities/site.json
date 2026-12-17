@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "site",
+  "description": "Sitenin uygulamadaki torrent indiricisini kullanması",
+  "windows": ["main"],
+  "remote": { "urls": ["https://syncwatch.01burark.workers.dev/*"] },
+  "permissions": [
+    "allow-torrent-start",
+    "allow-torrent-choose",
+    "allow-torrent-status",
+    "allow-torrent-cancel",
+    "allow-torrent-read"
+  ]
+}

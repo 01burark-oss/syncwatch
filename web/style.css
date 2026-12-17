@@ -842,3 +842,18 @@ body.immersive .bubbleLayer { display: flex; }
 .dlMini .dlMiniText { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .notice .noticeBtn + .noticeBtn { margin-left: 6px; }
 .notice .noticeBtn.alt { background: var(--surface-2); color: var(--text); }
+
+/* ---------- Torrent kaynağı ---------- */
+.torrentBox {
+  width: min(460px, 100%); display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center;
+  padding: 16px 18px; border-radius: var(--radius); background: var(--surface);
+}
+.torrentBox p { margin: 0; }
+.tText { color: var(--text); overflow-wrap: anywhere; }
+.torrentBox small { font-size: 12px; color: var(--muted); }
+.torrentBox .dlActions { flex-wrap: wrap; }
+.torrentBox a.primary { display: inline-flex; align-items: center; text-decoration: none; }
+.tFiles { width: 100%; display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow-y: auto; text-align: left; }
+.tFiles > small { text-align: center; padding-bottom: 4px; }
+.tFiles .vmRow strong { overflow-wrap: anywhere; }
+.dropzone.tBusy .pick, .dropzone.tBusy .linkForm, .dropzone.tBusy .offer { display: none; }

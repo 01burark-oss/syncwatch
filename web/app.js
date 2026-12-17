@@ -416,6 +416,10 @@ function onMessage(m) {
     case "link":
       if (typeof onLinkMessage === "function") onLinkMessage(m);
       break;
+    case "torrent":
+    case "tprog":
+      if (typeof onTorrentMessage === "function") onTorrentMessage(m);
+      break;
     case "ask":
       // Karşı taraf kendi videosunu izlemek istiyor.
       if (m.fromId !== myId) {
@@ -429,6 +433,7 @@ function onMessage(m) {
       checkFiles();
       if (typeof onVoicePresence === "function") onVoicePresence();
       if (typeof renderOffer === "function") renderOffer();
+      if (typeof renderTorrent === "function") renderTorrent();
       break;
   }
 }
