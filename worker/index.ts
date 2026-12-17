@@ -8,6 +8,7 @@
 //  /api/subsync?room=..       -> altyazı eşitleme: kısa ses parçasını Workers AI
 //                                (Whisper) ile çözümler, konuşma zamanlarını döndürür
 //  diğer her şey              -> web/ klasöründeki arayüz dosyaları
+import { subsApi } from "./subfind";
 import { DurableObject } from "cloudflare:workers";
 import { Accounts, AuthUser, cleanUsername, readToken, sessionCookie, sha256 } from "./auth";
 export { Accounts };
@@ -101,6 +102,15 @@ export default {
       } catch (err) {
         console.error("subsync", err);
         return json({ error: "Eşitleme şu an yapılamadı" }, 500);
+      }
+    }
+
+    if (url.pathname.startsWith("/api/subs/") && req.method === "GET") {
+      try {
+        return await subsApi(req, url);
+      } catch (err) {
+        console.error("subs", err);
+        return json({ error: "Altyazı araması şu an yapılamadı" }, 500);
       }
     }
 
