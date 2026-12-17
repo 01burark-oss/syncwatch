@@ -26,6 +26,15 @@ loadIceServers();
 const CHUNK = 64 * 1024;
 const HIGH_WATER = 4 * 1024 * 1024;   // gönderim tamponu bu kadar dolunca bekle
 const LOW_WATER = 1 * 1024 * 1024;
+// Hız için aktarım birkaç "şerit"e bölünür: cihazdan cihaza her şerit ayrı bir
+// bağlantıdır (her birinin kendi tıkanıklık denetimi var), odadaki dosyada her
+// şerit ayrı bir Range isteğidir. Parçalar sırayla diske yazılır, bu yüzden
+// "kaldığı yerden devam" eskisi gibi dosyanın diskteki boyutuna bakar.
+const IS_ANDROID = /Android/i.test(navigator.userAgent);
+const LANES = IS_ANDROID ? 3 : 4;
+const P2P_SEG = 4 * 1024 * 1024;
+const CLOUD_SEG = 4 * 1024 * 1024;
+const UP_LANES = 4;
 
 // ---------- Ortak ----------
 const peers = new Map(); // peerId -> { pc, role, ... }
@@ -43,20 +52,119 @@ function sendSignal(to, data) {
   send({ type: "signal", to, data });
 }
 
-function newPc(peerId) {
+// Şerit 0 eski sürümlerle aynı anahtarı (peerId) kullanır.
+const laneKey = (peerId, lane) => (lane ? `${peerId}#${lane}` : peerId);
+
+function newPc(peerId, lane, sid) {
   const pc = new RTCPeerConnection({ iceServers: iceServersCache || ICE_FALLBACK });
   pc.onicecandidate = (e) => {
-    if (e.candidate) sendSignal(peerId, { kind: "ice", candidate: e.candidate });
+    if (!e.candidate) return;
+    const d = { kind: "ice", candidate: e.candidate };
+    if (lane) d.lane = lane;
+    if (sid) d.sid = sid;
+    sendSignal(peerId, d);
   };
   return pc;
 }
 
-function closePeer(peerId) {
-  const p = peers.get(peerId);
+function closeLane(key) {
+  const p = peers.get(key);
   if (!p) return;
-  peers.delete(peerId);
+  peers.delete(key);
   try { p.channel && p.channel.close(); } catch {}
   try { p.pc.close(); } catch {}
+}
+
+// Bir kişiyle olan bütün şeritleri kapat.
+function closePeer(peerId) {
+  for (const key of [...peers.keys()]) {
+    if (key === peerId || key.startsWith(peerId + "#")) closeLane(key);
+  }
+}
+
+function peerLanes(peerId, role) {
+  const list = [];
+  for (const [key, p] of peers) {
+    if ((key === peerId || key.startsWith(peerId + "#")) && (!role || p.role === role)) list.push(p);
+  }
+  return list;
+}
+
+// Dosyayı [offset, size) aralığında parçalara böler. Şeritler take() ile parça
+// alır, gelen veriyi push() ile verir. Veri sink'e hep sırayla yazılır; sırası
+// gelmemiş parçalar bellekte bekler (en fazla ahead × segSize).
+function segPlan(dl, offset, segSize, ahead) {
+  const size = dl.file.size;
+  const segs = new Map(); // başlangıç -> { a, b, got, parts }
+  const queue = [];       // şeridi düşen, başka şeride verilecek parçalar
+  let next = offset;      // henüz kimseye verilmemiş ilk bayt
+  let head = offset;      // diske yazılmış son konum
+  let headA = offset;     // head'in içinde olduğu parçanın başı
+  let waiters = [];
+  const wake = () => { const w = waiters; waiters = []; for (const f of w) f(); };
+  const pump = () => {
+    for (;;) {
+      const s = segs.get(headA);
+      if (!s) break;
+      for (const part of s.parts) { dl.sink.write(part); head += part.byteLength; }
+      s.parts = [];
+      if (s.got < s.b - s.a) break;
+      segs.delete(headA);
+      headA = s.b;
+    }
+  };
+  return {
+    take() {
+      if (queue.length) return queue.shift();
+      if (next >= size || next - head >= ahead * segSize) return null;
+      const seg = { a: next, b: Math.min(next + segSize, size), got: 0, parts: [] };
+      next = seg.b;
+      segs.set(seg.a, seg);
+      return seg;
+    },
+    push(seg, buf) {
+      const before = head;
+      seg.parts.push(buf);
+      seg.got += buf.byteLength;
+      dl.received += buf.byteLength;
+      pump();
+      if (head !== before) wake();
+    },
+    // Parça yarım kaldı: gelen kısmı korunur, kalanını başka şerit ister.
+    requeue(seg) {
+      if (queue.includes(seg)) return;
+      queue.push(seg);
+      queue.sort((x, y) => x.a - y.a);
+      wake();
+    },
+    wait: () => new Promise((res) => waiters.push(res)),
+    finished: () => head >= size,
+    head: () => head,
+    // "Devam et": bellekte bekleyen parçalar atılmaz, yarım kalanlar yeniden
+    // istenir. Toplam eldeki bayt sayısını döndürür.
+    adopt(newDl) {
+      dl = newDl;
+      let total = head;
+      for (const s of segs.values()) {
+        for (const part of s.parts) total += part.byteLength;
+        if (s.got < s.b - s.a && !queue.includes(s)) queue.push(s);
+      }
+      queue.sort((x, y) => x.a - y.a);
+      return total;
+    },
+  };
+}
+
+// Devam ederken eski plan, diske yazılan konumla uyuşuyorsa yeniden kullanılır.
+function planFor(dl, offset, segSize) {
+  const old = dl.oldPlan;
+  dl.oldPlan = null;
+  if (old && old.head() === offset && !old.finished()) {
+    dl.received = old.adopt(dl);
+    dl.lastBytes = dl.received;
+    return old;
+  }
+  return segPlan(dl, offset, segSize, LANES + 2);
 }
 
 // Sinyaller sırayla işlenmeli: ICE adayları uzak açıklama ayarlanmadan
@@ -78,17 +186,26 @@ async function flushIce(p) {
   for (const c of list) await p.pc.addIceCandidate(c).catch(() => {});
 }
 
+// Yeniden denemeden kalan eski mesajlar yeni bağlantıya karışmasın.
+function sameSession(p, d) {
+  return !p.sid || !d.sid || p.sid === d.sid;
+}
+
 async function handleSignalNow(m) {
   const from = m.fromId;
   const d = m.data || {};
   try {
     if (d.kind === "offer") await onOffer(from, m.from, d);
     else if (d.kind === "answer") {
-      const p = peers.get(from);
-      if (p) { await p.pc.setRemoteDescription({ type: "answer", sdp: d.sdp }); await flushIce(p); }
+      const p = peers.get(laneKey(from, d.lane));
+      if (p && sameSession(p, d)) {
+        await p.pc.setRemoteDescription({ type: "answer", sdp: d.sdp });
+        await flushIce(p);
+        if (p.onAnswer) p.onAnswer(d);
+      }
     } else if (d.kind === "ice") {
-      const p = peers.get(from);
-      if (p && d.candidate) await addIce(p, d.candidate);
+      const p = peers.get(laneKey(from, d.lane));
+      if (p && d.candidate && sameSession(p, d)) await addIce(p, d.candidate);
     } else if (d.kind === "refile") {
       // Gönderen dosyayı yeniden seçti: yarım kalan indirmeyi sürdür.
       const m = members.find((x) => x.id === from);
@@ -109,21 +226,39 @@ const uploads = new Map(); // peerId -> { name, sent, size }
 
 async function onOffer(peerId, peerName, d) {
   const f = myFileObj;
-  diag(`offer geldi from=${peerName} offset=${d.offset || 0} ${fileDiag(f)}`);
-  if (!f || f.name !== d.file.name || f.size !== d.file.size) {
-    sendSignal(peerId, { kind: "reject", reason: "Karşı taraf dosyayı değiştirmiş ya da kapatmış." });
+  // v2: indiren taraf birkaç şerit açar ve her şeritten parça parça ister.
+  // Eski sürüm (v yok) tek kanaldan baştan sona akıtılır.
+  const v2 = d.v === 2;
+  const lane = v2 ? (Number(d.lane) | 0) : 0;
+  if (!lane) diag(`offer geldi from=${peerName} offset=${d.offset || 0} v=${d.v || 1} ${fileDiag(f)}`);
+  if (!f || !d.file || f.name !== d.file.name || f.size !== d.file.size) {
+    if (!lane) sendSignal(peerId, { kind: "reject", reason: "Karşı taraf dosyayı değiştirmiş ya da kapatmış." });
     return;
   }
-  closePeer(peerId);
-  const pc = newPc(peerId);
-  const p = { pc, role: "send" };
-  peers.set(peerId, p);
+  const key = laneKey(peerId, lane);
+  if (lane) closeLane(key); else closePeer(peerId);
+  const pc = newPc(peerId, lane, d.sid);
+  const p = { pc, role: "send", sid: d.sid };
+  peers.set(key, p);
+  if (v2 && !lane) {
+    uploads.set(peerId, { name: peerName, sent: Math.max(0, Math.min(d.offset || 0, f.size)), size: f.size, at: Date.now() });
+    renderUploads();
+  }
 
   pc.ondatachannel = (e) => {
     const ch = e.channel;
     p.channel = ch;
     ch.binaryType = "arraybuffer";
     ch.bufferedAmountLowThreshold = LOW_WATER;
+    if (v2) {
+      serveLane(peerId, peerName, ch, f);
+      ch.onclose = () => {
+        if (peers.get(key) !== p) return;
+        closeLane(key);
+        if (!peerLanes(peerId, "send").length) { uploads.delete(peerId); renderUploads(); }
+      };
+      return;
+    }
     const start = () => {
       if (p.started) return;
       p.started = true;
@@ -138,7 +273,56 @@ async function onOffer(peerId, peerName, d) {
   await flushIce(p);
   const answer = await pc.createAnswer();
   await pc.setLocalDescription(answer);
-  sendSignal(peerId, { kind: "answer", sdp: answer.sdp });
+  const reply = { kind: "answer", sdp: answer.sdp };
+  if (v2) { reply.v = 2; reply.lane = lane; reply.sid = d.sid; }
+  sendSignal(peerId, reply);
+}
+
+// v2 şeridi: indiren taraf {get:[a,b]} ile aralık ister, o aralık gönderilir.
+function serveLane(peerId, peerName, ch, file) {
+  const ref = { file };
+  let busy = Promise.resolve();
+  ch.onmessage = (e) => {
+    if (typeof e.data !== "string") return;
+    let msg; try { msg = JSON.parse(e.data); } catch { return; }
+    if (!msg || !Array.isArray(msg.get)) return;
+    const a = Number(msg.get[0]), b = Number(msg.get[1]);
+    if (!(a >= 0 && b > a && b <= ref.file.size)) return;
+    busy = busy.then(() => sendRange(peerId, peerName, ch, ref, a, b));
+  };
+}
+
+async function sendRange(peerId, peerName, ch, ref, a, b) {
+  const waitDrain = () => new Promise((res) => {
+    ch.onbufferedamountlow = () => { ch.onbufferedamountlow = null; res(); };
+  });
+  let pos = a;
+  try {
+    while (pos < b) {
+      if (ch.readyState !== "open") return;
+      const blockEnd = Math.min(pos + HIGH_WATER, b);
+      const buf = await readBlock(ref, pos, blockEnd);
+      for (let i = 0; i < buf.byteLength; i += CHUNK) {
+        if (ch.readyState !== "open") return;
+        if (ch.bufferedAmount > HIGH_WATER) await waitDrain();
+        ch.send(buf.slice(i, Math.min(i + CHUNK, buf.byteLength)));
+      }
+      pos = blockEnd;
+      const up = uploads.get(peerId);
+      if (up) { up.sent = Math.min(up.size, up.sent + buf.byteLength); up.at = Date.now(); renderUploads(); }
+    }
+  } catch (err) {
+    console.warn("[SyncWatch] gönderim", err);
+    diag(`gönderim hatası ${err && err.name}: ${err && err.message} pos=${pos} ${fileDiag(ref.file)}`);
+    const unreadable = err && (err.name === "NotReadableError" || err.name === "NotFoundError");
+    const reason = unreadable
+      ? `${myName} tarafında dosya okunamadı. Ondan aynı dosyayı yeniden seçmesini iste, seçince indirme kendiliğinden devam eder.`
+      : `${myName} tarafında gönderim durdu.`;
+    try { ch.send(JSON.stringify({ error: reason, refile: unreadable })); } catch {}
+    if (unreadable && !needRefile.has(peerId)) { needRefile.add(peerId); askRefile(peerName); }
+    uploads.delete(peerId);
+    renderUploads();
+  }
 }
 
 // Chrome, seçildikten sonra diskte dokunulan dosyanın eski kopyasını okumaz
@@ -348,57 +532,123 @@ async function startDownload(m, resume) {
     }
   }
 
+  const oldPlan = resume && download && download.sink === sink ? download.plan : null;
   const offset = await sink.reopen();
   download = {
-    source: "peer",
+    source: "peer", oldPlan,
     peerId: m.id, peerName: m.name, file: fileInfo, received: offset, sink,
     lastBytes: offset, lastT: performance.now(), speed: 0, state: "connecting",
   };
   renderDownload();
 
   closePeer(m.id);
-  const pc = newPc(m.id);
+  download.sid = Math.random().toString(36).slice(2, 10);
+  await openLane(download, 0, offset);
+}
+
+// Bir şerit aç. Şerit 0 her zaman açılır; karşı taraf v2 yanıtı verirse
+// diğerleri de açılır, vermezse (eski sürüm) dosya tek kanaldan akar.
+async function openLane(dl, lane, offset) {
+  const peerId = dl.peerId;
+  const key = laneKey(peerId, lane);
+  closeLane(key);
+  const pc = newPc(peerId, lane, dl.sid);
   const ch = pc.createDataChannel("file", { ordered: true });
   ch.binaryType = "arraybuffer";
-  const p = { pc, channel: ch, role: "recv" };
-  peers.set(m.id, p);
+  const p = { pc, channel: ch, role: "recv", sid: dl.sid, lane, seg: null, lastData: performance.now() };
+  peers.set(key, p);
+  const live = () => download === dl && peers.get(key) === p;
+  const noLink = "Doğrudan bağlantı kurulamadı. İkinizden biri başka bir ağa (ör. telefonun interneti) geçip tekrar deneyebilir.";
 
-  const dl = download;
-  ch.onopen = () => { dl.state = "receiving"; renderDownload(); };
+  p.onAnswer = (d) => {
+    if (lane || d.v !== 2 || dl.plan || !live()) return;
+    dl.plan = planFor(dl, dl.received, P2P_SEG);
+    if (dl.plan.finished()) { finishDownload(dl); return; }
+    for (let i = 1; i < LANES; i++) openLane(dl, i, 0).catch(() => {});
+  };
+  ch.onopen = () => {
+    if (!live()) return;
+    if (dl.state === "connecting") { dl.state = "receiving"; renderDownload(); }
+    laneNext(dl, p);
+  };
   ch.onmessage = (e) => {
-    if (download !== dl) return;
+    if (!live()) return;
     if (typeof e.data === "string") {
       let msg; try { msg = JSON.parse(e.data); } catch { return; }
-      if (msg.done) finishDownload(dl);
+      if (msg.done) { if (!dl.plan) finishDownload(dl); }
       else if (msg.error) { dl.waitRefile = !!msg.refile; failDownload(msg.error); }
       return;
     }
-    dl.sink.write(e.data);
-    dl.received += e.data.byteLength;
-  };
-  ch.onclose = () => {
-    // Kaydedilirken kanalı biz kapatıyoruz; bu "koptu" sayılmamalı.
-    if (download === dl && dl.state !== "done" && dl.state !== "saving") failDownload("Bağlantı koptu.");
-  };
-  pc.onconnectionstatechange = () => {
-    if (download !== dl) return;
-    if (pc.connectionState === "failed") {
-      failDownload(dl.state === "connecting"
-        ? "Doğrudan bağlantı kurulamadı. İkinizden biri başka bir ağa (ör. telefonun interneti) geçip tekrar deneyebilir."
-        : "Bağlantı koptu.");
+    if (!dl.plan) {
+      dl.sink.write(e.data);
+      dl.received += e.data.byteLength;
+      return;
     }
+    const seg = p.seg;
+    if (!seg) return;
+    p.lastData = performance.now();
+    dl.plan.push(seg, e.data);
+    if (seg.got >= seg.b - seg.a) {
+      p.seg = null;
+      if (dl.plan.finished()) finishDownload(dl); else laneNext(dl, p);
+    }
+  };
+  ch.onclose = () => laneLost(dl, p, key, "Bağlantı koptu.");
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === "failed") laneLost(dl, p, key, dl.state === "connecting" ? noLink : "Bağlantı koptu.");
   };
   // Bağlantı 25 saniyede kurulamazsa vazgeç.
-  setTimeout(() => {
-    if (download === dl && dl.state === "connecting") {
-      failDownload("Doğrudan bağlantı kurulamadı. İkinizden biri başka bir ağa (ör. telefonun interneti) geçip tekrar deneyebilir.");
-    }
-  }, 25000);
+  setTimeout(() => { if (ch.readyState !== "open") laneLost(dl, p, key, noLink); }, 25000);
 
   const offer = await pc.createOffer();
   await pc.setLocalDescription(offer);
-  sendSignal(m.id, { kind: "offer", sdp: offer.sdp, file: fileInfo, offset });
+  if (!live()) return;
+  const d = { kind: "offer", sdp: offer.sdp, file: dl.file, v: 2, lane, sid: dl.sid };
+  if (!lane) d.offset = offset;
+  sendSignal(peerId, d);
 }
+
+// Boştaki şeride sıradaki parçayı iste.
+function laneNext(dl, p) {
+  if (!dl.plan || p.seg || p.channel.readyState !== "open") return;
+  const seg = dl.plan.take();
+  if (!seg) {
+    if (p.waiting) return;
+    p.waiting = true;
+    dl.plan.wait().then(() => {
+      p.waiting = false;
+      if (download === dl && dl.state === "receiving") laneNext(dl, p);
+    });
+    return;
+  }
+  p.seg = seg;
+  p.lastData = performance.now();
+  try { p.channel.send(JSON.stringify({ get: [seg.a + seg.got, seg.b] })); } catch {}
+}
+
+// Bir şerit düştü: yarım parçasını diğerleri tamamlar. Hiç şerit kalmadıysa
+// indirme durur ve "Devam et" kaldığı yerden sürdürür.
+function laneLost(dl, p, key, reason) {
+  if (download !== dl || peers.get(key) !== p) return;
+  if (dl.state === "done" || dl.state === "saving" || dl.state === "failed") return;
+  closeLane(key);
+  if (dl.plan && p.seg) { dl.plan.requeue(p.seg); p.seg = null; }
+  const rest = peerLanes(dl.peerId, "recv").length;
+  if (!dl.plan || !rest || (!p.lane && dl.state === "connecting")) { failDownload(reason); return; }
+  diag(`şerit ${p.lane} düştü, kalan=${rest}`);
+}
+
+// Parçası olduğu halde veri getirmeyen şeridi bırak (diğerleri çalışıyorsa).
+setInterval(() => {
+  const dl = download;
+  if (!dl || !dl.plan || dl.source !== "peer" || dl.state !== "receiving") return;
+  const now = performance.now();
+  const lanes = [...peers].filter(([, p]) => p.role === "recv" && p.seg);
+  if (!lanes.some(([, p]) => now - p.lastData < 3000)) return;
+  for (const [key, p] of lanes) {
+    if (now - p.lastData > 10000) laneLost(dl, p, key, "Bağlantı koptu.");
+  }
+}, 2000);
 
 async function finishDownload(dl) {
   dl.state = "saving";
@@ -738,7 +988,7 @@ function fmtDuration(s) {
 }
 
 // ======================================================================
-// Odaya yükleme (Cloudflare R2). Dosya 10 MB'lık parçalarla yüklenir;
+// Odaya yükleme (Cloudflare R2). Dosya parçalar halinde, birkaç koldan yüklenir;
 // yarıda kalırsa tamamlanan parçalar hatırlanır ve kalandan devam edilir.
 // ======================================================================
 let upload = null; // { file, st, saveKey, sent, speed, lastBytes, lastT, state, xhr, error }
@@ -790,7 +1040,7 @@ function renderUploadUi() {
 $("uploadBtn").addEventListener("click", () => {
   if (upload && upload.state === "uploading") {
     upload.state = "paused";
-    if (upload.xhr) upload.xhr.abort();
+    for (const x of [...upload.xhrs]) x.abort();
     renderUploadUi();
     return;
   }
@@ -803,7 +1053,7 @@ async function startUpload() {
   const saveKey = `sw-up:${roomId}:${f.name}:${f.size}`;
   let st = null;
   try { st = JSON.parse(safeGet(saveKey) || "null"); } catch {}
-  upload = { file: f, st, saveKey, sent: 0, speed: 0, lastBytes: 0, lastT: performance.now(), state: "uploading", xhr: null, error: "" };
+  upload = { file: f, st, saveKey, sent: 0, speed: 0, lastBytes: 0, lastT: performance.now(), state: "uploading", xhrs: new Set(), live: new Map(), error: "" };
   const up = upload;
   renderUploadUi();
   try {
@@ -817,27 +1067,41 @@ async function startUpload() {
     up.sent = st.parts.reduce((s, p) => s + Math.min(st.partSize, f.size - (p.partNumber - 1) * st.partSize), 0);
     up.lastBytes = up.sent;
 
-    for (let n = 1; n <= total; n++) {
-      if (done.has(n)) continue;
-      if (up.state !== "uploading") return;
-      const start = (n - 1) * st.partSize;
-      const blob = f.slice(start, Math.min(start + st.partSize, f.size));
-      let part = null;
-      for (let attempt = 0; attempt < 6 && !part; attempt++) {
-        if (up.state !== "uploading") return;
-        try {
-          part = await putPart(up, st, n, blob, up.sent);
-        } catch (err) {
-          if (up.state !== "uploading") return;
-          if (err.status === 404) throw Object.assign(new Error("expired"), { expired: true });
-          await new Promise((r) => setTimeout(r, Math.min(30000, 1000 * 2 ** attempt)));
+    // Parçalar aynı anda birkaç koldan yüklenir. Biten parçalar kaydedildiği
+    // için yarıda kalırsa yalnızca eksik parçalar yeniden yüklenir.
+    const todo = [];
+    for (let n = 1; n <= total; n++) if (!done.has(n)) todo.push(n);
+    let stop = false;
+    const lane = async () => {
+      while (todo.length && !stop && up.state === "uploading") {
+        const n = todo.shift();
+        const start = (n - 1) * st.partSize;
+        const blob = f.slice(start, Math.min(start + st.partSize, f.size));
+        let part = null;
+        for (let attempt = 0; attempt < 6 && !part; attempt++) {
+          if (stop || up.state !== "uploading") return;
+          try {
+            part = await putPart(up, st, n, blob);
+          } catch (err) {
+            if (stop || up.state !== "uploading") return;
+            if (err.status === 404) throw Object.assign(new Error("expired"), { expired: true });
+            await new Promise((r) => setTimeout(r, Math.min(30000, 1000 * 2 ** attempt)));
+          }
         }
+        if (!part) throw new Error("İnternet bağlantısı koptu.");
+        st.parts.push(part);
+        up.sent += blob.size;
+        safeSet(saveKey, JSON.stringify(st));
       }
-      if (!part) throw new Error("İnternet bağlantısı koptu.");
-      st.parts.push(part);
-      up.sent += blob.size;
-      safeSet(saveKey, JSON.stringify(st));
+    };
+    try {
+      await Promise.all(Array.from({ length: Math.min(UP_LANES, todo.length) }, lane));
+    } catch (err) {
+      stop = true;
+      for (const x of [...up.xhrs]) x.abort();
+      throw err;
     }
+    if (up.state !== "uploading") return;
 
     await api("/api/upload/complete", { room: roomId, key: st.key, uploadId: st.uploadId, parts: st.parts, by: myName });
     try { localStorage.removeItem(saveKey); } catch {}
@@ -859,30 +1123,32 @@ async function startUpload() {
 }
 
 // Bir parçayı XHR ile yükle (fetch yükleme ilerlemesini göstermiyor).
-function putPart(up, st, n, blob, base) {
+function putPart(up, st, n, blob) {
+  const xhr = new XMLHttpRequest();
+  up.xhrs.add(xhr);
   return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    up.xhr = xhr;
     const q = new URLSearchParams({ key: st.key, uploadId: st.uploadId, n: String(n) });
     xhr.open("PUT", "/api/upload/part?" + q);
-    xhr.upload.onprogress = (e) => renderUploadProgress(up, base + e.loaded);
+    xhr.upload.onprogress = (e) => { up.live.set(n, e.loaded); renderUploadProgress(up); };
     xhr.onload = () => {
-      up.xhr = null;
       if (xhr.status >= 200 && xhr.status < 300) {
         try { resolve(JSON.parse(xhr.responseText)); } catch { reject(new Error("bad")); }
       } else reject(Object.assign(new Error("http"), { status: xhr.status }));
     };
-    xhr.onerror = () => { up.xhr = null; reject(new Error("net")); };
-    xhr.onabort = () => { up.xhr = null; reject(new Error("abort")); };
+    xhr.onerror = () => reject(new Error("net"));
+    xhr.onabort = () => reject(new Error("abort"));
     xhr.send(blob);
-  }).finally(() => { up.sent = base; });
+  }).finally(() => { up.xhrs.delete(xhr); up.live.delete(n); });
 }
 
-function renderUploadProgress(up, bytes) {
+function renderUploadProgress(up) {
+  // Biten parçalar + şu an yüklenen parçaların gönderilen kısmı.
+  let bytes = up.sent;
+  for (const v of up.live.values()) bytes += v;
   const now = performance.now();
   if (now - up.lastT >= 1000) {
     const inst = ((bytes - up.lastBytes) * 1000) / (now - up.lastT);
-    up.speed = up.speed ? up.speed * 0.7 + inst * 0.3 : inst;
+    up.speed = up.speed ? up.speed * 0.7 + Math.max(0, inst) * 0.3 : Math.max(0, inst);
     up.lastBytes = bytes;
     up.lastT = now;
   }
@@ -906,10 +1172,11 @@ async function startCloudDownload(sh, resume) {
       sink = memorySink();
     }
   }
+  const oldPlan = resume && download && download.sink === sink ? download.plan : null;
   const offset = await sink.reopen();
   const ctrl = new AbortController();
   const dl = {
-    source: "cloud", shared: sh, ctrl, file: fileInfo, received: offset, sink,
+    source: "cloud", oldPlan, shared: sh, ctrl, file: fileInfo, received: offset, sink,
     lastBytes: offset, lastT: performance.now(), speed: 0, state: "connecting",
   };
   download = dl;
@@ -917,24 +1184,39 @@ async function startCloudDownload(sh, resume) {
 
   try {
     const url = "/api/files/" + sh.key.split("/").map(encodeURIComponent).join("/");
-    const res = await fetch(url, { headers: offset > 0 ? { Range: `bytes=${offset}-` } : {}, signal: ctrl.signal });
-    if (res.status === 404) throw new Error("Dosya artık odada değil.");
-    if (!res.ok) throw new Error("İndirme başlamadı.");
-    if (offset > 0 && res.status !== 206) throw new Error("Sunucu devam etmeye izin vermedi.");
-    dl.state = "receiving";
-    renderDownload();
-    const reader = res.body.getReader();
+    // Dosya aynı anda birkaç Range isteğiyle iner; parçalar sırayla yazılır.
+    const plan = dl.plan = planFor(dl, offset, CLOUD_SEG);
     let n = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (download !== dl) return;
-      sink.write(value);
-      dl.received += value.byteLength;
-      // Diske yazma ağdan yavaşsa bellek dolmasın.
-      if (sink.flush && ++n % 64 === 0) await sink.flush();
-    }
-    if (dl.received < dl.file.size) throw new Error("Bağlantı koptu.");
+    const lane = async () => {
+      for (;;) {
+        if (download !== dl || dl.state === "failed" || plan.finished()) return;
+        const seg = plan.take();
+        if (!seg) { await plan.wait(); continue; }
+        try {
+          const res = await fetch(url, { headers: { Range: `bytes=${seg.a + seg.got}-${seg.b - 1}` }, signal: ctrl.signal });
+          if (res.status === 404) throw new Error("Dosya artık odada değil.");
+          if (!res.ok) throw new Error("İndirme başlamadı.");
+          if (res.status !== 206) throw new Error("Sunucu devam etmeye izin vermedi.");
+          if (dl.state === "connecting") { dl.state = "receiving"; renderDownload(); }
+          const reader = res.body.getReader();
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (download !== dl || dl.state === "failed") { reader.cancel().catch(() => {}); return; }
+            plan.push(seg, value);
+            // Diske yazma ağdan yavaşsa bellek dolmasın.
+            if (sink.flush && ++n % 64 === 0) await sink.flush();
+          }
+          if (seg.got < seg.b - seg.a) throw new Error("Bağlantı koptu.");
+        } catch (err) {
+          plan.requeue(seg);
+          throw err;
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: LANES }, lane));
+    if (download !== dl || dl.state === "failed") return;
+    if (!plan.finished()) throw new Error("Bağlantı koptu.");
     finishDownload(dl);
   } catch (err) {
     if (download !== dl || dl.state === "failed") return;

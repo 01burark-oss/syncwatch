@@ -34,7 +34,7 @@ const MAX_SYNC_AUDIO = 4 * 1024 * 1024; // eşitleme için ses parçası
 const SYNC_PER_DAY = 30;             // oda başına günlük yapay zekâ eşitleme hakkı
 const REACTIONS = ["❤️", "😂", "😮", "😢", "😡", "👍", "🔥", "🍿"];
 const MAX_FILE = 5 * 1024 ** 3; // 5 GB
-const PART_SIZE = 10 * 1024 * 1024; // 10 MB; son parça hariç hepsi bu boyutta
+const PART_SIZE = 5 * 1024 * 1024; // 5 MB (R2 alt sınırı); son parça hariç hepsi bu boyutta
 
 function cleanText(s: unknown, max: number): string {
   if (typeof s !== "string") return "";
