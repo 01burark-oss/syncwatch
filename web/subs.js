@@ -25,18 +25,23 @@ $("subInput").addEventListener("change", (e) => { loadSubtitle(e.target.files[0]
 async function loadSubtitle(f) {
   if (!f) return;
   if (f.size > 3 * 1024 * 1024) { toast("Altyazı dosyası çok büyük"); return; }
-  const buf = await f.arrayBuffer();
+  shareSubtitle(f.name, await f.arrayBuffer());
+}
+
+// Altyazı içeriğini (dosyadan ya da internetten) çözüp odaya paylaşır.
+function shareSubtitle(name, buf) {
   let text;
   try { text = new TextDecoder("utf-8", { fatal: true }).decode(buf); }
   catch { text = new TextDecoder("windows-1254").decode(buf); }
   const cues = parseSubs(text);
-  if (!cues.length) { toast("Bu dosyada altyazı satırı bulunamadı"); return; }
+  if (!cues.length) { toast("Bu dosyada altyazı satırı bulunamadı"); return false; }
   const data = JSON.stringify(cues.map((c) => [round2(c.start), round2(c.end), c.text]));
-  if (data.length > 900 * 1024) { toast("Altyazı dosyası çok büyük"); return; }
-  setSubs(f.name, cues, 0);
+  if (data.length > 900 * 1024) { toast("Altyazı dosyası çok büyük"); return false; }
+  setSubs(name, cues, 0);
   // Odaya paylaş ("type" ilk alan olmalı, sunucu büyük mesajı buna göre kabul eder).
-  send({ type: "subtitle", name: f.name, data });
+  send({ type: "subtitle", name, data });
   toast("Altyazı eklendi · odadaki herkeste görünür");
+  return true;
 }
 
 const round2 = (x) => Math.round(x * 100) / 100;
@@ -186,8 +191,9 @@ function setOffset(o, auto) {
 // ---------- Menü (oynatıcıdaki altyazı butonu) ----------
 function renderSubMenu() {
   const has = subCues.length > 0;
-  $("smEmpty").hidden = has;
-  $("smHas").hidden = !has;
+  $("smEmpty").hidden = has || findOpen;
+  $("smHas").hidden = !has || findOpen;
+  $("smFind").hidden = !findOpen;
   $("cSubs").classList.toggle("on", has && subOn);
   if (!has) return;
   $("smName").textContent = subName;
@@ -206,6 +212,151 @@ $("smPlus").addEventListener("click", () => setOffset(subOffset + 0.5));
 $("smReset").addEventListener("click", () => setOffset(0));
 $("smClear").addEventListener("click", () => { send({ type: "subClear" }); setSubs("", [], 0); });
 $("smAuto").addEventListener("click", () => autoSync());
+
+// ---------- İnternetten altyazı bulma ----------
+// Dosya adından film/dizi tahmin edilir, sunucu altyazıları listeler; en uygun
+// olan kendiliğinden odaya eklenir, liste başka sürüm seçmek için açık kalır.
+let findOpen = false;
+let findLang = localStorage.getItem("sw-sublang") || "tur";
+let findBusy = false;
+let findSeq = 0;
+let findUrl = "";       // şu an odaya eklenen sonucun adresi
+let findResults = [];
+
+function openSubFind() {
+  findOpen = true;
+  $("sfQ").value = "";
+  $("sfInfo").textContent = "";
+  $("sfList").textContent = "";
+  findResults = [];
+  renderSubMenu();
+  renderFindLangs();
+  const name = findFileName();
+  if (name) runSubFind(true);
+  else { $("sfInfo").textContent = "Film ya da dizi adını yaz (dizi için: Dark S01E03)"; $("sfQ").focus(); }
+}
+function findFileName() {
+  if (typeof myFile !== "undefined" && myFile && myFile.name) return myFile.name;
+  return "";
+}
+function renderFindLangs() {
+  for (const b of document.querySelectorAll(".sfLangs button")) b.classList.toggle("on", b.dataset.lang === findLang);
+}
+
+// OpenSubtitles dosya özeti: boyut + ilk ve son 64 KB'ın 64 bitlik toplamı.
+async function movieHash(f) {
+  const CH = 65536;
+  if (!f || f.size < CH * 2) return "";
+  const M = (1n << 64n) - 1n;
+  let h = BigInt(f.size);
+  for (const part of [f.slice(0, CH), f.slice(f.size - CH)]) {
+    const dv = new DataView(await part.arrayBuffer());
+    for (let i = 0; i + 8 <= dv.byteLength; i += 8) h = (h + dv.getBigUint64(i, true)) & M;
+  }
+  return h.toString(16).padStart(16, "0");
+}
+
+async function runSubFind(autoPick) {
+  const seq = ++findSeq;
+  const q = $("sfQ").value.trim();
+  const name = findFileName();
+  if (!q && !name) { $("sfInfo").textContent = "Film ya da dizi adını yaz"; return; }
+  findBusy = true;
+  $("sfInfo").textContent = "Aranıyor…";
+  $("sfList").textContent = "";
+  try {
+    const p = new URLSearchParams({ name, lang: findLang });
+    if (q) p.set("q", q);
+    if (myFileObj) {
+      const h = await movieHash(myFileObj).catch(() => "");
+      if (h) { p.set("hash", h); p.set("size", String(myFileObj.size)); }
+    }
+    const res = await fetch(`/api/subs/search?${p}`);
+    const data = await res.json().catch(() => ({}));
+    if (seq !== findSeq) return;
+    if (!res.ok) throw new Error(data.error || "Arama yapılamadı");
+    const langName = findLang === "tur" ? "Türkçe" : "İngilizce";
+    if (!data.match) {
+      $("sfInfo").textContent = `"${(data.guess && data.guess.title) || q}" bulunamadı. Adı düzeltip tekrar ara.`;
+      if (!q && data.guess) $("sfQ").value = data.guess.title;
+      return;
+    }
+    const m = data.match;
+    const label = m.name + (m.year ? ` (${m.year})` : "") + (m.type === "series" ? ` · ${m.season}. sezon ${m.episode}. bölüm` : "");
+    if (!q) $("sfQ").value = m.type === "series" ? `${m.name} S${String(m.season).padStart(2, "0")}E${String(m.episode).padStart(2, "0")}` : m.name + (m.year ? ` ${m.year}` : "");
+    findResults = data.results || [];
+    $("sfInfo").textContent = findResults.length
+      ? `${label} · ${findResults.length} ${langName} altyazı`
+      : `${label} için ${langName} altyazı bulunamadı`;
+    renderFindList();
+    if (autoPick && findResults.length) await pickFound(findResults[0], label);
+  } catch (err) {
+    if (seq === findSeq) $("sfInfo").textContent = String(err && err.message || err);
+  } finally {
+    if (seq === findSeq) findBusy = false;
+  }
+}
+
+function renderFindList() {
+  const list = $("sfList");
+  list.textContent = "";
+  findResults.forEach((r, i) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "vmRow" + (r.url === findUrl && subCues.length ? " current" : "");
+    const span = document.createElement("span");
+    const strong = document.createElement("strong");
+    strong.textContent = r.release;
+    const small = document.createElement("small");
+    small.textContent = r.url === findUrl && subCues.length ? "Odada açık" : r.hashMatch ? "Bu dosyayla birebir eşleşiyor" : i === 0 ? "En uygun görünen" : "";
+    span.append(strong, small);
+    b.append(span);
+    b.addEventListener("click", () => pickFound(r));
+    list.append(b);
+  });
+}
+
+let pickBusy = false;
+async function pickFound(r) {
+  if (pickBusy) return;
+  pickBusy = true;
+  try {
+    const res = await fetch(`/api/subs/get?u=${encodeURIComponent(r.url)}`);
+    if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error || "Altyazı indirilemedi"); }
+    const buf = await res.arrayBuffer();
+    const name = /\.(srt|vtt)$/i.test(r.release) ? r.release : r.release + ".srt";
+    if (shareSubtitle(name, buf)) findUrl = r.url;
+  } catch (err) {
+    toast(String(err && err.message || err));
+  } finally {
+    pickBusy = false;
+    // Liste yeniden çizilirken tıklanan satır yok olmasın (menü kapanmasın).
+    setTimeout(renderFindList, 0);
+  }
+}
+
+$("smFind1").addEventListener("click", openSubFind);
+$("smFind2").addEventListener("click", openSubFind);
+$("sSubFind").addEventListener("click", () => {
+  closeSheet();
+  // Bu tıklama bittikten sonra aç (belge tıklaması menüyü kapatmasın).
+  setTimeout(() => {
+    closePlayerMenus();
+    $("subMenu").hidden = false;
+    pWrap.classList.add("menuOpen");
+    openSubFind();
+  }, 0);
+});
+$("sfBack").addEventListener("click", () => { findOpen = false; findSeq++; renderSubMenu(); });
+$("sfForm").addEventListener("submit", (e) => { e.preventDefault(); runSubFind(false); });
+for (const b of document.querySelectorAll(".sfLangs button")) {
+  b.addEventListener("click", () => {
+    findLang = b.dataset.lang;
+    localStorage.setItem("sw-sublang", findLang);
+    renderFindLangs();
+    runSubFind(false);
+  });
+}
 
 // Klavye: g / h ile 0,5 sn kaydır (yaygın oynatıcı kısayolu), c ile aç/kapa.
 document.addEventListener("keydown", (e) => {

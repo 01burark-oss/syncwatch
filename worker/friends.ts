@@ -1,0 +1,238 @@
+// Arkadaşlar, oda davetleri ve bildirim abonelikleri.
+// Veriler hesap nesnesinin (Accounts) deposunda durur:
+//   fr:<kimlik>    -> { friends, inc, out }   (kimlik = küçük harfli kullanıcı adı)
+//   inv:<kimlik>   -> bekleyen oda davetleri
+//   ps:<kimlik>    -> bildirim abonelikleri (cihaz başına bir tane)
+//   pe:<özet>      -> abonelik adresi hangi hesapta
+//   where:<kimlik> -> şu an hangi odada
+//   vapid          -> Web Push anahtar çifti
+import { newVapid, PushSub, sendPush, validSub, Vapid } from "./push";
+import { sha256 } from "./auth";
+
+const MAX_FRIENDS = 30;
+const MAX_PENDING = 20;
+const MAX_SUBS = 8;
+const INVITE_MS = 6 * 3600 * 1000;
+
+type Rel = { friends: string[]; inc: string[]; out: string[] };
+type Invite = { from: string; room: string; t: number };
+type Where = { room: string; t: number };
+type Note = { title: string; body: string; url: string; tag: string; kind: string };
+export type Result = { ok: true; [k: string]: unknown } | { ok: false; error: string; status: number };
+
+const idOf = (name: string) => name.toLocaleLowerCase("tr");
+const fail = (error: string, status = 400): Result => ({ ok: false, error, status });
+
+export class Social {
+  constructor(private st: DurableObjectStorage) {}
+
+  private async rel(id: string): Promise<Rel> {
+    return (await this.st.get<Rel>("fr:" + id)) ?? { friends: [], inc: [], out: [] };
+  }
+  private async nameOf(id: string): Promise<string | null> {
+    return (await this.st.get<{ name: string }>("u:" + id))?.name ?? null;
+  }
+  private async names(ids: string[]): Promise<string[]> {
+    const out: string[] = [];
+    for (const id of ids) { const n = await this.nameOf(id); if (n) out.push(n); }
+    return out;
+  }
+
+  async list(id: string): Promise<Result> {
+    const r = await this.rel(id);
+    const friends: { name: string; room: string }[] = [];
+    for (const f of r.friends) {
+      const name = await this.nameOf(f);
+      if (!name) continue;
+      const w = await this.st.get<Where>("where:" + f);
+      friends.push({ name, room: w && Date.now() - w.t < 24 * 3600 * 1000 ? w.room : "" });
+    }
+    friends.sort((a, b) => a.name.localeCompare(b.name, "tr"));
+    const invites: { from: string; room: string; t: number }[] = [];
+    for (const i of await this.invites(id)) {
+      const from = await this.nameOf(i.from);
+      if (from && r.friends.includes(i.from)) invites.push({ from, room: i.room, t: i.t });
+    }
+    return { ok: true, friends, incoming: await this.names(r.inc), outgoing: await this.names(r.out), invites };
+  }
+
+  private async invites(id: string): Promise<Invite[]> {
+    const all = (await this.st.get<Invite[]>("inv:" + id)) ?? [];
+    return all.filter((i) => Date.now() - i.t < INVITE_MS);
+  }
+
+  // İstek gönder. Karşı taraf zaten istek göndermişse doğrudan arkadaş olunur.
+  async add(id: string, targetName: string, origin: string): Promise<Result> {
+    const tid = idOf(targetName);
+    if (tid === id) return fail("Kendini ekleyemezsin");
+    const tName = await this.nameOf(tid);
+    const myName = await this.nameOf(id);
+    if (!tName || !myName) return fail("Böyle bir kullanıcı bulunamadı", 404);
+    const mine = await this.rel(id);
+    if (mine.friends.includes(tid)) return fail("Zaten arkadaşsınız", 409);
+    if (mine.inc.includes(tid)) return this.answer(id, tName, true, origin);
+    if (mine.out.includes(tid)) return { ok: true, state: "sent", name: tName };
+    if (mine.friends.length >= MAX_FRIENDS) return fail("Arkadaş listen dolu");
+    if (mine.out.length >= MAX_PENDING) return fail("Bekleyen çok fazla isteğin var");
+    const theirs = await this.rel(tid);
+    if (theirs.inc.length >= MAX_PENDING) return fail("Bu kullanıcı şu an istek alamıyor");
+    mine.out.push(tid);
+    theirs.inc.push(id);
+    await this.st.put({ ["fr:" + id]: mine, ["fr:" + tid]: theirs });
+    await this.notify([tid], {
+      title: "Arkadaşlık isteği", body: `${myName} seni arkadaş olarak eklemek istiyor`,
+      url: "/", tag: "istek-" + id, kind: "request",
+    }, origin);
+    return { ok: true, state: "sent", name: tName };
+  }
+
+  async answer(id: string, fromName: string, accept: boolean, origin: string): Promise<Result> {
+    const fid = idOf(fromName);
+    const mine = await this.rel(id);
+    if (!mine.inc.includes(fid)) return fail("Bu istek artık yok", 404);
+    const theirs = await this.rel(fid);
+    mine.inc = mine.inc.filter((x) => x !== fid);
+    theirs.out = theirs.out.filter((x) => x !== id);
+    if (accept) {
+      if (mine.friends.length >= MAX_FRIENDS || theirs.friends.length >= MAX_FRIENDS) return fail("Arkadaş listesi dolu");
+      if (!mine.friends.includes(fid)) mine.friends.push(fid);
+      if (!theirs.friends.includes(id)) theirs.friends.push(id);
+    }
+    await this.st.put({ ["fr:" + id]: mine, ["fr:" + fid]: theirs });
+    if (accept) {
+      const myName = (await this.nameOf(id)) ?? id;
+      await this.notify([fid], {
+        title: "Artık arkadaşsınız", body: `${myName} arkadaşlık isteğini kabul etti`,
+        url: "/", tag: "kabul-" + id, kind: "accept",
+      }, origin);
+    }
+    return { ok: true, state: accept ? "friends" : "declined", name: (await this.nameOf(fid)) ?? fromName };
+  }
+
+  // Arkadaşı sil ya da gönderilmiş isteği geri al.
+  async remove(id: string, name: string): Promise<Result> {
+    const oid = idOf(name);
+    const mine = await this.rel(id);
+    const theirs = await this.rel(oid);
+    const drop = (r: Rel, x: string) => {
+      r.friends = r.friends.filter((v) => v !== x);
+      r.inc = r.inc.filter((v) => v !== x);
+      r.out = r.out.filter((v) => v !== x);
+    };
+    drop(mine, oid);
+    drop(theirs, id);
+    await this.st.put({ ["fr:" + id]: mine, ["fr:" + oid]: theirs });
+    await this.st.put("inv:" + id, (await this.invites(id)).filter((i) => i.from !== oid));
+    await this.st.put("inv:" + oid, (await this.invites(oid)).filter((i) => i.from !== id));
+    return { ok: true };
+  }
+
+  async invite(id: string, name: string, room: string, origin: string): Promise<Result> {
+    const tid = idOf(name);
+    const mine = await this.rel(id);
+    if (!mine.friends.includes(tid)) return fail("Önce arkadaş olmanız gerekiyor", 403);
+    const myName = (await this.nameOf(id)) ?? id;
+    const list = (await this.invites(tid)).filter((i) => i.from !== id);
+    list.push({ from: id, room, t: Date.now() });
+    await this.st.put("inv:" + tid, list.slice(-10));
+    const sent = await this.notify([tid], {
+      title: `${myName} seni çağırıyor`, body: "Birlikte izlemek için dokun",
+      url: "/?oda=" + encodeURIComponent(room), tag: "davet-" + id, kind: "invite",
+    }, origin);
+    return { ok: true, pushed: sent > 0 };
+  }
+
+  async dismiss(id: string, room: string): Promise<Result> {
+    await this.st.put("inv:" + id, (await this.invites(id)).filter((i) => i.room !== room));
+    return { ok: true };
+  }
+
+  // Oda nesnesi bildirir: kullanıcı odaya girdi (room) ya da çıktı ("").
+  async setWhere(id: string, room: string, onlyIf = ""): Promise<void> {
+    if (room) {
+      await this.st.put("where:" + id, { room, t: Date.now() } satisfies Where);
+      // Odaya girdiyse o odanın daveti artık gereksiz.
+      const inv = await this.invites(id);
+      if (inv.some((i) => i.room === room)) await this.st.put("inv:" + id, inv.filter((i) => i.room !== room));
+      return;
+    }
+    const w = await this.st.get<Where>("where:" + id);
+    if (w && (!onlyIf || w.room === onlyIf)) await this.st.delete("where:" + id);
+  }
+
+  // Odada yazılan mesajı, o odada daha önce bulunmuş ama şu an orada olmayan
+  // arkadaşlara bildir.
+  async chatNotify(fromId: string, room: string, text: string, absent: string[], origin: string): Promise<void> {
+    const mine = await this.rel(fromId);
+    const to = absent.filter((a) => mine.friends.includes(a));
+    if (!to.length) return;
+    const myName = (await this.nameOf(fromId)) ?? fromId;
+    await this.notify(to, {
+      title: myName, body: text.length > 140 ? text.slice(0, 139) + "…" : text,
+      url: "/?oda=" + encodeURIComponent(room), tag: "sohbet-" + fromId, kind: "chat",
+    }, origin);
+  }
+
+  // ---------- Bildirim abonelikleri ----------
+  async vapid(): Promise<Vapid> {
+    let v = await this.st.get<Vapid>("vapid");
+    if (!v) { v = await newVapid(); await this.st.put("vapid", v); }
+    return v;
+  }
+  async pushKey(): Promise<Result> {
+    return { ok: true, key: (await this.vapid()).pub };
+  }
+
+  async subscribe(id: string, raw: unknown): Promise<Result> {
+    const sub = validSub(raw);
+    if (!sub) return fail("Bildirim aboneliği geçersiz");
+    const pe = "pe:" + (await sha256(sub.endpoint));
+    // Aynı cihazda başka hesap açıldıysa bildirimler eski hesaba gitmesin.
+    const prev = await this.st.get<string>(pe);
+    if (prev && prev !== id) await this.dropSub(prev, sub.endpoint);
+    const list = ((await this.st.get<PushSub[]>("ps:" + id)) ?? []).filter((s) => s.endpoint !== sub.endpoint);
+    list.push(sub);
+    while (list.length > MAX_SUBS) {
+      const old = list.shift()!;
+      await this.st.delete("pe:" + (await sha256(old.endpoint)));
+    }
+    await this.st.put({ ["ps:" + id]: list, [pe]: id });
+    return { ok: true };
+  }
+
+  async unsubscribe(id: string, endpoint: string): Promise<Result> {
+    await this.dropSub(id, endpoint);
+    return { ok: true };
+  }
+
+  private async dropSub(id: string, endpoint: string): Promise<void> {
+    const list = (await this.st.get<PushSub[]>("ps:" + id)) ?? [];
+    const rest = list.filter((s) => s.endpoint !== endpoint);
+    if (rest.length !== list.length) await this.st.put("ps:" + id, rest);
+    await this.st.delete("pe:" + (await sha256(endpoint)));
+  }
+
+  async test(id: string, origin: string): Promise<Result> {
+    const n = await this.notify([id], {
+      title: "Bildirimler açık", body: "Arkadaşın seni çağırınca burada göreceksin.",
+      url: "/", tag: "deneme", kind: "test",
+    }, origin);
+    return n > 0 ? { ok: true } : fail("Bildirim gönderilemedi", 502);
+  }
+
+  // Kaç cihaza ulaştığını döndürür.
+  private async notify(ids: string[], note: Note, origin: string): Promise<number> {
+    let sent = 0;
+    let v: Vapid | null = null;
+    for (const id of ids) {
+      const list = (await this.st.get<PushSub[]>("ps:" + id)) ?? [];
+      if (!list.length) continue;
+      v ??= await this.vapid();
+      const results = await Promise.all(list.map((s) => sendPush(v!, s, note, origin)));
+      sent += results.filter((r) => r === "ok").length;
+      const gone = list.filter((_, i) => results[i] === "gone");
+      for (const g of gone) await this.dropSub(id, g.endpoint);
+    }
+    return sent;
+  }
+}

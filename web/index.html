@@ -9,11 +9,12 @@
   <title>SyncWatch</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="friends.css">
 </head>
 <body>
   <!-- Giriş -->
@@ -56,6 +57,25 @@
         </div>
         <p id="joinErr" class="joinErr" hidden></p>
       </form>
+      <!-- Arkadaşlar: istek, davet, bildirim (friends.js) -->
+      <section id="friends" class="friends" hidden>
+        <div id="frInvites"></div>
+        <div class="frHead">
+          <span>Arkadaşlar</span>
+          <button id="notifBtn" class="frBell" type="button" aria-pressed="false" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0"/></svg>
+            <span id="notifText">Bildirimleri aç</span>
+          </button>
+        </div>
+        <p id="notifHint" class="frNote" hidden></p>
+        <div id="frReqs"></div>
+        <div id="frList"></div>
+        <form id="frAdd" class="frAdd" autocomplete="off">
+          <input id="frName" maxlength="24" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Kullanıcı adı ile arkadaş ekle" aria-label="Arkadaşının kullanıcı adı">
+          <button class="ghost" type="submit">Ekle</button>
+        </form>
+        <p id="frMsg" class="frNote" hidden></p>
+      </section>
       <p class="hint">İkiniz de kendi cihazınızdaki dosyayı açarsınız. Dosyası olmayan, diğerinden tek dokunuşla indirebilir.</p>
       <a id="getApp" class="getApp" href="/indir/syncwatch.apk" download hidden>Android uygulamasını indir</a>
     </div>
@@ -72,6 +92,7 @@
       <div id="peopleMenu" class="voiceMenu peopleMenu" hidden>
         <p class="menuHead">Odadakiler</p>
         <div id="peopleList"></div>
+        <div id="peopleFriends"></div>
       </div>
       <button id="voiceBtn" class="iconBtn voiceBtn" type="button" aria-pressed="false" title="Sesli sohbete katıl">
         <svg class="micOn" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
@@ -182,6 +203,7 @@
             <div id="subMenu" class="voiceMenu subMenu" hidden>
               <p class="menuHead">Altyazı</p>
               <div id="smEmpty">
+                <button id="smFind1" class="vmRow" type="button"><span><strong>✨ Altyazı bul</strong><small>Film adına göre internette arar, odaya ekler</small></span></button>
                 <button id="smAdd" class="vmRow" type="button"><span><strong>Altyazı ekle</strong><small>.srt veya .vtt · odadaki herkeste görünür</small></span></button>
               </div>
               <div id="smHas" hidden>
@@ -216,8 +238,22 @@
                 <button id="smAuto" class="vmRow" type="button">
                   <span><strong>✨ Otomatik eşitle</strong><small id="smAutoSub"></small></span>
                 </button>
-                <button id="smReplace" class="vmRow" type="button"><span><strong>Başka altyazı seç</strong></span></button>
+                <button id="smFind2" class="vmRow" type="button"><span><strong>İnternette başka altyazı bul</strong></span></button>
+                <button id="smReplace" class="vmRow" type="button"><span><strong>Dosyadan altyazı seç</strong></span></button>
                 <button id="smClear" class="vmRow danger" type="button"><span><strong>Altyazıyı kaldır</strong></span></button>
+              </div>
+              <div id="smFind" hidden>
+                <form id="sfForm" class="sfForm">
+                  <input id="sfQ" type="text" placeholder="Film ya da dizi adı" autocomplete="off" enterkeyhint="search" maxlength="120">
+                  <button class="primary" type="submit">Ara</button>
+                </form>
+                <div class="sfLangs">
+                  <button type="button" data-lang="tur">Türkçe</button>
+                  <button type="button" data-lang="eng">İngilizce</button>
+                </div>
+                <p id="sfInfo" class="sfInfo"></p>
+                <div id="sfList"></div>
+                <button id="sfBack" class="vmRow" type="button"><span><strong>‹ Geri</strong></span></button>
               </div>
             </div>
           </div>
@@ -361,6 +397,10 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 13h4M13 13h4M7 16h7"/></svg>
         <span><strong>Altyazı ekle</strong><small>.srt veya .vtt dosyası</small></span>
       </button>
+      <button id="sSubFind" class="sheetRow" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg>
+        <span><strong>Altyazı bul</strong><small>Film adına göre internette arar</small></span>
+      </button>
       <div id="sRecent"></div>
       <button id="sChange" class="sheetRow" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 7l4-4M4 7l4 4M20 17H4m16 0-4-4m4 4-4 4"/></svg>
@@ -389,5 +429,6 @@
   <script src="subs.js"></script>
   <script src="player.js"></script>
   <script src="link.js"></script>
+  <script src="friends.js"></script>
 </body>
 </html>

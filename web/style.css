@@ -597,6 +597,18 @@ body.immersive #fsBtn .fsOut { display: block; }
 .smOffset small { font-size: 12px; color: var(--muted); }
 .smStep { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
 .smStep button { min-width: 64px; height: 34px; padding: 0 8px; border-radius: 99px; background: var(--surface-2); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; }
+.sfForm { display: flex; gap: 6px; padding: 6px; }
+.sfForm input { flex: 1; min-width: 0; height: 40px; padding: 0 14px; border: 0; border-radius: 99px; background: var(--surface-2); color: var(--text); font: inherit; font-size: 14px; }
+.sfForm button { flex: none; height: 40px; padding: 0 16px; border-radius: 99px; font-size: 14px; }
+.sfLangs { display: flex; gap: 6px; padding: 2px 6px 6px; }
+.sfLangs button { height: 30px; padding: 0 14px; border: 0; border-radius: 99px; background: var(--surface-2); color: var(--muted); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.sfLangs button.on { background: var(--accent); color: #000; }
+.sfInfo { margin: 0; padding: 4px 12px 6px; font-size: 12px; color: var(--muted); }
+.sfInfo:empty { display: none; }
+#sfList .vmRow { padding: 10px 12px; }
+#sfList .vmRow strong { overflow-wrap: anywhere; font-size: 13px; }
+#sfList .vmRow.current strong { color: var(--accent); }
+#sfList .vmRow.current strong::after { content: none; }
 .smStep .smVal { min-width: 64px; background: none; color: var(--accent); }
 .vmRow:disabled { opacity: .55; cursor: default; }
 .cReact { position: relative; }
