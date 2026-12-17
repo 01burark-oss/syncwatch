@@ -842,3 +842,98 @@ body.immersive .bubbleLayer { display: flex; }
 .dlMini .dlMiniText { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .notice .noticeBtn + .noticeBtn { margin-left: 6px; }
 .notice .noticeBtn.alt { background: var(--surface-2); color: var(--text); }
+
+/* ---------- Oda durumu çubuğu (hazır mısın / takıldı / bağlantı koptu) ---------- */
+.roomBar { max-width: calc(100% - 24px); white-space: normal; text-align: left; background: rgba(8,20,12,.9); color: var(--text); border-color: rgba(79,207,127,.35); }
+.roomBar.plain { padding: 8px 16px; }
+.roomBar button { flex: none; background: var(--accent); color: var(--accent-ink); white-space: nowrap; }
+.driftBar:not([hidden]) ~ .roomBar { top: 56px; }
+.avatar.away { opacity: .45; }
+
+/* ---------- Altyazı görünümü ---------- */
+.subLayer { font-size: calc(clamp(15px, 2.6vw, 34px) * var(--subScale, 1)); bottom: calc(7% + var(--subLift, 0%)); }
+.videoWrap:not(.cHidden) .subLayer { bottom: max(calc(var(--ctrlH, 76px) + 12px), calc(7% + var(--subLift, 0%))); }
+body.immersive .subLayer { font-size: calc(clamp(18px, 3.2vw, 40px) * var(--subScale, 1)); }
+@media (max-width: 820px) {
+  body:not(.immersive) .subLayer { font-size: calc(15px * var(--subScale, 1)); bottom: calc(10px + var(--subLift, 0%)); }
+  body:not(.immersive) .videoWrap:not(.cHidden) .subLayer { bottom: max(calc(var(--ctrlH, 76px) + 12px), calc(10px + var(--subLift, 0%))); }
+}
+.videoWrap .subLayer.top, .videoWrap:not(.cHidden) .subLayer.top, body .videoWrap .subLayer.top { top: 6%; bottom: auto; }
+.smLook { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 12px; }
+.smLook strong { font-weight: 500; font-size: 14px; }
+.smLook .smStep { gap: 2px; }
+.smLook .smStep button { min-width: 44px; }
+.smLook .smVal { min-width: 104px; text-align: center; font-size: 13px; color: var(--accent); }
+.smStep button:disabled { opacity: .35; cursor: default; }
+
+/* ---------- Kamera ---------- */
+.camBtn .camOnI { display: none; }
+.camBtn.on { background: var(--accent); color: var(--accent-ink); }
+.camBtn.on .camOnI { display: block; }
+.camBtn.on .camOffI { display: none; }
+.camBtn.busy { opacity: .6; pointer-events: none; }
+.camLayer {
+  position: absolute; top: 12px; right: 12px; z-index: 6;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+  pointer-events: none; transition: right .22s ease;
+}
+.dockOpen .camLayer { right: calc(min(340px, 40vw) + 12px); }
+body.immersive .camLayer { top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); }
+body.immersive .dockOpen .camLayer { right: calc(min(340px, 40vw) + 12px); }
+.camTile {
+  position: relative; display: block; padding: 0; overflow: hidden; pointer-events: auto;
+  width: clamp(92px, 17%, 190px); min-width: 92px; aspect-ratio: 4 / 3; border-radius: 16px;
+  background: #111; box-shadow: 0 6px 20px rgba(0,0,0,.5);
+  transition: width .2s ease, opacity .2s ease;
+}
+.camLayer .camTile { width: clamp(92px, 16vw, 190px); }
+.camLayer .camTile.big { width: clamp(150px, 30vw, 340px); }
+.camLayer .camTile.self { width: clamp(56px, 8vw, 96px); min-width: 56px; border-radius: 12px; opacity: .9; }
+.camLayer .camTile.self.big { width: clamp(92px, 16vw, 190px); }
+.camTile video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.camTile.self video { transform: scaleX(-1); }
+.camTile span {
+  position: absolute; left: 6px; bottom: 5px; padding: 0 7px; border-radius: 99px;
+  font-size: 10px; font-weight: 600; color: #fff; background: rgba(0,0,0,.55);
+}
+.camTile.self span { display: none; }
+.videoWrap.cHidden .camTile.self { opacity: .55; }
+
+/* ---------- İzleme listesi ---------- */
+.listBtn { position: relative; }
+.listBtn .badge { position: absolute; top: -3px; right: -3px; }
+.listCard { width: min(440px, 100%); max-height: min(80dvh, 640px); display: flex; flex-direction: column; }
+.listHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.listHead strong { font-size: 17px; }
+.listBody { overflow-y: auto; margin: 0 -8px; padding: 0 8px; min-height: 60px; }
+.listEmpty { margin: 14px 4px; color: var(--muted); font-size: 13px; }
+.listRow { display: flex; align-items: center; gap: 6px; padding: 8px 4px 8px 12px; border-radius: 14px; }
+.listRow:hover { background: var(--surface-2); }
+.listInfo { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.listInfo strong { font-weight: 500; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.listInfo small { font-size: 12px; color: var(--muted); }
+.listRow.done .listInfo strong { color: var(--muted); }
+.listRow .iconBtn { flex: none; background: none; }
+.listRow .iconBtn:hover { background: var(--surface); color: var(--accent); }
+@media (max-width: 820px) {
+  .bar { gap: 8px; }
+  .voiceBtn { margin-left: 0; }
+}
+/* Çubuk dar ekranda da tek parça dursun: iki yandan boşluk, ortada. */
+.roomBar { left: 12px; right: 12px; transform: none; width: fit-content; max-width: calc(100% - 24px); margin: 0 auto; }
+.dockOpen .roomBar { right: calc(min(340px, 40vw) + 12px); }
+@media (max-width: 820px) {
+  body:not(.immersive) .camLayer { top: 8px; right: 8px; gap: 6px; }
+  body:not(.immersive) .camLayer .camTile { width: 84px; min-width: 84px; border-radius: 12px; }
+  body:not(.immersive) .camLayer .camTile.big { width: 150px; }
+  body:not(.immersive) .camLayer .camTile.self { width: 48px; min-width: 48px; border-radius: 10px; }
+  body:not(.immersive) .camLayer .camTile.self.big { width: 84px; }
+}
+@media (max-width: 380px) {
+  .bar { gap: 6px; padding-left: 12px; }
+  .bar .iconBtn, #copyLink { width: 32px; height: 32px; }
+}
+/* Çubuk açıkken bildirim ve kamera pencereleri üstüne binmesin. */
+.roomBar:not([hidden]) ~ .toast { top: 66px; }
+.videoWrap:has(.camTile) .roomBar { margin-left: 0; max-width: calc(100% - 128px); }
+@media (min-width: 821px) { .videoWrap:has(.camTile) .roomBar { margin: 0 auto; max-width: calc(100% - 440px); } }

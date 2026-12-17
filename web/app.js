@@ -265,9 +265,25 @@ $("copyLink").addEventListener("click", async () => {
 });
 
 // ---------- Bağlantı ----------
+// Sekmenin kimliği: bağlantı kısa süre kopup gelince sunucu aynı kişi olduğunu
+// buradan anlar; film durmaz, sesli sohbet ve kamera kopmaz.
+const clientId = (() => {
+  let v = null;
+  try { v = sessionStorage.getItem("sw-cid"); } catch {}
+  if (!v || !/^[a-z0-9]{8,32}$/.test(v)) {
+    const a = new Uint8Array(8);
+    crypto.getRandomValues(a);
+    v = [...a].map((x) => x.toString(16).padStart(2, "0")).join("");
+    try { sessionStorage.setItem("sw-cid", v); } catch {}
+  }
+  return v;
+})();
+// Sayfa kapanırken sunucuya "bilerek çıktım" de: karşı taraf boşuna beklemesin.
+window.addEventListener("pagehide", () => { if (ws) { try { ws.close(1000, "leave"); } catch {} } });
+
 function connect() {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  const url = `${proto}//${location.host}/ws?room=${encodeURIComponent(roomId)}` + (createRoom ? "&create=1" : "");
+  const url = `${proto}//${location.host}/ws?room=${encodeURIComponent(roomId)}&cid=${clientId}` + (createRoom ? "&create=1" : "");
   ws = new WebSocket(url);
   let opened = false;
 
@@ -366,14 +382,36 @@ function onMessage(m) {
         break;
       }
       state = { playing: !!m.playing, position: m.position || 0, serverTime: m.serverTime };
+      hold = m.hold || null;
       if (m.by && (m.byId ? m.byId !== myId : m.by !== myName)) {
         const verb = { play: "oynattı", pause: "durdurdu", seek: "sardı" }[m.text];
         if (verb) toast(`${m.by} ${verb} · ${fmtTime(m.position || 0)}`);
+        else if (m.text === "gone") toast(`${m.by} dönmedi · film onun kaldığı yerde durdu`);
+        else if (m.text === "left") toast(`${m.by} ayrıldı · film durdu`);
       }
+      stallReset();
       applyState(true);
+      if (typeof renderRoomBar === "function") renderRoomBar();
       break;
     case "chat":
+      if (Number(m.time) > lastChatT) lastChatT = Number(m.time);
       addChat(m.from, m.text, m.fromId ? m.fromId === myId : m.from === myName, m.time);
+      break;
+    case "history":
+      // Odaya girince (ya da bağlantı geri gelince) eski / kaçırılan mesajlar.
+      for (const c of m.items || []) {
+        const t = Number(c.time) || 0;
+        if (t <= lastChatT) continue;
+        lastChatT = t;
+        addChat(c.from, c.text, c.from === myName, t, true);
+      }
+      break;
+    case "list":
+      if (typeof onListMessage === "function") onListMessage(m);
+      break;
+    case "ready":
+      ask = m.ask || null;
+      if (typeof renderRoomBar === "function") renderRoomBar();
       break;
     case "system":
       addSystem(m.text);
@@ -385,7 +423,9 @@ function onMessage(m) {
       // Yeniden bağlanınca sunucu yeni kimlik verir; eski kimlikle kurulan
       // ses bağlantıları karşı tarafta kapanır, burada da baştan kurulsun.
       if (myId && myId !== m.id && typeof resetVoicePeers === "function") resetVoicePeers();
+      if (myId && myId !== m.id && typeof resetCamPeers === "function") resetCamPeers();
       myId = m.id;
+      if (typeof camOn !== "undefined" && camOn) send({ type: "cam", on: true });
       storageAvailable = !!m.storage;
       if (typeof aiAvailable !== "undefined") aiAvailable = !!m.ai;
       // Sesli sohbet bağlantıdan önce açıldıysa (ya da yeniden bağlandıysak) bildir.
@@ -400,6 +440,8 @@ function onMessage(m) {
     case "signal":
       if (m.data && typeof m.data.kind === "string" && m.data.kind.startsWith("v-")) {
         if (typeof handleVoiceSignal === "function") handleVoiceSignal(m);
+      } else if (m.data && typeof m.data.kind === "string" && m.data.kind.startsWith("c-")) {
+        if (typeof handleCamSignal === "function") handleCamSignal(m);
       } else if (typeof handleSignal === "function") handleSignal(m);
       break;
     case "subtitle":
@@ -423,13 +465,23 @@ function onMessage(m) {
         checkFiles();
       }
       break;
-    case "presence":
+    case "presence": {
+      const wasAway = new Set(members.filter((x) => x.away).map((x) => x.id));
       members = m.members || [];
+      // Kopan / geri gelen kişiyi haber ver (kısa kopmada film durmaz).
+      for (const x of members) {
+        if (x.id === myId) continue;
+        if (x.away && !wasAway.has(x.id)) toast(`${x.name}: bağlantı koptu, bekleniyor…`);
+        if (!x.away && wasAway.has(x.id)) toast(`${x.name} geri geldi`);
+      }
       renderPeople();
       checkFiles();
       if (typeof onVoicePresence === "function") onVoicePresence();
+      if (typeof onCamPresence === "function") onCamPresence();
       if (typeof renderOffer === "function") renderOffer();
+      if (typeof renderRoomBar === "function") renderRoomBar();
       break;
+    }
   }
 }
 
@@ -461,6 +513,8 @@ function doPause() {
 function doSeek(t) {
   ourSeek = true;
   video.currentTime = Math.max(0, t);
+  // Senkron için yaptığımız atlama "video ilerliyor" sayılmasın (bkz. takılma).
+  stallT = video.currentTime;
 }
 
 function applyState(force) {
@@ -503,6 +557,36 @@ function applyState(force) {
 }
 setInterval(() => applyState(false), 500);
 
+// ---------- Takılma: karşı tarafı beklet ----------
+// Film oynaması gerekirken bu cihazda ilerlemiyorsa (yükleniyor, cihaz
+// yetişemiyor) odaya haber verilir: herkes burada bekler, video toparlanınca
+// birlikte devam edilir. Böylece takılan taraf ileri atlayıp arayı kaçırmaz.
+const STALL_MS = 2500;
+let hold = null;            // { id, name }: kimin yüzünden bekleniyor
+let ask = null;             // { id, name, ok }: "hazır mısın" sorusu
+let stallT = 0, stallAt = Date.now(), stallSent = 0, stallOk = 0;
+function stallReset() { stallAt = Date.now(); stallT = video.currentTime; }
+setInterval(() => {
+  const now = Date.now();
+  const t = video.currentTime;
+  const running = fileLoaded && unlocked && connected && state && state.playing &&
+    serverNow() > state.serverTime + 500 && expectedPosition() < (video.duration || Infinity) - 1;
+  const moved = Math.abs(t - stallT) > 0.05;
+  if (!running || (moved && !video.paused && !video.seeking)) { stallAt = now; stallT = t; }
+  else if (moved) stallT = t;
+  if (running && !hold && now - stallAt > STALL_MS && now - stallSent > 4000 &&
+      members.some((m) => m.id !== myId && m.file && !m.away)) {
+    stallSent = now;
+    send({ type: "stall", on: true, position: t });
+  }
+  // Bekleme bizim yüzümüzdense: video oynamaya hazır olunca bırak.
+  if (hold && hold.id === myId) {
+    const ready = video.readyState >= 3 && !video.seeking;
+    stallOk = ready ? stallOk + 1 : 0;
+    if (stallOk >= 2 && now - stallSent > 1500) { stallOk = 0; send({ type: "stall", on: false }); }
+  } else stallOk = 0;
+}, 500);
+
 function setSync(ok) {
   const el = $("syncState");
   const others = members.filter((m) => m.id !== myId).length;
@@ -541,6 +625,7 @@ video.addEventListener("seeked", () => {
 $("readyBtn").addEventListener("click", () => {
   unlocked = true;
   $("readyOverlay").hidden = true;
+  if (ask && ask.id !== myId && !ask.ok.includes(myId)) send({ type: "readyOk" });
   // Dokunuş anında bir kez oynatıp hemen durdurmak iOS'ta kilidi açar.
   expectPaused = false;
   const p = video.play();
@@ -887,12 +972,12 @@ function renderPeople() {
   const sub = $("roomSub");
   if (!connected) sub.textContent = "Bağlanıyor…";
   else if (!others.length) sub.textContent = "Karşı taraf bekleniyor";
-  else if (others.length === 1) sub.textContent = `${others[0].name} burada`;
+  else if (others.length === 1) sub.textContent = others[0].away ? `${others[0].name}: bağlantı koptu…` : `${others[0].name} burada`;
   else sub.textContent = `${others.length + 1} kişi burada`;
 
   for (const m of others.slice(0, 4)) {
     const s = document.createElement("span");
-    s.className = "avatar" + (m.file ? " ready" : "") + (m.voice ? " inVoice" : "");
+    s.className = "avatar" + (m.file ? " ready" : "") + (m.voice ? " inVoice" : "") + (m.away ? " away" : "");
     s.dataset.id = m.id;
     s.style.setProperty("--c", avatarColor(m.name));
     s.textContent = initials(m.name);
@@ -1165,8 +1250,21 @@ $("chatForm").addEventListener("submit", (e) => {
 });
 
 let lastSender = null;
-function addChat(from, text, mine, time) {
-  if (!mine && typeof noteIncomingChat === "function") noteIncomingChat(from, text);
+let lastChatT = 0;   // görülen son mesajın sunucu saati (geçmiş iki kez eklenmesin)
+let lastChatDay = "";
+function addChat(from, text, mine, time, old) {
+  if (!mine && !old && typeof noteIncomingChat === "function") noteIncomingChat(from, text);
+  // Gün değiştiyse araya tarih yaz (dünkü mesajlar bugünküyle karışmasın).
+  const day = new Date(Number(time) || Date.now());
+  const dayKey = day.toDateString();
+  if (dayKey !== lastChatDay) {
+    const first = !lastChatDay;
+    lastChatDay = dayKey;
+    if (!(first && dayKey === new Date().toDateString())) {
+      const today = dayKey === new Date().toDateString();
+      addSystem(today ? "Bugün" : day.toLocaleDateString("tr-TR", { day: "numeric", month: "long" }));
+    }
+  }
   const senderKey = (mine ? "\u0000" : "") + from;
   if (senderKey !== lastSender) {
     const who = document.createElement("div");

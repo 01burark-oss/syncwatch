@@ -17,8 +17,16 @@ video.addEventListener("pause", () => { pausedAt = Date.now(); });
 function othersWithFile() { return members.filter((m) => m.id !== myId && m.file); }
 
 // Uzun süredir durmuşsa ve odada başkası varsa 3-2-1 ile birlikte başlat.
+const BREAK_MS = 60000; // bu kadar durduysa mola sayılır: önce "hazır mısın" sorulur
 function requestPlay() {
   if (!fileLoaded) return;
+  const others = othersWithFile().filter((m) => !m.away);
+  // Uzun mola: karşı taraf ekran başında mı bilinmez; hazır deyince birlikte başla.
+  if (others.length && connected && state && !state.playing && serverNow() - state.serverTime > BREAK_MS) {
+    if (ask && ask.id !== myId) { if (!ask.ok.includes(myId)) send({ type: "readyOk" }); return; }
+    if (!ask) send({ type: "readyAsk" });
+    return;
+  }
   if (othersWithFile().length && Date.now() - pausedAt > 10000) {
     send({ type: "countdown", position: video.currentTime });
     return;
@@ -374,6 +382,59 @@ $("driftFix").addEventListener("click", () => {
   // Geride kalan varsa herkes onun olduğu yere döner; öndeyse oda konumunda kalınır.
   const pos = w.d < 0 ? Math.max(0, w.t) : expectedPosition();
   send({ type: "countdown", position: pos });
+});
+
+// ---------- Oda durumu çubuğu ----------
+// Videonun üstünde tek satır: "hazır mısın" sorusu, takılan için bekleme,
+// bağlantısı kopan için bekleme.
+let roomBarFn = null;
+function renderRoomBar() {
+  let text = "", btn = "";
+  roomBarFn = null;
+  const others = members.filter((m) => m.id !== myId);
+  const away = others.find((m) => m.away);
+  if (ask && fileLoaded) {
+    if (ask.id === myId) {
+      const wait = others.filter((m) => m.file && !ask.ok.includes(m.id)).map((m) => m.name);
+      text = `${wait.join(", ") || "Karşı taraf"} bekleniyor…`;
+      btn = "Hemen başlat";
+      roomBarFn = () => send({ type: "countdown", position: state ? state.position : video.currentTime });
+    } else if (ask.ok.includes(myId)) {
+      text = "Hazırsın · diğerleri bekleniyor…";
+    } else {
+      text = `${ask.name} devam etmek istiyor`;
+      btn = "Hazırım";
+      roomBarFn = () => send({ type: "readyOk" });
+    }
+  } else if (hold) {
+    if (hold.id === myId) text = "Video takıldı · toparlanınca birlikte devam edecek";
+    else {
+      text = `${hold.name}: video takıldı, bekleniyor…`;
+      btn = "Devam et";
+      roomBarFn = () => send({ type: "play", position: state ? state.position : video.currentTime });
+    }
+  } else if (away && state && state.playing) {
+    text = `${away.name}: bağlantı koptu, bekleniyor…`;
+  }
+  $("roomBarText").textContent = text;
+  $("roomBarBtn").textContent = btn;
+  $("roomBarBtn").hidden = !btn;
+  $("roomBar").classList.toggle("plain", !btn);
+  $("roomBar").hidden = !text;
+}
+$("roomBarBtn").addEventListener("click", (e) => { e.stopPropagation(); if (roomBarFn) roomBarFn(); });
+
+// ---------- İzlendi ----------
+// Film sonuna yaklaşınca odanın "izlediklerimiz" listesine eklenir.
+let watchedKey = "";
+video.addEventListener("timeupdate", () => {
+  const dur = video.duration;
+  if (!fileLoaded || !myFile || !(dur > 300) || video.currentTime < dur * 0.92) return;
+  const key = myFile.name + "|" + Math.round(dur);
+  if (key === watchedKey) return;
+  watchedKey = key;
+  const title = myFile.name.replace(/\.(mp4|mkv|webm|mov|m4v|avi)$/i, "");
+  send({ type: "watched", title });
 });
 
 // ---------- Klavye ----------
