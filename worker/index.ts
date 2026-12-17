@@ -5,6 +5,7 @@
 //  /api/room?code=..          -> oda var mı
 //  /api/upload/*              -> R2'ye parça parça (multipart) yükleme
 //  /api/files/<key>           -> R2'den indirme (Range destekli, kaldığı yerden devam)
+//  /api/friends*, /api/push/* -> arkadaşlar, oda davetleri, bildirim abonelikleri
 //  /api/subsync?room=..       -> altyazı eşitleme: kısa ses parçasını Workers AI
 //                                (Whisper) ile çözümler, konuşma zamanlarını döndürür
 //  diğer her şey              -> web/ klasöründeki arayüz dosyaları
@@ -74,6 +75,8 @@ export default {
       const fwd = new URL(req.url);
       fwd.searchParams.set("room", room);
       fwd.searchParams.set("name", name);
+      fwd.searchParams.set("uid", who!.user);
+      fwd.searchParams.set("origin", url.origin);
       fwd.searchParams.delete("token");
       return stub.fetch(new Request(fwd, req));
     }
@@ -94,6 +97,15 @@ export default {
       if (!room) return json({ error: "room gerekli" }, 400);
       const stub = env.ROOMS.get(env.ROOMS.idFromName(room)) as any;
       return json({ diag: await stub.getDiag() });
+    }
+
+    if (url.pathname === "/api/friends" || url.pathname.startsWith("/api/friends/") || url.pathname.startsWith("/api/push/")) {
+      try {
+        return await socialApi(req, url, env, who!);
+      } catch (err) {
+        console.error("friends", err);
+        return json({ error: "Sunucu hatası" }, 500);
+      }
     }
 
     if (url.pathname === "/api/subsync" && req.method === "POST") {
@@ -188,6 +200,63 @@ async function authApi(req: Request, url: URL, env: Env): Promise<Response> {
     });
   }
 
+  return json({ error: "Bulunamadı" }, 404);
+}
+
+// ---------- Arkadaşlar ve bildirimler ----------
+async function socialApi(req: Request, url: URL, env: Env, who: AuthUser): Promise<Response> {
+  const p = url.pathname;
+  const acc = accounts(env);
+  const id = who.user;
+  const out = (r: { ok: boolean; error?: string; status?: number }) =>
+    r.ok ? json(r) : json({ error: r.error }, r.status || 400);
+
+  if (p === "/api/friends" && req.method === "GET") {
+    const r = (await acc.friendsList(id)) as any;
+    // "Şu an odada" bilgisini odanın kendisine doğrulat: oda uykuya geçtiyse
+    // ya da bağlantı sessizce koptuysa eski kayıt görünmesin.
+    await Promise.all((r.friends as { name: string; room: string }[]).map(async (f) => {
+      if (!f.room) return;
+      const fid = f.name.toLocaleLowerCase("tr");
+      const here = await env.ROOMS.get(env.ROOMS.idFromName(f.room)).hasUser(fid).catch(() => false);
+      if (!here) { await acc.setWhere(fid, "", f.room); f.room = ""; }
+    }));
+    return json(r);
+  }
+  if (p === "/api/push/key" && req.method === "GET") return out(await acc.pushKey());
+  if (req.method !== "POST") return json({ error: "Bulunamadı" }, 404);
+
+  let body: any;
+  try { body = await req.json(); } catch { body = {}; }
+  const name = cleanUsername(body?.name);
+  const room = cleanText(body?.room, MAX_ROOM);
+
+  switch (p) {
+    case "/api/friends/add":
+      if (!name) return json({ error: "Kullanıcı adını yaz" }, 400);
+      return out(await acc.friendAdd(id, name, url.origin));
+    case "/api/friends/answer":
+      if (!name) return json({ error: "Eksik bilgi" }, 400);
+      return out(await acc.friendAnswer(id, name, !!body.accept, url.origin));
+    case "/api/friends/remove":
+      if (!name) return json({ error: "Eksik bilgi" }, 400);
+      return out(await acc.friendRemove(id, name));
+    case "/api/friends/invite": {
+      if (!name || !room) return json({ error: "Eksik bilgi" }, 400);
+      const stub = env.ROOMS.get(env.ROOMS.idFromName(room));
+      if (!(await stub.exists())) return json({ error: "Oda bulunamadı" }, 404);
+      return out(await acc.friendInvite(id, name, room, url.origin));
+    }
+    case "/api/friends/dismiss":
+      if (!room) return json({ error: "Eksik bilgi" }, 400);
+      return out(await acc.inviteDismiss(id, room));
+    case "/api/push/subscribe":
+      return out(await acc.pushSubscribe(id, body));
+    case "/api/push/unsubscribe":
+      return out(await acc.pushUnsubscribe(id, String(body?.endpoint || "")));
+    case "/api/push/test":
+      return out(await acc.pushTest(id, url.origin));
+  }
   return json({ error: "Bulunamadı" }, 404);
 }
 
@@ -368,7 +437,9 @@ type FileInfo = { name: string; size: number; duration: number };
 type Shared = { key: string; name: string; size: number; by: string };
 // net: aynı ağdan bağlananları (ör. aynı odada iki cihaz) fark etmek için IP'nin
 // odaya özel kısa özeti. IP'nin kendisi saklanmaz ve paylaşılmaz.
-type Attachment = { id: string; name: string; file: FileInfo | null; voice?: boolean; net?: string };
+// uid: hesabın kimliği (küçük harfli kullanıcı adı); arkadaşlara "odada" bilgisi ve
+// sohbet bildirimi için. origin: bildirimlerde kullanılacak site adresi.
+type Attachment = { id: string; name: string; file: FileInfo | null; voice?: boolean; net?: string; uid?: string; origin?: string };
 type PlayState = { playing: boolean; position: number; serverTime: number; touched: boolean };
 type SubState = { name: string; data: string; by: string; offset: number };
 type LinkState = { url: string; by: string };
@@ -379,6 +450,12 @@ export class Room extends DurableObject<Env> {
   private sub: SubState | null = null;
   private link: LinkState | null = null;
   private created = false;
+  private roomName = "";
+  // Odaya en son ne zaman girdikleri: kimlik -> zaman. Odada olmayan arkadaşa
+  // sohbet bildirimi göndermek için.
+  private seen: Record<string, number> = {};
+  private lastChatPush = 0;
+  private accounts() { return this.env.ACCOUNTS.get(this.env.ACCOUNTS.idFromName("all")); }
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -389,6 +466,8 @@ export class Room extends DurableObject<Env> {
       this.sub = (await ctx.storage.get<SubState>("sub")) ?? null;
       this.link = (await ctx.storage.get<LinkState>("link")) ?? null;
       this.created = (await ctx.storage.get<boolean>("created")) ?? false;
+      this.roomName = (await ctx.storage.get<string>("roomName")) ?? "";
+      this.seen = (await ctx.storage.get<Record<string, number>>("seen")) ?? {};
     });
   }
 
@@ -412,8 +491,16 @@ export class Room extends DurableObject<Env> {
       await this.ctx.storage.put("created", true);
     }
     this.ctx.acceptWebSocket(server);
-    const me: Attachment = { id: randomId(), name, file: null, net: await netTag(req, this.ctx.id.toString()) };
+    const uid = url.searchParams.get("uid") || "";
+    const roomName = url.searchParams.get("room") || "";
+    const me: Attachment = { id: randomId(), name, file: null, net: await netTag(req, this.ctx.id.toString()), uid, origin: url.searchParams.get("origin") || url.origin };
     server.serializeAttachment(me);
+    if (uid && roomName) {
+      if (this.roomName !== roomName) { this.roomName = roomName; await this.ctx.storage.put("roomName", roomName); }
+      this.seen[uid] = Date.now();
+      await this.ctx.storage.put("seen", this.seen);
+      this.ctx.waitUntil(this.accounts().setWhere(uid, roomName).catch(() => {}));
+    }
 
     this.sendTo(server, { type: "welcome", id: me.id, storage: !!this.env.FILES, shared: this.shared, ai: !!this.env.AI });
     if (this.sub) this.sendTo(server, { type: "subtitle", ...this.sub, quiet: true });
@@ -437,6 +524,22 @@ export class Room extends DurableObject<Env> {
   // Oda daha önce oluşturulmuş mu (ya da eski bir odada iz var mı)?
   async exists(): Promise<boolean> {
     return this.created || this.play.touched || !!this.shared || !!this.sub || !!this.link || this.openSockets().length > 0;
+  }
+
+  // Bu hesap şu an odada mı? (arkadaş listesindeki "odada" bilgisini doğrulamak için)
+  async hasUser(uid: string): Promise<boolean> {
+    return this.openSockets().some((w) => (w.deserializeAttachment() as Attachment | null)?.uid === uid);
+  }
+
+  // Sohbet mesajını, son 3 günde bu odada bulunmuş ama şu an burada olmayan
+  // arkadaşlara bildir. Art arda yazılan mesajlar için 10 sn'de bir kez.
+  private chatPush(me: Attachment, text: string, now: number) {
+    if (!me.uid || !this.roomName || now - this.lastChatPush < 10_000) return;
+    const here = new Set(this.openSockets().map((w) => (w.deserializeAttachment() as Attachment | null)?.uid));
+    const absent = Object.keys(this.seen).filter((u) => !here.has(u) && now - this.seen[u] < 3 * 864e5);
+    if (!absent.length) return;
+    this.lastChatPush = now;
+    this.ctx.waitUntil(this.accounts().chatNotify(me.uid, this.roomName, text, absent, me.origin || "").catch(() => {}));
   }
 
   async getDiag(): Promise<unknown[]> {
@@ -566,7 +669,10 @@ export class Room extends DurableObject<Env> {
 
       case "chat": {
         const text = cleanText(m.text, MAX_CHAT);
-        if (text) this.broadcast({ type: "chat", from: me.name, fromId: me.id, text, time: now });
+        if (text) {
+          this.broadcast({ type: "chat", from: me.name, fromId: me.id, text, time: now });
+          this.chatPush(me, text, now);
+        }
         break;
       }
 
@@ -639,6 +745,9 @@ export class Room extends DurableObject<Env> {
       this.broadcast(this.stateMsg(""), rest);
     }
     this.broadcast({ type: "system", text: `${me.name} odadan ayrıldı`, time: Date.now() }, rest);
+    if (me.uid && this.roomName && !rest.some((w) => (w.deserializeAttachment() as Attachment | null)?.uid === me.uid)) {
+      this.ctx.waitUntil(this.accounts().setWhere(me.uid, "", this.roomName).catch(() => {}));
+    }
     this.broadcast(this.presence(rest), rest);
   }
 

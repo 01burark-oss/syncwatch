@@ -114,6 +114,8 @@ function showAuth(needCode) {
 }
 
 $("logoutBtn").addEventListener("click", async () => {
+  // Çıkış yapan cihaza artık bildirim gelmesin.
+  if (typeof pushSignOut === "function") await pushSignOut();
   try { await fetch("/api/auth/logout", { method: "POST" }); } catch {}
   try { sessionStorage.removeItem("sw-in"); } catch {}
   location.replace(location.pathname + location.search);
@@ -124,6 +126,7 @@ function startJoin(name) {
   $("whoName").textContent = name;
   $("joinForm").hidden = false;
   initJoin();
+  if (typeof initFriends === "function") initFriends();
 }
 
 function initJoin() {
@@ -1121,6 +1124,7 @@ function renderPeopleMenu() {
     }
     list.appendChild(row);
   }
+  if (typeof renderRoomFriends === "function") renderRoomFriends();
 }
 function togglePeopleMenu(e) {
   e.stopPropagation();
