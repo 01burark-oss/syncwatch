@@ -6,8 +6,11 @@
 //   pe:<özet>      -> abonelik adresi hangi hesapta
 //   where:<kimlik> -> şu an hangi odada
 //   vapid          -> Web Push anahtar çifti
+//   fc:<kimlik>    -> Android uygulamasının cihaz kayıtları (Firebase)
+//   ft:<özet>      -> cihaz kaydı hangi hesapta
 import { newVapid, PushSub, sendPush, validSub, Vapid } from "./push";
 import { sha256 } from "./auth";
+import { sendFcm } from "./fcm";
 
 const MAX_FRIENDS = 30;
 const MAX_PENDING = 20;
@@ -16,6 +19,7 @@ const INVITE_MS = 6 * 3600 * 1000;
 
 type Rel = { friends: string[]; inc: string[]; out: string[] };
 type Invite = { from: string; room: string; t: number };
+type FcmTok = { token: string; t: number };
 type Where = { room: string; t: number };
 type Note = { title: string; body: string; url: string; tag: string; kind: string };
 export type Result = { ok: true; [k: string]: unknown } | { ok: false; error: string; status: number };
@@ -24,7 +28,8 @@ const idOf = (name: string) => name.toLocaleLowerCase("tr");
 const fail = (error: string, status = 400): Result => ({ ok: false, error, status });
 
 export class Social {
-  constructor(private st: DurableObjectStorage) {}
+  // fcm: Firebase hizmet hesabı (ayarlı değilse boş); Android uygulamasına bildirim için.
+  constructor(private st: DurableObjectStorage, private fcm: () => string = () => "") {}
 
   private async rel(id: string): Promise<Rel> {
     return (await this.st.get<Rel>("fr:" + id)) ?? { friends: [], inc: [], out: [] };
@@ -212,6 +217,32 @@ export class Social {
     await this.st.delete("pe:" + (await sha256(endpoint)));
   }
 
+  // Android uygulaması: Firebase cihaz kaydı.
+  async fcmRegister(id: string, token: string): Promise<Result> {
+    if (!/^[\w:\-.]{20,4096}$/.test(token)) return fail("Cihaz kaydı geçersiz");
+    const ft = "ft:" + (await sha256(token));
+    const prev = await this.st.get<string>(ft);
+    if (prev && prev !== id) await this.dropFcm(prev, token);
+    const list = ((await this.st.get<FcmTok[]>("fc:" + id)) ?? []).filter((t) => t.token !== token);
+    list.push({ token, t: Date.now() });
+    while (list.length > MAX_SUBS) {
+      const old = list.shift()!;
+      await this.st.delete("ft:" + (await sha256(old.token)));
+    }
+    await this.st.put({ ["fc:" + id]: list, [ft]: id });
+    return { ok: true };
+  }
+  async fcmUnregister(id: string, token: string): Promise<Result> {
+    await this.dropFcm(id, token);
+    return { ok: true };
+  }
+  private async dropFcm(id: string, token: string): Promise<void> {
+    const list = (await this.st.get<FcmTok[]>("fc:" + id)) ?? [];
+    const rest = list.filter((t) => t.token !== token);
+    if (rest.length !== list.length) await this.st.put("fc:" + id, rest);
+    await this.st.delete("ft:" + (await sha256(token)));
+  }
+
   async test(id: string, origin: string): Promise<Result> {
     const n = await this.notify([id], {
       title: "Bildirimler açık", body: "Arkadaşın seni çağırınca burada göreceksin.",
@@ -226,12 +257,20 @@ export class Social {
     let v: Vapid | null = null;
     for (const id of ids) {
       const list = (await this.st.get<PushSub[]>("ps:" + id)) ?? [];
-      if (!list.length) continue;
-      v ??= await this.vapid();
-      const results = await Promise.all(list.map((s) => sendPush(v!, s, note, origin)));
-      sent += results.filter((r) => r === "ok").length;
-      const gone = list.filter((_, i) => results[i] === "gone");
-      for (const g of gone) await this.dropSub(id, g.endpoint);
+      if (list.length) {
+        v ??= await this.vapid();
+        const results = await Promise.all(list.map((s) => sendPush(v!, s, note, origin)));
+        sent += results.filter((r) => r === "ok").length;
+        const gone = list.filter((_, i) => results[i] === "gone");
+        for (const g of gone) await this.dropSub(id, g.endpoint);
+      }
+      const account = this.fcm();
+      const toks = account ? (await this.st.get<FcmTok[]>("fc:" + id)) ?? [] : [];
+      if (toks.length) {
+        const results = await Promise.all(toks.map((t) => sendFcm(account, t.token, { ...note })));
+        sent += results.filter((r) => r === "ok").length;
+        for (const [i, t] of toks.entries()) if (results[i] === "gone") await this.dropFcm(id, t.token);
+      }
     }
     return sent;
   }

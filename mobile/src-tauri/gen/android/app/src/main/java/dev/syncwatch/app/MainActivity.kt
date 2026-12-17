@@ -37,6 +37,9 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(SaveBridge(applicationContext), "SyncWatchNative")
     // İndirme sürerken arka planda / ekran kilitliyken devam etsin (bildirimli servis).
     webView.addJavascriptInterface(BackgroundBridge(this), "SyncWatchBg")
+    // Bildirimler (Firebase): sayfa cihaz kaydını buradan alıp sunucuya bildirir.
+    webView.addJavascriptInterface(PushBridge(this), "SyncWatchPush")
+    PushService.refreshToken(applicationContext)
     // Uygulama arka plandayken sayfanın işlemi düşük öncelikli sayılıp kapatılmasın.
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
