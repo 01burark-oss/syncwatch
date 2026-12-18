@@ -7,10 +7,12 @@
 //  /api/files/<key>           -> R2'den indirme (Range destekli, kaldığı yerden devam)
 //  /api/torrentfile?url=..    -> odaya eklenen .torrent linkinin içeriği (uygulama için)
 //  /api/friends*, /api/push/* -> arkadaşlar, oda davetleri, bildirim abonelikleri
+//  /api/tmdb/*, /api/profile  -> film kataloğu, öneriler, beğenilenler (bkz. tmdb.ts)
 //  /api/subsync?room=..       -> altyazı eşitleme: kısa ses parçasını Workers AI
 //                                (Whisper) ile çözümler, konuşma zamanlarını döndürür
 //  diğer her şey              -> web/ klasöründeki arayüz dosyaları
 import { subsApi } from "./subfind";
+import { catalogApi, cleanTm, type ProfileStore, type TmRef } from "./tmdb";
 import { DurableObject } from "cloudflare:workers";
 import { Accounts, AuthUser, cleanUsername, readToken, sessionCookie, sha256 } from "./auth";
 export { Accounts };
@@ -28,6 +30,9 @@ export interface Env {
   AI?: Ai;
   // Android uygulamasına bildirim için Firebase hizmet hesabı (JSON, panelden "secret").
   FCM_SERVICE_ACCOUNT?: string;
+  // Film kataloğu (TMDB) anahtarı; panelden gizli değişken olarak eklenir.
+  TMDB_API_KEY?: string;
+  TMDB_BASE?: string;
 }
 
 const MAX_NAME = 32;
@@ -124,6 +129,10 @@ export default {
         console.error("subsync", err);
         return json({ error: "Eşitleme şu an yapılamadı" }, 500);
       }
+    }
+
+    if (url.pathname.startsWith("/api/tmdb/") || url.pathname === "/api/profile") {
+      return catalogApi(req, url, env, accounts(env) as unknown as ProfileStore, who!.user);
     }
 
     if (url.pathname === "/api/torrentfile") return torrentFile(url);
@@ -517,7 +526,7 @@ type Attachment = { id: string; name: string; file: FileInfo | null; voice?: boo
 // Bağlantısı kopmuş ama henüz "ayrıldı" sayılmayan kişi.
 type Ghost = { att: Attachment; until: number; leftAt: number; pos: number };
 type ChatMsg = { from: string; text: string; time: number };
-type ListItem = { id: string; title: string; by: string; t: number; done?: number };
+type ListItem = { id: string; title: string; by: string; t: number; done?: number; tm?: TmRef };
 type PlayState = { playing: boolean; position: number; serverTime: number; touched: boolean };
 type SubState = { name: string; data: string; by: string; offset: number };
 type LinkState = { url: string; by: string };
@@ -886,8 +895,9 @@ export class Room extends DurableObject<Env> {
       case "listAdd": {
         const title = cleanText(m.title, MAX_TITLE);
         if (!title) return;
-        if (this.list.some((x) => !x.done && sameTitle(x.title, title))) return;
-        this.list.push({ id: randomId(), title, by: me.name, t: now });
+        const tm = cleanTm(m.tm);
+        if (this.list.some((x) => !x.done && (sameFilm(x.tm, tm) || (!(x.tm && tm) && sameTitle(x.title, title))))) return;
+        this.list.push({ id: randomId(), title, by: me.name, t: now, ...(tm ? { tm } : {}) });
         await this.saveList();
         break;
       }
@@ -908,12 +918,15 @@ export class Room extends DurableObject<Env> {
       case "watched": {
         const title = cleanText(m.title, MAX_TITLE);
         if (!title) return;
-        const it = this.list.find((x) => sameTitle(x.title, title));
+        // tm: dosya adından bulunan film (katalog). Listede adı ya da kaydı tutan satır işaretlenir.
+        const tm = cleanTm(m.tm);
+        const it = this.list.find((x) => sameFilm(x.tm, tm)) || this.list.find((x) => !(x.tm && tm) && sameTitle(x.title, title));
         if (it) {
           if (it.done) return;
           it.done = now;
+          if (tm && !it.tm) it.tm = tm;
         } else {
-          this.list.push({ id: randomId(), title, by: "", t: now, done: now });
+          this.list.push({ id: randomId(), title, by: "", t: now, done: now, ...(tm ? { tm } : {}) });
         }
         await this.saveList();
         break;
@@ -1133,6 +1146,9 @@ export class Room extends DurableObject<Env> {
   }
 }
 
+function sameFilm(a: TmRef | null | undefined, b: TmRef | null | undefined): boolean {
+  return !!a && !!b && a.id === b.id && a.type === b.type;
+}
 function sameTitle(a: string, b: string): boolean {
   const n = (x: string) => x.toLocaleLowerCase("tr").replace(/[\s._-]+/g, " ").trim();
   return n(a) === n(b);

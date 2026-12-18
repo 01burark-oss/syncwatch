@@ -434,7 +434,9 @@ video.addEventListener("timeupdate", () => {
   if (key === watchedKey) return;
   watchedKey = key;
   const title = myFile.name.replace(/\.(mp4|mkv|webm|mov|m4v|avi)$/i, "");
-  send({ type: "watched", title });
+  // Dosya katalogdaki bir filmle eşleştiyse afişiyle birlikte kaydedilir.
+  const tm = typeof catalogWatched === "function" ? catalogWatched() : null;
+  send(tm ? { type: "watched", title: nowTm.title, tm } : { type: "watched", title });
 });
 
 // ---------- Klavye ----------

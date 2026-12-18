@@ -35,6 +35,17 @@ function listRow(x) {
   const date = d.toLocaleDateString("tr-TR", { day: "numeric", month: "long" });
   sub.textContent = x.done ? `${date} · izlendi` : (x.by ? `${x.by} ekledi · ${date}` : date);
   info.append(title, sub);
+  // Katalogdan eklenenler afişiyle görünür; dokununca film kartı açılır.
+  let lead = info;
+  if (x.tm && typeof openFilm === "function") {
+    if (x.tm.year && !x.done) sub.textContent = `${x.tm.year} · ${sub.textContent}`;
+    lead = document.createElement("button");
+    lead.type = "button";
+    lead.className = "catOpen";
+    lead.append(posterEl({ ...x.tm, title: x.title }, "thumb", "w92"), info);
+    lead.addEventListener("click", () => openFilm({ ...x.tm, title: x.title }));
+    row.classList.add("catRow");
+  }
 
   const mk = (label, path, fn) => {
     const b = document.createElement("button");
@@ -47,7 +58,7 @@ function listRow(x) {
     return b;
   };
   row.append(
-    info,
+    lead,
     x.done
       ? mk("Sıradakilere geri al", "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3", () => send({ type: "listDone", id: x.id, done: false }))
       : mk("İzledik", "M5 12.5l4.5 4.5L19 7.5", () => send({ type: "listDone", id: x.id, done: true })),
