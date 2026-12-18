@@ -223,7 +223,6 @@ async function openFilm(item) {
   $("filmPoster").replaceWith(poster);
   filmButtons();
   $("filmDlg").hidden = false;
-  if (typeof filmTorrentsOpen === "function") filmTorrentsOpen(item);
   if (!profLoaded) loadProfile().then(() => { if (tmKey(filmOpen) === key) filmButtons(); });
 
   const d = await catApi(`/api/tmdb/info?type=${item.type}&id=${item.id}`);
@@ -240,13 +239,8 @@ async function openFilm(item) {
   $("filmCast").textContent = people.join(" · ");
   $("filmCast").hidden = !people.length;
   renderWhere(d.providers);
-  if (typeof filmTorrentsInfo === "function") filmTorrentsInfo(item, d);
 }
-function closeFilm() {
-  $("filmDlg").hidden = true;
-  filmOpen = null;
-  if (typeof filmTorrentsCancel === "function") filmTorrentsCancel();
-}
+function closeFilm() { $("filmDlg").hidden = true; filmOpen = null; }
 
 $("filmClose").addEventListener("click", closeFilm);
 $("filmDlg").addEventListener("click", (e) => { if (e.target === $("filmDlg")) closeFilm(); });

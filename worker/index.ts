@@ -35,8 +35,6 @@ export interface Env {
   // Film kataloğu (TMDB) anahtarı; panelden gizli değişken olarak eklenir.
   TMDB_API_KEY?: string;
   TMDB_BASE?: string;
-  // Torrentio adresi; varsayılanı dış servis, yalnızca yerel testte değiştirilir.
-  TORRENTIO_BASE?: string;
 }
 
 const MAX_NAME = 32;
