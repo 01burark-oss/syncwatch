@@ -308,7 +308,8 @@ function renderFindList() {
     const strong = document.createElement("strong");
     strong.textContent = r.release;
     const small = document.createElement("small");
-    small.textContent = r.url === findUrl && subCues.length ? "Odada açık" : r.hashMatch ? "Bu dosyayla birebir eşleşiyor" : i === 0 ? "En uygun görünen" : "";
+    const state = r.url === findUrl && subCues.length ? "Odada açık" : r.hashMatch ? "Bu dosyayla birebir eşleşiyor" : i === 0 ? "En uygun görünen" : "";
+    small.textContent = [state, r.note].filter(Boolean).join(" · ");
     span.append(strong, small);
     b.append(span);
     b.addEventListener("click", () => pickFound(r));
@@ -324,7 +325,7 @@ async function pickFound(r) {
     const res = await fetch(`/api/subs/get?u=${encodeURIComponent(r.url)}`);
     if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error || "Altyazı indirilemedi"); }
     const buf = await res.arrayBuffer();
-    const name = /\.(srt|vtt)$/i.test(r.release) ? r.release : r.release + ".srt";
+    const name = r.name || (/\.(srt|vtt)$/i.test(r.release) ? r.release : r.release + ".srt");
     if (shareSubtitle(name, buf)) findUrl = r.url;
   } catch (err) {
     toast(String(err && err.message || err));

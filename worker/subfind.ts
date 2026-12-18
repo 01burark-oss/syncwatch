@@ -2,10 +2,13 @@
 //  /api/subs/search?name=<dosya adı>&lang=tur[&q=<elle başlık>][&hash=&size=]
 //      -> dosya adından film/dizi bulunur (Cinemeta), sonra OpenSubtitles
 //         kataloğundaki altyazılar listelenir (Stremio'nun herkese açık
-//         OpenSubtitles eklentisi; hesap ya da anahtar gerekmez).
+//         OpenSubtitles eklentisi; hesap ya da anahtar gerekmez) ve
+//         turkcealtyazi.org arşivindekiler (bkz. subta.ts) birlikte listelenir.
 //  /api/subs/get?u=<altyazı adresi>
 //      -> seçilen altyazı dosyası getirilir (yalnızca izinli sunuculardan).
 // Altyazıyı odaya paylaşma işi tarayıcıda, mevcut altyazı akışıyla yapılır.
+
+import { taSearch, taUrl, taDownload, parseTaUrl, type TaSub } from "./subta";
 
 const CINEMETA = "https://v3-cinemeta.strem.io";
 const SUBS = "https://opensubtitles-v3.strem.io";
@@ -116,19 +119,27 @@ async function search(url: URL): Promise<Response> {
 
   const id = meta.type === "series" ? `${meta.id}:${g.season ?? 1}:${g.episode ?? 1}` : meta.id;
   const extra = hash && size ? `/videoHash=${hash}&videoSize=${size}` : "";
-  let subs: any[];
-  try {
-    const base = `${SUBS}/subtitles/${meta.type}/${encodeURIComponent(id)}`;
-    // Dosya özetiyle sorgu sonuç vermezse (ya da hata verirse) özetsiz dene.
-    const data = extra ? await getJson(`${base}${extra}.json`).catch(() => null) : null;
-    subs = data?.subtitles?.length ? data.subtitles : (await getJson(`${base}.json`))?.subtitles || [];
-  } catch (err) {
-    console.error("opensubtitles", err);
-    return json({ error: "Altyazı servisine ulaşılamadı" }, 502);
-  }
+  const base = `${SUBS}/subtitles/${meta.type}/${encodeURIComponent(id)}`;
+  // İki kaynak aynı anda sorulur; biri yanıt vermezse diğeriyle devam edilir.
+  const [os, ta] = await Promise.allSettled([
+    (async (): Promise<any[]> => {
+      // Dosya özetiyle sorgu sonuç vermezse (ya da hata verirse) özetsiz dene.
+      const data = extra ? await getJson(`${base}${extra}.json`).catch(() => null) : null;
+      return data?.subtitles?.length ? data.subtitles : (await getJson(`${base}.json`))?.subtitles || [];
+    })(),
+    taSearch(meta.id, lang, meta.type === "series" ? g.season ?? 1 : null, meta.type === "series" ? g.episode ?? 1 : null),
+  ]);
+  if (os.status === "rejected") console.error("opensubtitles", os.reason);
+  if (ta.status === "rejected") console.error("turkcealtyazi", ta.reason);
+  if (os.status === "rejected" && ta.status === "rejected") return json({ error: "Altyazı servisine ulaşılamadı" }, 502);
+  const subs: any[] = os.status === "fulfilled" ? os.value : [];
+  const taSubs: TaSub[] = ta.status === "fulfilled" ? ta.value : [];
 
   const nameNorm = norm(name.replace(/\.[a-z0-9]{2,4}$/i, ""));
-  const results = subs
+  // Sinema çekimi (CAM/TS) altyazıları, dosya da öyle değilse sona atılır: zamanlaması tutmaz.
+  const camFile = CAM.test(nameNorm);
+  type Row = { url: string; release: string; hashMatch: boolean; note?: string; name?: string; score: number };
+  const rows: Row[] = subs
     .filter((s) => s && s.lang === lang && typeof s.url === "string" && okSubUrl(s.url))
     .map((s) => {
       const release = String(s.movieReleaseName || s.subtitleFileName || "").slice(0, 160);
@@ -136,12 +147,45 @@ async function search(url: URL): Promise<Response> {
       const rel = norm(release);
       let score = 0;
       if (s.m === "h") score += 100;
-      if (rel && nameNorm && (rel === nameNorm || nameNorm.includes(rel) || rel.includes(nameNorm))) score += 50;
+      if (rel && nameNorm && (rel === nameNorm || nameNorm.includes(rel) || rel.includes(nameNorm))) score += 75;
       else if (rel && nameNorm) score += overlap(rel, nameNorm) * 30;
+      if (!camFile && CAM.test(rel)) score -= 40;
       return { url: s.url as string, release: release || "Altyazı", hashMatch: s.m === "h", score };
-    })
+    });
+
+  const fileWords = ` ${nameNorm} `;
+  for (const s of taSubs) {
+    // Sürüm sütunu: "ARROW", "WEB-DL / BluRay", "ION10 / NTG / PSA" ya da "GENEL".
+    const groups = s.release.split("/").map((a) => a.trim()).filter((a) => a && !/^genel$/i.test(a));
+    const alts = [...groups, s.rip].map(norm);
+    let score = 8 + Math.min(12, Math.log10(1 + s.downloads) * 3);
+    let best = 0, hit = "";
+    alts.forEach((a, i) => {
+      if (!a || !fileWords.includes(` ${a} `)) return;
+      const pts = SOURCE_WORD.test(a) ? 25 : 50; // kaynak türü tutuyor / sürüm grubu tutuyor
+      if (pts > best) { best = pts; hit = groups[i] || ""; }
+    });
+    score += best;
+    // Uzun grup listesi kısaltılır; dosyayla tutan grup varsa o gösterilir.
+    const shown = hit || (groups.length > 3 ? groups.slice(0, 3).join(" / ") + " …" : groups.join(" / "));
+    if (!camFile && alts.some((a) => CAM.test(a))) score -= 40;
+    if (s.pack) score -= 2;
+    const parts = [s.pack ? `${s.season}. sezon paketi` : "", shown, s.rip, s.fps ? `${s.fps} fps` : ""].filter(Boolean);
+    const label = parts.join(" · ") || "Altyazı";
+    const ep = meta.type === "series" ? ` S${String(g.season ?? 1).padStart(2, "0")}E${String(g.episode ?? 1).padStart(2, "0")}` : "";
+    rows.push({
+      url: taUrl(s, g.season ?? 1, g.episode ?? 1),
+      release: label,
+      hashMatch: false,
+      note: "turkcealtyazi.org" + (s.downloads ? ` · ${s.downloads.toLocaleString("tr-TR")} indirme` : ""),
+      name: `${meta.name}${ep} ${hit || groups[0] || ""}`.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120) + ".srt",
+      score,
+    });
+  }
+
+  const results = rows
     .sort((a, b) => b.score - a.score)
-    .slice(0, 25)
+    .slice(0, 30)
     .map(({ score, ...r }) => r);
 
   return json({
@@ -150,8 +194,13 @@ async function search(url: URL): Promise<Response> {
     others: metas.filter((m) => m.id !== meta.id).slice(0, 4).map((m) => ({ name: m.name, year: m.year })),
     lang,
     results,
+    // Hangi kaynak yanıt verdi (sorun ayıklamak için).
+    sources: { opensubtitles: os.status === "fulfilled", turkcealtyazi: ta.status === "fulfilled" },
   });
 }
+
+const CAM = /\b(cam|camrip|hdcam|ts|hdts|telesync|tc|hdtc|telecine)\b/;
+const SOURCE_WORD = /^(bluray|blu ray|bdrip|brrip|web dl|webdl|web|webrip|web rip|hdtv|hdrip|dvdrip|dvd|netrip|hdtv 720p|remux|720p|1080p|2160p)$/;
 
 // Sürüm adlarındaki ortak kelime oranı (1080p, bluray, grup adı gibi).
 function overlap(a: string, b: string): number {
@@ -170,6 +219,18 @@ function okSubUrl(u: string): boolean {
 
 async function getFile(url: URL): Promise<Response> {
   const u = url.searchParams.get("u") || "";
+  if (parseTaUrl(u)) {
+    try {
+      const data = await taDownload(u);
+      if (!data.byteLength) throw new Error("boş dosya");
+      return new Response(data, { headers: { "content-type": "application/octet-stream", "cache-control": "private, max-age=3600" } });
+    } catch (err: any) {
+      console.error("ta dosya", err);
+      const msg = String(err?.message || "");
+      // Kullanıcıya anlamlı gelen hatalar olduğu gibi, gerisi genel mesajla.
+      return json({ error: /^(Bu altyazı|Arşivde|Pakette|Altyazı dosyası)/.test(msg) ? msg : "Altyazı indirilemedi" }, 502);
+    }
+  }
   if (!okSubUrl(u)) return json({ error: "Geçersiz altyazı adresi" }, 400);
   let res: Response;
   try {
