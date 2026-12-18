@@ -5,6 +5,7 @@
 //  /api/tmdb/home                    -> ana sayfa sıraları (çok izlenenler, vizyondakiler...)
 //  /api/tmdb/recs[?with=ad1,ad2]      -> beğenilenlere göre öneriler (odadakilerle ortak)
 //  /api/tmdb/torrents?type=&id=[&s=&e=] -> Torrentio'dan torrent seçenekleri
+//  /api/tmdb/season?id=&s=              -> dizinin bir sezonundaki bölümler
 //  /api/profile[?user=<arkadaş>]      -> beğendiklerim / izlediklerim
 //  POST /api/profile                  -> { item, liked?, seen? } ekle, güncelle, çıkar
 // Anahtar Cloudflare panelinde TMDB_API_KEY adıyla gizli değişken olarak durur
@@ -341,6 +342,18 @@ async function torrentOptions(env: TmEnv, type: TmType, id: number, season: numb
   return { imdb, items: parseTorrentStreams(data.streams, title, year) };
 }
 
+// Dizi bölüm seçimi: sezonun bölüm numaraları ve adları (film kartındaki açılır liste).
+async function seasonEpisodes(env: TmEnv, id: number, season: number) {
+  const d = await tm(env, `/tv/${id}/season/${season}`, { language: LANG }, 24 * 3600);
+  const list = Array.isArray(d?.episodes) ? d.episodes : [];
+  const episodes = list.map((e: any) => ({
+    n: Number(e?.episode_number),
+    name: String(e?.name || "").slice(0, 160),
+    date: typeof e?.air_date === "string" ? e.air_date.slice(0, 10) : "",
+  })).filter((e: { n: number }) => Number.isInteger(e.n) && e.n > 0 && e.n <= 2000).slice(0, 300);
+  return { episodes };
+}
+
 // Telefon kaydı, ekran kaydı gibi adlar film sanılmasın.
 const NOT_A_FILM = /^(img|vid|video|pxl|mov|mvi|dsc|dscn|gopr|screen\w*|ekran\w*|whatsapp|kay[ıi]t|record\w*|untitled|adsiz|yeni|new)\b[\s_-]*[\d(]/i;
 
@@ -521,6 +534,14 @@ export async function catalogApi(req: Request, url: URL, env: TmEnv, acc: Profil
         console.error("torrentio", err);
         return json({ error: "Torrent seçenekleri şu an alınamadı; biraz sonra tekrar dene." }, 502);
       }
+    }
+    if (p === "/api/tmdb/season") {
+      const id = Number(q.get("id"));
+      const sText = q.get("s") ?? "1";
+      if (!Number.isInteger(id) || id <= 0 || id > 1e9) return json({ error: "Dizi bulunamadı" }, 400);
+      const season = /^\d{1,3}$/.test(sText) ? Number(sText) : NaN;
+      if (!Number.isInteger(season) || season < 0 || season > 100) return json({ error: "Sezon numarası geçersiz" }, 400);
+      return json(await seasonEpisodes(env, id, season), 200, "private, max-age=3600");
     }
     if (p === "/api/tmdb/match") {
       const name = (q.get("name") || "").trim().slice(0, 300);

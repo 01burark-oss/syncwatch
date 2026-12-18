@@ -195,12 +195,13 @@
 .filmTorrents .listEmpty { margin: 0; }
 .ftEp { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .ftEp label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.ftEpMsg { font-size: 11px; color: var(--muted); }
 .linkDlgCard .ftEp input, .linkDlgCard .ftEp select {
   width: 70px; height: 36px; padding: 0 10px; flex: none;
   border: 1px solid transparent; border-radius: 99px;
   background: var(--surface-2); color: var(--text); font: inherit; font-size: 13px; text-align: center;
 }
-.linkDlgCard .ftEp select { width: auto; padding: 0 8px 0 12px; text-align: left; }
+.linkDlgCard .ftEp select { width: auto; max-width: 230px; padding: 0 8px 0 12px; text-align: left; }
 .linkDlgCard .ftEp input:focus, .linkDlgCard .ftEp select:focus { border-color: var(--accent); outline: none; }
 .linkDlgCard .ftEp input::-webkit-inner-spin-button { display: none; }
 .ftChips { display: flex; flex-wrap: wrap; gap: 6px; }
