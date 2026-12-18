@@ -37,6 +37,7 @@ Proje sahibi Türkçe yazar. Arayüz metinleri, kod yorumları, commit ve PR ba�
 - `voice.js`, `cam.js`: sesli sohbet ve kamera. `web/vendor/rnnoise/`: gürültü engelleme (dışarıdan alınmış, dokunma).
 - `player.js`, `subs.js`: oynatıcı düğmeleri, altyazı.
 - `list.js`, `catalog.js`, `home.js`, `ai.js`: izleme listesi, katalog, ana sayfa, yapay zekâ önerisi.
+- `endask.js`: film bitince uygulamanın indirdiği kopyanın silinip silinmeyeceğini sorar (kullanıcının kendi seçtiği dosyaya dokunmaz).
 - `link.js`, `torrent.js`: link ve torrent kaynağı. `friends.js`: arkadaşlar ve bildirim aboneliği.
 - `sw.js`: service worker. Bilerek önbellekleme yapmaz, yalnızca bildirim ve ana ekrana ekleme içindir.
 - `indir/syncwatch.apk`: CI'ın işlediği APK. Elle değiştirme.
