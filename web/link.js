@@ -264,7 +264,7 @@ function setLinkError(text) {
 // Linki aç. fromRoom: oda zaten bu linkte (tekrar duyurma).
 function openLink(raw, fromRoom) {
   const info = parseLink(raw);
-  if (!info) { setLinkError("Bu bir video linki gibi görünmüyor. YouTube ya da mp4/m3u8 linki yapıştır."); return false; }
+  if (!info) { setLinkError("Bu bir video linki gibi görünmüyor. YouTube, mp4/m3u8 ya da torrent (magnet) linki yapıştır."); return false; }
   setLinkError("");
   if (linkInfo && linkInfo.url === info.url && fileLoaded) return true;
 
@@ -355,8 +355,21 @@ function onLinkMessage(m) {
 }
 
 // ---------- Arayüz ----------
+// Torrent linki (magnet / .torrent) video gibi açılmaz; odaya kaynak olarak
+// eklenir (bkz. torrent.js). Torrent linkiyse true döner.
+function handledAsTorrent(raw, onError) {
+  const r = typeof tryTorrentLink === "function" ? tryTorrentLink(raw) : false;
+  if (r === "bad") { onError("Magnet linki eksik ya da bozuk görünüyor."); return true; }
+  if (r) toast("Torrent kaynağı odaya eklendi");
+  return !!r;
+}
+
 $("linkForm").addEventListener("submit", (e) => {
   e.preventDefault();
+  if (handledAsTorrent($("linkInput").value, setLinkError)) {
+    if ($("linkErr").hidden) $("linkInput").value = "";
+    return;
+  }
   openLink($("linkInput").value, false);
 });
 $("linkInput").addEventListener("input", () => setLinkError(""));
@@ -373,6 +386,12 @@ function closeLinkDlg() { $("linkDlg").hidden = true; }
 $("linkDlgForm").addEventListener("submit", (e) => {
   e.preventDefault();
   const v = $("linkDlgInput").value;
+  let tErr = "";
+  if (handledAsTorrent(v, (t) => { tErr = t; })) {
+    if (tErr) { $("linkDlgErr").textContent = tErr; $("linkDlgErr").hidden = false; }
+    else closeLinkDlg();
+    return;
+  }
   if (!parseLink(v)) {
     $("linkDlgErr").textContent = "Bu bir video linki gibi görünmüyor.";
     $("linkDlgErr").hidden = false;
@@ -391,8 +410,9 @@ document.addEventListener("paste", (e) => {
   const t = e.target;
   if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
   const text = (e.clipboardData && e.clipboardData.getData("text")) || "";
-  if (!/^https?:\/\//i.test(text.trim())) return;
+  if (!/^(https?:\/\/|magnet:\?)/i.test(text.trim())) return;
   e.preventDefault();
+  if (handledAsTorrent(text, toast)) return;
   if (!openLink(text, false)) toast("Bu bir video linki gibi görünmüyor");
 });
 

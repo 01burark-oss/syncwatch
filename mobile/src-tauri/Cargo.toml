@@ -15,10 +15,16 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 tauri-plugin-deep-link = "2"
 serde_json = "1"
+base64 = "0.22"
+syncwatch-torrent = { path = "torrent" }
 
 [profile.release]
 opt-level = "s"
 lto = true
 codegen-units = 1
 strip = true
-panic = "abort"
+# "abort" değil: torrent kütüphanesindeki bir görev çökerse uygulama kapanmasın.
+panic = "unwind"
+
+[workspace]
+members = ["torrent"]

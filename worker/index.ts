@@ -5,6 +5,7 @@
 //  /api/room?code=..          -> oda var mı
 //  /api/upload/*              -> R2'ye parça parça (multipart) yükleme
 //  /api/files/<key>           -> R2'den indirme (Range destekli, kaldığı yerden devam)
+//  /api/torrentfile?url=..    -> odaya eklenen .torrent linkinin içeriği (uygulama için)
 //  /api/friends*, /api/push/* -> arkadaşlar, oda davetleri, bildirim abonelikleri
 //  /api/subsync?room=..       -> altyazı eşitleme: kısa ses parçasını Workers AI
 //                                (Whisper) ile çözümler, konuşma zamanlarını döndürür
@@ -125,6 +126,7 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/torrentfile") return torrentFile(url);
     if (url.pathname.startsWith("/api/subs/") && req.method === "GET") {
       try {
         return await subsApi(req, url);
@@ -209,6 +211,62 @@ async function authApi(req: Request, url: URL, env: Env): Promise<Response> {
   }
 
   return json({ error: "Bulunamadı" }, 404);
+}
+
+// ---------- Torrent ----------
+// Odaya eklenen torrent kaynağı: magnet linki ya da .torrent dosyasının adresi.
+// Sunucu yalnızca linki saklar; indirmeyi herkes kendi cihazında yapar.
+const MAX_TORRENT_LINK = 4096;
+const MAX_TORRENT_FILE = 3 * 1024 * 1024;
+
+function cleanTorrentLink(v: unknown): string {
+  const raw = typeof v === "string" ? v.trim() : "";
+  if (!raw || raw.length > MAX_TORRENT_LINK) return "";
+  if (/^magnet:\?/i.test(raw)) {
+    return /[?&]xt=urn:bt(ih:([a-f0-9]{40}|[a-z2-7]{32})|mh:[a-f0-9]{68})(&|$)/i.test(raw) ? raw : "";
+  }
+  let u: URL;
+  try { u = new URL(raw); } catch { return ""; }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return "";
+  return u.href;
+}
+
+// Android uygulaması .torrent dosyasını buradan alır (uygulamadaki indirici
+// https konuşmuyor, sayfa da başka siteden dosya okuyamıyor). Yalnızca gerçek
+// bir .torrent dosyası (küçük, bencode sözlüğü) geri verilir.
+async function torrentFile(url: URL): Promise<Response> {
+  const link = cleanTorrentLink(url.searchParams.get("url"));
+  if (!link || /^magnet:/i.test(link)) return json({ error: "Geçersiz link" }, 400);
+  let res: Response;
+  try {
+    res = await fetch(link, { redirect: "follow", headers: { accept: "application/x-bittorrent, */*" } });
+  } catch {
+    return json({ error: "Torrent dosyasına ulaşılamadı" }, 502);
+  }
+  if (!res.ok || !res.body) return json({ error: "Torrent dosyasına ulaşılamadı" }, 502);
+  if (Number(res.headers.get("content-length") || 0) > MAX_TORRENT_FILE) return json({ error: "Bu bir torrent dosyası değil" }, 415);
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = res.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_TORRENT_FILE) {
+      await reader.cancel().catch(() => {});
+      return json({ error: "Bu bir torrent dosyası değil" }, 415);
+    }
+    chunks.push(value);
+  }
+  const buf = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) { buf.set(c, at); at += c.byteLength; }
+  // bencode sözlüğü "d" ile başlar, "e" ile biter ve içinde "4:info" geçer.
+  const head = new TextDecoder("latin1").decode(buf.subarray(0, Math.min(size, 65536)));
+  if (size < 50 || buf[0] !== 0x64 || buf[size - 1] !== 0x65 || !(head.includes("4:info") || size > 65536)) {
+    return json({ error: "Bu bir torrent dosyası değil" }, 415);
+  }
+  return new Response(buf, { headers: { "content-type": "application/x-bittorrent", "cache-control": "private, max-age=300" } });
 }
 
 // ---------- Arkadaşlar ve bildirimler ----------
@@ -463,12 +521,15 @@ type ListItem = { id: string; title: string; by: string; t: number; done?: numbe
 type PlayState = { playing: boolean; position: number; serverTime: number; touched: boolean };
 type SubState = { name: string; data: string; by: string; offset: number };
 type LinkState = { url: string; by: string };
+// file: torrentte birden fazla video varsa birlikte izlenecek olan.
+type TorrentState = { url: string; by: string; file: { name: string; size: number } | null };
 
 export class Room extends DurableObject<Env> {
   private play: PlayState = { playing: false, position: 0, serverTime: Date.now(), touched: false };
   private shared: Shared | null = null;
   private sub: SubState | null = null;
   private link: LinkState | null = null;
+  private torrent: TorrentState | null = null;
   private created = false;
   private ghosts: Record<string, Ghost> = {};
   private chat: ChatMsg[] = [];
@@ -491,6 +552,7 @@ export class Room extends DurableObject<Env> {
       this.shared = (await ctx.storage.get<Shared>("shared")) ?? null;
       this.sub = (await ctx.storage.get<SubState>("sub")) ?? null;
       this.link = (await ctx.storage.get<LinkState>("link")) ?? null;
+      this.torrent = (await ctx.storage.get<TorrentState>("torrent")) ?? null;
       this.created = (await ctx.storage.get<boolean>("created")) ?? false;
       this.ghosts = (await ctx.storage.get<Record<string, Ghost>>("ghosts")) ?? {};
       this.chat = (await ctx.storage.get<ChatMsg[]>("chat")) ?? [];
@@ -557,6 +619,7 @@ export class Room extends DurableObject<Env> {
     this.sendTo(server, { type: "welcome", id: me.id, storage: !!this.env.FILES, shared: this.shared, ai: !!this.env.AI, resumed: !!old });
     if (this.sub) this.sendTo(server, { type: "subtitle", ...this.sub, quiet: true });
     if (this.link) this.sendTo(server, { type: "link", ...this.link, quiet: true });
+    if (this.torrent) this.sendTo(server, { type: "torrent", ...this.torrent, quiet: true });
     this.sendTo(server, { type: "history", items: this.chat });
     this.sendTo(server, { type: "list", items: this.list });
     this.sendTo(server, this.stateMsg(""));
@@ -578,7 +641,7 @@ export class Room extends DurableObject<Env> {
 
   // Oda daha önce oluşturulmuş mu (ya da eski bir odada iz var mı)?
   async exists(): Promise<boolean> {
-    return this.created || this.play.touched || !!this.shared || !!this.sub || !!this.link || this.openSockets().length > 0;
+    return this.created || this.play.touched || !!this.shared || !!this.sub || !!this.link || !!this.torrent || this.openSockets().length > 0;
   }
 
   // Bu hesap şu an odada mı? (arkadaş listesindeki "odada" bilgisini doğrulamak için)
@@ -753,6 +816,45 @@ export class Room extends DurableObject<Env> {
         this.link = { url: u.href, by: me.name };
         await this.ctx.storage.put("link", this.link);
         this.broadcast({ type: "link", ...this.link });
+        break;
+      }
+
+      // Odadaki torrent kaynağı (magnet ya da .torrent linki). Boş = kaldır.
+      case "torrent": {
+        if (!m.url) {
+          if (!this.torrent) return;
+          this.torrent = null;
+          await this.ctx.storage.delete("torrent");
+          this.broadcast({ type: "torrent", url: "", by: me.name });
+          return;
+        }
+        const link = cleanTorrentLink(m.url);
+        if (!link) return;
+        this.torrent = { url: link, by: me.name, file: null };
+        await this.ctx.storage.put("torrent", this.torrent);
+        this.broadcast({ type: "torrent", ...this.torrent });
+        this.broadcast({ type: "system", text: `${me.name} odaya bir torrent kaynağı ekledi`, time: now });
+        break;
+      }
+
+      // Torrentteki videolardan hangisinin izleneceği seçildi.
+      case "torrentFile": {
+        const name = cleanText(m.name, 300);
+        const size = Number(m.size);
+        if (!this.torrent || !name || !(size > 0)) return;
+        if (this.torrent.file && this.torrent.file.name === name && this.torrent.file.size === size) return;
+        this.torrent.file = { name, size };
+        await this.ctx.storage.put("torrent", this.torrent);
+        this.broadcast({ type: "torrent", ...this.torrent, quiet: true });
+        break;
+      }
+
+      // Torrent indirme ilerlemesi: diğerleri karşı tarafın yüzdesini görsün.
+      case "tprog": {
+        const pct = Number(m.pct);
+        if (!(pct >= 0 && pct <= 100)) return;
+        this.broadcast({ type: "tprog", id: me.id, name: me.name, pct: Math.floor(pct), phase: cleanText(m.phase, 16) },
+          this.openSockets().filter((w) => w !== ws));
         break;
       }
 

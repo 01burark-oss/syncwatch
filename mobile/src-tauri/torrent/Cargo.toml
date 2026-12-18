@@ -1,0 +1,19 @@
+[package]
+name = "syncwatch-torrent"
+version = "1.0.0"
+description = "SyncWatch uygulamasına gömülü torrent indirme"
+edition = "2021"
+
+[dependencies]
+# TLS'siz derlenir: Android'de sistem sertifikalarına erişim ayrı bir Java
+# köprüsü ister. Eşler DHT, UDP ve HTTP izleyicilerden bulunur; .torrent
+# dosyasını sayfa indirip buraya bayt olarak verir.
+librqbit = { version = "9.1.0", default-features = false }
+librqbit-core = { version = "9.1.0", default-features = false, features = ["sha1-ring"] }
+librqbit-sha1-wrapper = { version = "9.1.0", default-features = false, features = ["sha1-ring"] }
+tokio = { version = "1", features = ["rt", "sync", "time", "fs", "macros"] }
+serde = { version = "1", features = ["derive"] }
+anyhow = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
