@@ -21,6 +21,13 @@ Her şey Cloudflare'de çalışır, ayrı bir sunucu yoktur.
 - **Altyazı:** `.srt` veya `.vtt` dosyası yerelden yüklenir.
 - **iPhone:** Safari kullanıcı dokunmadan video başlatmadığı için dosya seçildikten sonra bir kez "Hazırım" butonuna basılır.
 - Biri odadan çıkarsa video herkeste durur.
+- **Kısa kopmalar:** Bağlantısı kendiliğinden kopan kişi 15 saniye beklenir. O sürede dönerse film hiç durmaz, sesli sohbet ve kamera da kopmaz. Dönmezse film onun kaldığı yere alınıp durur.
+- **Takılma:** Birinin videosu 2,5 saniyeden uzun ilerlemezse film herkeste onun olduğu yerde bekler, toparlanınca birlikte devam eder.
+- **Mola:** Film 1 dakikadan uzun durduysa oynat'a basan "hazır mısın" diye sorar; karşı taraf "Hazırım" deyince 3-2-1 ile başlar.
+- **Sohbet geçmişi:** Son 200 mesaj odada saklanır; sayfa yenilenince ya da bağlantı kopunca kaybolmaz.
+- **İzleme listesi:** Üstteki liste butonu. Sıradakiler elle eklenir, sonuna kadar izlenen film kendiliğinden "İzlediklerimiz"e geçer.
+- **Kamera:** Üstteki kamera butonu (isteğe bağlı). Küçük pencere, 320x240, en fazla ~150 kbps; izlemek için kendi kameranı açman gerekmez.
+- **Altyazı görünümü:** Altyazı menüsünde boyut ve konum (cihaza özel).
 
 ## Yerelde çalıştırma
 
@@ -63,7 +70,7 @@ Video zaten H.264 ise yalnızca kapsayıcıyı değiştirmek çok daha hızlıd�
 
 ## Mesaj protokolü (WebSocket, JSON)
 
-Bağlantı: `/ws?room=<oda>&name=<ad>`
+Bağlantı: `/ws?room=<oda>&cid=<sekme kimliği>`
 
 ICE/TURN: `GET /api/ice`. Dosya uçları: `POST /api/upload/start`, `PUT /api/upload/part`, `POST /api/upload/complete`, `POST /api/upload/abort`, `GET /api/files/<key>` (Range destekli).
 
@@ -75,11 +82,18 @@ ICE/TURN: `GET /api/ice`. Dosya uçları: `POST /api/upload/start`, `PUT /api/up
 | `{type:"ping", t}` | Saat farkı ölçümü |
 | `{type:"signal", to, data}` | WebRTC mesajı (dosya aktarımı; `v-` ile başlayanlar ses) |
 | `{type:"voice", on}` | Sesli sohbete katıl / ayrıl |
+| `{type:"cam", on}` | Kamerayı aç / kapat (`c-` ile başlayan `signal`ler kamera) |
+| `{type:"stall", on, position}` | Videom takıldı / toparlandı |
+| `{type:"readyAsk"\|"readyOk"}` | Mola sonrası hazır mısın sorusu / cevabı |
+| `{type:"listAdd"\|"listDone"\|"listDel"\|"watched", ...}` | İzleme listesi |
 
 | Sunucu → istemci | Açıklama |
 |---|---|
 | `{type:"state", playing, position, serverTime, by, text}` | Oda durumu (`text` = eylem) |
 | `{type:"chat", from, text, time}` | Sohbet |
+| `{type:"history", items}` | Bağlanınca: saklanan sohbet mesajları |
+| `{type:"list", items}` | İzleme listesi |
+| `{type:"ready", ask}` | Hazır mısın sorusunun durumu |
 | `{type:"system", text}` | Katıldı / ayrıldı bildirimi |
 | `{type:"presence", members:[{name,file}]}` | Odadakiler ve dosyaları |
 | `{type:"pong", t, serverTime}` | Ping cevabı |

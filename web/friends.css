@@ -1,0 +1,51 @@
+/* ---------- Arkadaşlar (giriş ekranı ve odadaki davet satırları) ---------- */
+.friends { margin-top: 26px; text-align: left; display: grid; gap: 8px; }
+.frHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 6px 2px 6px; }
+.frHead > span { font-weight: 600; font-size: 15px; }
+.frBell {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 12px; border-radius: 99px; font-size: 13px;
+  background: var(--surface); color: var(--muted);
+  transition: background .15s ease, color .15s ease;
+}
+.frBell:hover { background: var(--surface-2); color: var(--text); }
+.frBell svg { width: 16px; height: 16px; }
+.frBell[aria-pressed="true"] { background: rgba(79, 207, 127, .14); color: var(--accent); }
+.frBell:disabled { opacity: .6; }
+
+#frReqs, #frList, #frInvites { display: grid; gap: 6px; }
+#frReqs:empty, #frList:empty, #frInvites:empty { display: none; }
+.frRow {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 10px 10px 12px; border-radius: 18px; background: var(--surface);
+}
+.frRow .avatar { margin-left: 0; flex: none; }
+.frRow .pInfo small { white-space: normal; }
+.frRow.live .pInfo small { color: var(--accent); }
+.frRow.pending { background: transparent; box-shadow: inset 0 0 0 1px var(--surface-2); }
+.frRow button { flex: none; }
+.frRow .small, .frInvite .small { padding: 7px 14px; }
+.join .frRow .primary, .join .frInvite .primary { margin-top: 0; }
+.frRow .ghost { background: var(--surface-2); }
+.frRow .frRm { background: none; color: var(--muted); padding: 7px 8px; }
+.frRow .frRm:hover, .frRow .frRm[data-sure] { color: #ff6b6b; background: none; }
+
+.frInvite {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 12px 12px 12px 16px; border-radius: 18px;
+  background: rgba(79, 207, 127, .12);
+}
+.frInvite > span { flex: 1 1 150px; font-size: 14px; }
+.frInvite .ghost { background: rgba(255, 255, 255, .08); }
+
+.join form.frAdd { display: flex; gap: 8px; margin-top: 2px; }
+.frAdd input { flex: 1; min-width: 0; }
+.frAdd .ghost { flex: none; padding: 8px 18px; }
+.frNote { margin: 0; padding: 0 6px; font-size: 13px; color: var(--muted); }
+.frNote.bad { color: #ff6b6b; }
+.frEmpty { margin: 0; padding: 4px 6px; font-size: 13px; color: var(--muted); }
+
+/* Odadakiler menüsünde arkadaş satırları */
+#peopleFriends:not(:empty) { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--surface-2); }
+#peopleFriends .frRow { background: none; border-radius: 12px; }
+#peopleFriends .small { padding: 7px 14px; }

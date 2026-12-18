@@ -35,6 +35,15 @@ class MainActivity : TauriActivity() {
     webView.setBackgroundColor(android.graphics.Color.BLACK)
     // İndirilen videoyu telefona kaydetmek için (WebView blob linkini indiremiyor).
     webView.addJavascriptInterface(SaveBridge(applicationContext), "SyncWatchNative")
+    // İndirme sürerken arka planda / ekran kilitliyken devam etsin (bildirimli servis).
+    webView.addJavascriptInterface(BackgroundBridge(this), "SyncWatchBg")
+    // Bildirimler (Firebase): sayfa cihaz kaydını buradan alıp sunucuya bildirir.
+    webView.addJavascriptInterface(PushBridge(this), "SyncWatchPush")
+    PushService.refreshToken(applicationContext)
+    // Uygulama arka plandayken sayfanın işlemi düşük öncelikli sayılıp kapatılmasın.
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+    }
 
     // Sayfa durum çubuğunun ve alttaki gezinme çubuğunun altına girmesin;
     // klavye açılınca da sohbet kutusu klavyenin üstünde kalsın.
@@ -109,6 +118,11 @@ class MainActivity : TauriActivity() {
     override fun onReceivedTitle(view: WebView, title: String?) = inner.onReceivedTitle(view, title)
     override fun onProgressChanged(view: WebView, newProgress: Int) = inner.onProgressChanged(view, newProgress)
     override fun getDefaultVideoPoster(): Bitmap? = inner.defaultVideoPoster
+  }
+
+  override fun onDestroy() {
+    TransferService.stop(applicationContext)
+    super.onDestroy()
   }
 
   @Deprecated("Deprecated in Java")

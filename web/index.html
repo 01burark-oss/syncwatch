@@ -9,11 +9,12 @@
   <title>SyncWatch</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="friends.css">
 </head>
 <body>
   <!-- Giriş -->
@@ -56,6 +57,25 @@
         </div>
         <p id="joinErr" class="joinErr" hidden></p>
       </form>
+      <!-- Arkadaşlar: istek, davet, bildirim (friends.js) -->
+      <section id="friends" class="friends" hidden>
+        <div id="frInvites"></div>
+        <div class="frHead">
+          <span>Arkadaşlar</span>
+          <button id="notifBtn" class="frBell" type="button" aria-pressed="false" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0"/></svg>
+            <span id="notifText">Bildirimleri aç</span>
+          </button>
+        </div>
+        <p id="notifHint" class="frNote" hidden></p>
+        <div id="frReqs"></div>
+        <div id="frList"></div>
+        <form id="frAdd" class="frAdd" autocomplete="off">
+          <input id="frName" maxlength="24" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Kullanıcı adı ile arkadaş ekle" aria-label="Arkadaşının kullanıcı adı">
+          <button class="ghost" type="submit">Ekle</button>
+        </form>
+        <p id="frMsg" class="frNote" hidden></p>
+      </section>
       <p class="hint">İkiniz de kendi cihazınızdaki dosyayı açarsınız. Dosyası olmayan, diğerinden tek dokunuşla indirebilir.</p>
       <a id="getApp" class="getApp" href="/indir/syncwatch.apk" download hidden>Android uygulamasını indir</a>
     </div>
@@ -72,6 +92,7 @@
       <div id="peopleMenu" class="voiceMenu peopleMenu" hidden>
         <p class="menuHead">Odadakiler</p>
         <div id="peopleList"></div>
+        <div id="peopleFriends"></div>
       </div>
       <button id="voiceBtn" class="iconBtn voiceBtn" type="button" aria-pressed="false" title="Sesli sohbete katıl">
         <svg class="micOn" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
@@ -90,6 +111,14 @@
           <span><strong>Sesli sohbetten çık</strong></span>
         </button>
       </div>
+      <button id="camBtn" class="iconBtn camBtn" type="button" aria-pressed="false" title="Kameranı aç" aria-label="Kamera">
+        <svg class="camOnI" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6.5" width="12.5" height="11" rx="3"/><path d="M15.5 10.5 21 7.5v9l-5.5-3"/></svg>
+        <svg class="camOffI" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6.5" width="12.5" height="11" rx="3"/><path d="M15.5 10.5 21 7.5v9l-5.5-3"/><path d="M4 4l16 16"/></svg>
+      </button>
+      <button id="listBtn" class="iconBtn listBtn" type="button" title="İzleme listesi" aria-label="İzleme listesi" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7h12M8 12h12M8 17h8"/><path d="M4 7h.01M4 12h.01M4 17h.01"/></svg>
+        <span id="listBadge" class="badge" hidden></span>
+      </button>
       <button id="copyLink" class="ghost" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>
         <span>Davet et</span>
@@ -114,6 +143,13 @@
             <span id="driftText"></span>
             <button id="driftFix" type="button">Eşitle</button>
           </div>
+
+          <div id="roomBar" class="driftBar roomBar" hidden>
+            <span id="roomBarText"></span>
+            <button id="roomBarBtn" type="button" hidden></button>
+          </div>
+
+          <div id="camLayer" class="camLayer"></div>
 
           <button id="pttBtn" class="pttBtn" type="button" hidden aria-label="Konuşmak için basılı tut">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
@@ -167,6 +203,7 @@
             <div id="subMenu" class="voiceMenu subMenu" hidden>
               <p class="menuHead">Altyazı</p>
               <div id="smEmpty">
+                <button id="smFind1" class="vmRow" type="button"><span><strong>✨ Altyazı bul</strong><small>Film adına göre internette arar, odaya ekler</small></span></button>
                 <button id="smAdd" class="vmRow" type="button"><span><strong>Altyazı ekle</strong><small>.srt veya .vtt · odadaki herkeste görünür</small></span></button>
               </div>
               <div id="smHas" hidden>
@@ -182,11 +219,41 @@
                     <button id="smPlus" type="button" aria-label="0,5 sn geç">+0,5</button>
                   </div>
                 </div>
+                <div class="smLook">
+                  <strong>Boyut</strong>
+                  <div class="smStep">
+                    <button id="smSizeMinus" type="button" aria-label="Altyazıyı küçült">A−</button>
+                    <span id="smSizeVal" class="smVal">Normal</span>
+                    <button id="smSizePlus" type="button" aria-label="Altyazıyı büyüt">A+</button>
+                  </div>
+                </div>
+                <div class="smLook">
+                  <strong>Konum</strong>
+                  <div class="smStep">
+                    <button id="smPosDown" type="button" aria-label="Altyazıyı aşağı al">↓</button>
+                    <span id="smPosVal" class="smVal">Altta</span>
+                    <button id="smPosUp" type="button" aria-label="Altyazıyı yukarı al">↑</button>
+                  </div>
+                </div>
                 <button id="smAuto" class="vmRow" type="button">
                   <span><strong>✨ Otomatik eşitle</strong><small id="smAutoSub"></small></span>
                 </button>
-                <button id="smReplace" class="vmRow" type="button"><span><strong>Başka altyazı seç</strong></span></button>
+                <button id="smFind2" class="vmRow" type="button"><span><strong>İnternette başka altyazı bul</strong></span></button>
+                <button id="smReplace" class="vmRow" type="button"><span><strong>Dosyadan altyazı seç</strong></span></button>
                 <button id="smClear" class="vmRow danger" type="button"><span><strong>Altyazıyı kaldır</strong></span></button>
+              </div>
+              <div id="smFind" hidden>
+                <form id="sfForm" class="sfForm">
+                  <input id="sfQ" type="text" placeholder="Film ya da dizi adı" autocomplete="off" enterkeyhint="search" maxlength="120">
+                  <button class="primary" type="submit">Ara</button>
+                </form>
+                <div class="sfLangs">
+                  <button type="button" data-lang="tur">Türkçe</button>
+                  <button type="button" data-lang="eng">İngilizce</button>
+                </div>
+                <p id="sfInfo" class="sfInfo"></p>
+                <div id="sfList"></div>
+                <button id="sfBack" class="vmRow" type="button"><span><strong>‹ Geri</strong></span></button>
               </div>
             </div>
           </div>
@@ -322,6 +389,22 @@
     </form>
   </div>
 
+  <div id="listDlg" class="linkDlg" hidden>
+    <div class="linkDlgCard listCard" role="dialog" aria-label="İzleme listesi">
+      <div class="listHead">
+        <strong>İzleme listesi</strong>
+        <button id="listClose" class="iconBtn" type="button" aria-label="Kapat">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <form id="listForm" class="linkRow" autocomplete="off">
+        <input id="listInput" maxlength="120" placeholder="Film ya da dizi adı" aria-label="Listeye eklenecek film">
+        <button class="primary" type="submit">Ekle</button>
+      </form>
+      <div id="listBody" class="listBody"></div>
+    </div>
+  </div>
+
   <div id="sheet" class="sheet" hidden>
     <div class="sheetBackdrop" data-close></div>
     <div class="sheetPanel" role="dialog" aria-label="Seçenekler">
@@ -334,6 +417,10 @@
       <button id="sSub" class="sheetRow" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 13h4M13 13h4M7 16h7"/></svg>
         <span><strong>Altyazı ekle</strong><small>.srt veya .vtt dosyası</small></span>
+      </button>
+      <button id="sSubFind" class="sheetRow" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg>
+        <span><strong>Altyazı bul</strong><small>Film adına göre internette arar</small></span>
       </button>
       <div id="sRecent"></div>
       <button id="sChange" class="sheetRow" type="button">
@@ -358,9 +445,12 @@
   <script src="app.js"></script>
   <script src="transfer.js"></script>
   <script src="voice.js"></script>
+  <script src="cam.js"></script>
+  <script src="list.js"></script>
   <script src="subs.js"></script>
   <script src="player.js"></script>
   <script src="link.js"></script>
   <script src="torrent.js"></script>
+  <script src="friends.js"></script>
 </body>
 </html>
