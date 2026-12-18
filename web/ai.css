@@ -1,0 +1,35 @@
+/* ---------- Yapay zekâ ile film önerisi (ai.js) ---------- */
+.aiCard { width: min(520px, 100%); max-height: min(86dvh, 720px); }
+.aiTitle { display: inline-flex; align-items: center; gap: 8px; }
+.aiTitle svg, .aiPill svg { width: 18px; height: 18px; flex: none; fill: var(--accent); stroke: none; }
+
+.aiIdeas { display: flex; flex-wrap: wrap; gap: 6px; }
+.aiIdeas[hidden] { display: none; }
+.aiIdea { padding: 7px 13px; border-radius: 99px; background: var(--surface-2); color: var(--text); font-size: 13px; }
+.aiIdea:hover { background: rgba(79, 207, 127, .16); color: var(--accent); }
+
+.aiBody { display: flex; flex-direction: column; gap: 2px; min-height: 0; }
+.aiBody:empty { display: none; }
+.aiRow { display: flex; align-items: center; gap: 6px; padding: 8px 4px 8px 8px; border-radius: 16px; }
+.aiRow:hover { background: var(--surface-2); }
+.aiRow .iconBtn { flex: none; background: none; }
+.aiRow .iconBtn:hover { background: var(--surface); color: var(--accent); }
+.aiOpen { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 0; text-align: left; background: none; }
+.poster.aiPoster { width: 54px; border-radius: 11px; font-size: 16px; }
+.aiInfo { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+.aiInfo strong { font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aiInfo small { font-size: 12px; color: var(--muted); }
+.aiWhy { margin-top: 3px; font-size: 13px; line-height: 1.4; color: #d6d6d6; }
+.aiMore { align-self: center; margin: 8px 0 4px; background: var(--surface-2); }
+.aiWait { animation: aiPulse 1.4s ease-in-out infinite; }
+@keyframes aiPulse { 50% { opacity: .45; } }
+
+/* Giriş düğmesi: ana sayfada ve izleme listesinde. */
+.aiPill {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 13px 18px; border-radius: 99px; text-align: left;
+  background: var(--surface-2); color: var(--muted); font-size: 14px;
+}
+.aiPill:hover { color: var(--text); box-shadow: 0 0 0 2px rgba(79, 207, 127, .35); }
+.aiPill.inList { padding: 11px 16px; font-size: 13px; }
+.aiPill[hidden] { display: none; }

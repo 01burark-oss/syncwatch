@@ -7,11 +7,13 @@
 //  /api/files/<key>           -> R2'den indirme (Range destekli, kaldığı yerden devam)
 //  /api/torrentfile?url=..    -> odaya eklenen .torrent linkinin içeriği (uygulama için)
 //  /api/friends*, /api/push/* -> arkadaşlar, oda davetleri, bildirim abonelikleri
+//  /api/ai/recs              -> yazıyla tarif edilen isteğe göre film önerisi (bkz. ai.ts)
 //  /api/tmdb/*, /api/profile  -> film kataloğu, öneriler, beğenilenler (bkz. tmdb.ts)
 //  /api/subsync?room=..       -> altyazı eşitleme: kısa ses parçasını Workers AI
 //                                (Whisper) ile çözümler, konuşma zamanlarını döndürür
 //  diğer her şey              -> web/ klasöründeki arayüz dosyaları
 import { subsApi } from "./subfind";
+import { aiRecs } from "./ai";
 import { catalogApi, cleanTm, type ProfileStore, type TmRef } from "./tmdb";
 import { DurableObject } from "cloudflare:workers";
 import { Accounts, AuthUser, cleanUsername, readToken, sessionCookie, sha256 } from "./auth";
@@ -129,6 +131,10 @@ export default {
         console.error("subsync", err);
         return json({ error: "Eşitleme şu an yapılamadı" }, 500);
       }
+    }
+
+    if (url.pathname === "/api/ai/recs" && req.method === "POST") {
+      return aiRecs(req, env, accounts(env) as unknown as ProfileStore, who!.user);
     }
 
     if (url.pathname.startsWith("/api/tmdb/") || url.pathname === "/api/profile") {
