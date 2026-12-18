@@ -90,7 +90,10 @@ export class Profiles {
   constructor(private st: DurableObjectStorage) {}
 
   async get(id: string): Promise<ProfItem[]> {
-    return (await this.st.get<ProfItem[]>("prof:" + id)) ?? [];
+    const items = (await this.st.get<ProfItem[]>("prof:" + id)) ?? [];
+    // Beğenilen film izlenmiş sayılır (eski kayıtlar için de).
+    for (const x of items) if (x.liked && !x.seen) x.seen = x.liked;
+    return items;
   }
 
   // liked/seen verilmişse o işaret değişir; ikisi de kalkan film listeden çıkar.
@@ -105,6 +108,8 @@ export class Profiles {
     else Object.assign(it, ref, { title });
     if (liked !== undefined) { if (liked) it.liked = it.liked || now; else delete it.liked; }
     if (seen !== undefined) { if (seen) it.seen = it.seen || now; else delete it.seen; }
+    // Beğenmek izlemiş olmak demek; "izlemedim" denirse beğeni de kalkar.
+    if (it.liked && !it.seen) { if (seen === false) delete it.liked; else it.seen = now; }
     items = items.filter((x) => x.liked || x.seen);
     while (items.length > MAX_PROFILE) items.shift();
     await this.st.put("prof:" + id, items);
