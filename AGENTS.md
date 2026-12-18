@@ -1,0 +1,142 @@
+# AGENTS.md
+
+Bu dosya, depoyu ilk kez açan bir kodlama aracı (Codex, DeepSeek tabanlı araçlar, Cursor, Claude Code vb.) içindir. Kullanıcıya dönük anlatım ve WebSocket mesaj tablosu `README.md` içindedir; önce onu da oku.
+
+## Proje nedir
+
+SyncWatch, uzaktaki iki (ya da birkaç) kişinin aynı filmi senkron izlemesi için hafif bir uygulamadır. Video dosyası her iki tarafta da yerelde durur; ağdan yalnızca oynat / durdur / sar mesajları, sohbet, ses ve kamera geçer. Kullanıcı kitlesi çok küçüktür (bir çift), bu yüzden sadelik ölçeklenmeden önce gelir.
+
+Proje sahibi Türkçe yazar. Arayüz metinleri, kod yorumları, commit ve PR başlıkları Türkçedir; öyle devam et.
+
+## Klasör yapısı
+
+| Yol | İçerik |
+|---|---|
+| `worker/` | Cloudflare Worker (TypeScript). Tek giriş noktası `worker/index.ts`. |
+| `web/` | Tarayıcı istemcisi. Derleme adımı yok; düz HTML, CSS ve JS. Cloudflare bu klasörü olduğu gibi sunar. |
+| `mobile/` | Android uygulaması (Tauri 2, Rust). Canlı siteyi açan ince bir kabuk. |
+| `wrangler.jsonc` | Cloudflare ayarı: Durable Objects, R2, Workers AI bağlamaları. |
+| `worker-configuration.d.ts` | `wrangler types` çıktısı. Elle düzenleme. |
+| `.github/workflows/android.yml` | APK derlemesi. |
+
+### worker/
+
+- `index.ts`: HTTP yönlendirme (`/api/...`, `/ws`), R2 yükleme/indirme uçları, `Env` tipi ve her odanın durumunu tutan `Room` Durable Object'i (oynatma, sohbet, odadakiler, izleme listesi, sinyal mesajları).
+- `auth.ts`: `Accounts` Durable Object'i (tek nesne): hesaplar, oturumlar, çerez.
+- `friends.ts`: arkadaşlık, oda daveti, kim hangi odada. Veri `Accounts` içinde durur.
+- `push.ts`: Web Push (saf WebCrypto, VAPID). `fcm.ts`: Android uygulamasına Firebase üzerinden bildirim.
+- `tmdb.ts`: film kataloğu, profil listeleri, öneriler. `ai.ts`: "Ne izlesek?" (Workers AI, sonuçlar TMDB ile doğrulanır).
+- `subfind.ts` ve `subta.ts`: "Altyazı bul" (OpenSubtitles eklentisi ve turkcealtyazi.org).
+
+### web/
+
+`index.html` tüm ekranları içerir ve betikleri sırayla, modül olmadan yükler; hepsi aynı genel kapsamı paylaşır. Sıra önemlidir: `app.js` önce gelir ve `$`, `video`, `send`, `ws` gibi ortak şeyleri tanımlar.
+
+- `app.js`: giriş, oda, senkron mantığı, sohbet.
+- `transfer.js`: R2'ye yükleme/indirme ve cihazdan cihaza (WebRTC) aktarım.
+- `voice.js`, `cam.js`: sesli sohbet ve kamera. `web/vendor/rnnoise/`: gürültü engelleme (dışarıdan alınmış, dokunma).
+- `player.js`, `subs.js`: oynatıcı düğmeleri, altyazı.
+- `list.js`, `catalog.js`, `home.js`, `ai.js`: izleme listesi, katalog, ana sayfa, yapay zekâ önerisi.
+- `link.js`, `torrent.js`: link ve torrent kaynağı. `friends.js`: arkadaşlar ve bildirim aboneliği.
+- `sw.js`: service worker. Bilerek önbellekleme yapmaz, yalnızca bildirim ve ana ekrana ekleme içindir.
+- `indir/syncwatch.apk`: CI'ın işlediği APK. Elle değiştirme.
+
+### mobile/
+
+- `www/index.html`: ağı denetler, sonra canlı siteyi yükler. Bu yüzden web değişiklikleri uygulamaya yeniden kurulum olmadan ulaşır.
+- `src-tauri/src/lib.rs`: Rust tarafı, davet linkleri (`?oda=KOD`).
+- `src-tauri/torrent/`: gömülü torrent indirici (librqbit), kendi testleriyle.
+- `src-tauri/gen/android/app/src/main/java/dev/syncwatch/app/`: Kotlin tarafı. `gen/` adına rağmen bu dosyalar elle yazılmıştır ve depoya işlenir: `MainActivity.kt`, `SaveBridge.kt`, `BackgroundBridge.kt`, `TransferService.kt`, `PushBridge.kt`, `PushService.kt`.
+- Web, uygulamada olduğunu tarayıcı kimliğindeki `SyncWatchApp` ekinden anlar ve `SyncWatchNative`, `SyncWatchBg`, `SyncWatchPush` JS köprülerini kullanır. Bir köprüyü değiştirirsen hem Kotlin hem `web/` tarafını birlikte güncelle ve eski APK'ların yeni siteyle çalışmaya devam ettiğinden emin ol.
+
+## Yerelde çalıştırma
+
+```sh
+npm install
+npm run dev      # wrangler dev, http://localhost:8787
+```
+
+Durable Objects ve R2 yerelde taklit edilir. Workers AI bağlaması uzaktan çalışır ve Cloudflare girişi ister. Giriş yoksa (CI, bulut kapsayıcı) `wrangler.jsonc` dosyasını `"ai"` bloğu olmadan `wrangler.local.jsonc` adıyla kopyala, depoya işleme ve şunu çalıştır:
+
+```sh
+npx wrangler dev -c wrangler.local.jsonc --port 8787 --ip 127.0.0.1
+```
+
+Yerel gizli değerler `.dev.vars` dosyasına yazılır (git'e girmez). TMDB'yi sahte bir sunucuya yönlendirmek için `TMDB_BASE` değişkeni vardır.
+
+## Denetim ve test
+
+Otomatik bir test paketi yoktur. Bir değişiklikten sonra şunları çalıştır:
+
+```sh
+npm run check                     # tsc --noEmit, yalnızca worker/ için
+npx wrangler deploy --dry-run     # paketin derlendiğini gösterir, yayınlamaz
+cd mobile/src-tauri && cargo test -p syncwatch-torrent   # yalnızca torrent indiriciye dokunduysan
+```
+
+`web/` için tip denetimi ya da lint yoktur; değişikliği tarayıcıda dene. Oda davranışı iki kişiyle anlam kazandığından iki ayrı tarayıcı oturumu aç (Playwright ile iki bağlam iyi çalışır):
+
+- Test videosu olarak VP8/Opus `.webm` kullan; başsız Chromium H.264 oynatmayabilir.
+- Başsız Chromium'da `showSaveFilePicker` sonsuza dek bekler; indirme testinde `window.showSaveFilePicker = undefined` yap.
+- Ses ve kamera için `--use-fake-device-for-media-stream --use-fake-ui-for-media-stream` bayraklarını kullan.
+- Başsız Chromium Web Push'a abone olamaz; bildirim teslimi yalnızca gerçek cihazda görülür.
+- Gerçek yapay zekâ çıktısı ve gerçek TMDB yanıtı yerelde giriş/anahtar olmadan denenemez; canlıda denetlenir.
+
+Android APK yerelde ancak Android SDK ve NDK kuruluysa derlenir (`cd mobile && npm ci && npx tauri android build --apk`). Aksi halde CI'a bırak.
+
+## Yayın akışı
+
+- **Site:** Cloudflare, GitHub deposuna bağlıdır. `main` dalına giren her commit bir iki dakika içinde `syncwatch.01burark.workers.dev` adresinde yayına girer. Ayrı bir hazırlık ortamı yoktur; `main` canlıdır.
+- **Çalışma biçimi:** Değişikliği bir dalda yap, PR aç, denetimler geçince `main`'e birleştir. PR'lar tek commit olarak (squash) birleştirilir, başlık Türkçe ve kısa olur.
+- **"Workers Builds" denetimi** `main` dışındaki her dalda başarısız görünür (önizleme derlemesi). Bu, değişikliğin bozuk olduğunu göstermez; yerine `npx wrangler deploy --dry-run` sonucuna bak.
+- **APK:** `mobile/**` ya da iş akışı dosyası değişince GitHub Actions (`Android APK`) torrent testini çalıştırır, APK'yı derler ve `main` üzerinde `web/indir/syncwatch.apk` dosyasını "Android APK güncellendi (derleme N)" commit'iyle işler. Mobil bir değişiklikten sonra bu commit'in gerçekten `main`'e düştüğünü denetle. Derleme bazen Maven 429 hatasıyla düşer; bir kez yeniden çalıştırmak yeter.
+- Bu bot commit'i yüzünden `main` sen çalışırken ilerleyebilir; PR açmadan önce `git fetch origin main` yap.
+- Yeni bir Durable Object sınıfı eklersen `wrangler.jsonc` içindeki `migrations` listesine yeni bir etiket ekle; eski etiketleri değiştirme.
+
+## Gizli değerler
+
+Depoya anahtar, parola ya da belirteç yazma; sohbet çıktısına da dökme. Hepsi Cloudflare panelinde durur: **Workers & Pages → syncwatch → Settings → Variables and Secrets**. `wrangler.jsonc` içindeki `keep_vars: true` bunların yayında silinmesini önler.
+
+| Ad | Ne için | Yoksa |
+|---|---|---|
+| `TURN_KEY_ID`, `TURN_KEY_API_TOKEN` | Cloudflare TURN (ses, kamera, cihazdan cihaza aktarım) | Yalnızca doğrudan bağlantı denenir |
+| `TMDB_API_KEY` | Film kataloğu ve öneriler | Katalog uçları hata döner |
+| `FCM_SERVICE_ACCOUNT` | Android uygulamasına bildirim | Android bildirimi gitmez |
+| `SIGNUP_CODE` | İsteğe bağlı kayıt kodu | Kayıt herkese açık olur |
+
+Web Push için VAPID anahtarı ilk kullanımda üretilir ve `Accounts` Durable Object'inde saklanır; panelde bir karşılığı yoktur. Bağlamalar (`ROOMS`, `ACCOUNTS`, `FILES`, `AI`) gizli değer değildir, `wrangler.jsonc` içinde tanımlıdır.
+
+APK, depodaki `mobile/syncwatch.keystore` ile imzalanır (ayar `mobile/src-tauri/gen/android/app/build.gradle.kts` içinde). Bu anahtarı değiştirme: değişirse yeni sürüm eskisinin üstüne kurulmaz ve `web/.well-known/assetlinks.json` ile eşleşme bozulur.
+
+## Tasarım kuralları
+
+- Koyu tema: siyah zemin, parlak yeşil vurgu. Renkleri elle yazma, `web/style.css` başındaki değişkenleri kullan (`--bg`, `--surface`, `--surface-2`, `--accent`, `--accent-ink`, `--muted`, `--radius`).
+- Yumuşak, yuvarlak köşeler; hap biçimli düğmeler. Keskin köşe ve belirgin kenarlık yok; ayrım için yüzey rengi ya da çok soluk `--line` kullan.
+- Sade ve ferah. Yeni bir özellik ekranı kalabalıklaştırıyorsa bir menünün ya da pencerenin içine koy.
+- Yazı tipi Poppins. Simgeler satır içi SVG'dir (çizgi, dolgusuz); simge kütüphanesi ekleme.
+- Her ekran hem telefonda hem masaüstünde denenmelidir; kullanım çoğunlukla telefondadır.
+- Arayüz metni Türkçe, kısa ve gündelik dilde olur.
+- `web/polish.css` ve `web/polish.js` dosyaları varsa, tek bir özelliğe ait olmayan genel görsel düzeltmeler oraya yazılır (en son yüklenir).
+
+## Ürün kararları (değiştirme)
+
+- Her şey Cloudflare'de çalışır (Workers, Durable Objects, R2 kovası `syncwatch-files`). Başka bir sunucu ya da barındırma ekleme.
+- Sesli sohbet odaya girince kendiliğinden bağlanmaz; kullanıcı mikrofon düğmesiyle katılır. Katıldıktan sonra bas-konuş varsayılan olarak açıktır.
+- Torrent: yalnızca kullanıcının yapıştırdığı link indirilir. Torrent arama, katalogdan otomatik torrent bulma ya da indirme bittikten sonra paylaşmayı sürdürme eklenmez.
+- Odalar yalnızca açıkça oluşturulur; davet linki doğrudan odaya sokar.
+- Katalog ve film kartlarındaki TMDB ve JustWatch atıf yazıları kalır (kullanım koşulu).
+- Bir dizi bölümünün bitmesi diziyi "izlendi" yapmaz; yalnızca filmler kendiliğinden "İzlediklerim"e eklenir.
+
+## Bilinen tuzaklar
+
+- `web/` altında derleme ve modül yok. `import`/`export` ya da npm paketi kullanma; yeni bir dosya eklersen `index.html` sonundaki betik listesine doğru sırayla ekle.
+- Betikler aynı genel kapsamı paylaşır; üst düzeyde `const`/`let` ile tanımlanan bir ad başka dosyada yeniden tanımlanırsa sayfa hiç açılmaz. Yeni adları dosyaya özgü seç.
+- `style.css` içindeki `input:not([type=file])` seçicisi tek bir sınıftan daha özgüldür; giriş kutularına yalnızca sınıfla yazılan kurallar (genişlik vb.) sessizce kaybeder.
+- Tarayıcılar MKV, HEVC ve gömülü altyazıların çoğunu oynatmaz. Oynatıcı tarafında "her formatı oynat" sözü verme; ayrıntı `README.md` içindeki "Dosya formatı" bölümünde.
+- iPhone Safari kullanıcı dokunmadan video başlatmaz ("Hazırım" düğmesi bunun içindir) ve Web Push yalnızca "Ana Ekrana Ekle"den sonra çalışır.
+- Android WebView'da Web Push yoktur; uygulama bildirimleri Firebase ile alır. Android 12 ve sonrası arka plandan ön plan hizmeti başlatamaz; arka plandaki aktarımlar bu yüzden uygulama açıkken başlatılmalıdır.
+- Daha önce dosyayı indirmiş bir kullanıcı sonraki odada kayıtlı kopyayı kendiliğinden açar; ikinci bir indirmeyi denerken yeni bir kullanıcı kullan.
+- Oda Durable Object'i WebSocket mesajlarını `README.md` içindeki tabloya göre işler. Yeni bir mesaj türü eklersen hem `worker/index.ts` hem istemciyi, hem de o tabloyu güncelle.
+- Sunucudaki bir değişiklik, sayfasını yenilememiş eski istemcilerle ve eski APK'larla da çalışmalıdır; mesaj alanlarını kaldırmak yerine isteğe bağlı bırak.
+- Workers AI ve TMDB'nin ücretsiz kotaları vardır. Yeni bir yapay zekâ ya da dış servis çağrısı eklerken mevcut önbellek ve günlük sınır düzenini (`caches.default`) izle.
+- `worker-configuration.d.ts` çok büyüktür; okumaya çalışma, bağlamalar değişince `npx wrangler types` ile yeniden üret.
