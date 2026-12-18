@@ -409,6 +409,9 @@ function onMessage(m) {
         addChat(c.from, c.text, c.from === myName, t, true);
       }
       break;
+    case "film":
+      if (typeof onFilmShown === "function") onFilmShown(m);
+      break;
     case "list":
       if (typeof onListMessage === "function") onListMessage(m);
       break;
@@ -475,6 +478,7 @@ function onMessage(m) {
     case "presence": {
       const wasAway = new Set(members.filter((x) => x.away).map((x) => x.id));
       members = m.members || [];
+      if (typeof roomRecsRefresh === "function") roomRecsRefresh();
       // Kopan / geri gelen kişiyi haber ver (kısa kopmada film durmaz).
       for (const x of members) {
         if (x.id === myId) continue;

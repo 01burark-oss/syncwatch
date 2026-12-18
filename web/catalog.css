@@ -21,14 +21,16 @@
 .catOpen { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; text-align: left; padding: 0; }
 .catResults { min-height: 120px; }
 
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 14px 10px; padding: 6px 4px 10px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 14px 10px; padding: 6px 4px 10px; }
 .tile { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 0; text-align: left; }
 .tile .poster { margin-bottom: 4px; transition: transform .15s ease, box-shadow .15s ease; }
 .tile:hover .poster { transform: translateY(-2px); box-shadow: 0 0 0 2px var(--accent); }
 .tile strong { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile small { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.profCard { width: min(560px, 100%); max-height: min(86dvh, 720px); }
+.profCard { width: min(720px, 100%); max-height: min(90dvh, 860px); }
+/* Öneriler sekmesinde izleme listesi penceresi de büyür. */
+.listCard:has(#listRecs:not([hidden])) { width: min(720px, 100%); max-height: min(90dvh, 860px); }
 .catCredit { margin: 0; font-size: 11px; color: var(--muted); opacity: .7; }
 
 .filmCard { position: relative; width: min(520px, 100%); max-height: min(88dvh, 760px); overflow-y: auto; gap: 14px; }
@@ -79,3 +81,109 @@
   .filmHead > strong { font-size: 18px; }
   .tiles { grid-template-columns: repeat(3, 1fr); }
 }
+
+/* Oda boşken oynatıcının altındaki ortak öneriler */
+.roomRecs { display: grid; gap: 10px; padding: 16px 18px 12px; border-radius: var(--radius); background: var(--surface); min-width: 0; }
+.videoWrap:not(.empty) ~ .roomRecs { display: none; }
+.roomRecsHead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.roomRecsHead strong { font-size: 15px; }
+.roomRecsHead small { font-size: 12px; color: var(--muted); }
+.recsRow { display: flex; gap: 12px; overflow-x: auto; padding: 4px 2px 8px; scroll-snap-type: x proximity; scrollbar-width: thin; scrollbar-color: var(--surface-2) transparent; }
+.recsRow .tile { flex: none; width: 116px; scroll-snap-align: start; }
+.sysFilm { cursor: pointer; color: var(--accent); }
+.sysFilm:hover { text-decoration: underline; }
+@media (max-width: 820px) {
+  .roomRecs { margin: 0 12px; padding: 14px 14px 8px; border-radius: 18px; }
+  .recsRow .tile { width: 98px; }
+}
+
+/* ---------- Giriş sonrası sayfalar ve alt çubuk (home.js) ---------- */
+.page, .homeNav { display: none; }
+.join.tabs { display: block; padding: 0 0 calc(124px + env(safe-area-inset-bottom)); }
+.join.tabs .joinCard { display: none; margin: 0 auto; padding: 9vh 16px 0; }
+.join.tabs[data-tab="watch"] .joinCard { display: block; }
+.join.tabs[data-tab="home"] #pgHome,
+.join.tabs[data-tab="search"] #pgSearch,
+.join.tabs[data-tab="friends"] #pgFriends,
+.join.tabs[data-tab="profile"] #pgProfile { display: grid; }
+.page { gap: 18px; max-width: 1120px; margin: 0 auto; padding: calc(22px + env(safe-area-inset-top)) 20px 0; text-align: left; align-content: start; min-width: 0; }
+.page > * { min-width: 0; }
+.page.narrow { max-width: 520px; }
+.pageHead { display: flex; align-items: center; gap: 12px; }
+.pageHead h2 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -.02em; }
+.pageHead small { color: var(--muted); font-size: 13px; }
+.pageHead .spacer { flex: 1; }
+.pageLogo { width: 34px; height: 34px; color: var(--accent); flex: none; }
+.pageLogo svg { width: 100%; height: 100%; stroke: none; display: block; }
+.pageSearch input { height: 52px; font-size: 16px; background: var(--surface); border-color: transparent; }
+.page .tiles { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 20px 14px; padding: 4px 0 10px; }
+.page .tile strong { font-size: 14px; }
+.page .tile small { font-size: 12px; }
+.page .friends { margin-top: 0; }
+.page .frHead > span:empty { display: none; }
+.page .frHead { justify-content: flex-end; }
+.page .catTabs { background: var(--surface); max-width: 380px; }
+.avatar.big { width: 56px; height: 56px; font-size: 20px; margin: 0; }
+
+.homeRows { display: grid; gap: 26px; min-width: 0; }
+.homeRow { display: grid; gap: 10px; min-width: 0; }
+.homeRow .roomRecsHead strong { font-size: 18px; }
+.homeRow .recsRow { gap: 14px; margin: 0 -20px; padding: 4px 20px 10px; scroll-padding: 0 20px; }
+.homeRow .recsRow .tile { width: 148px; }
+.homeRow .tile strong { font-size: 14px; }
+.homeRow .tile small { font-size: 12px; }
+.homeTip { display: grid; gap: 4px; padding: 16px 20px; border-radius: var(--radius); background: rgba(79, 207, 127, .10); }
+.homeTip strong { font-size: 15px; }
+.homeTip span { font-size: 13px; color: #cfd6d1; line-height: 1.5; }
+
+.join.tabs .homeNav {
+  display: flex; align-items: flex-end; gap: 2px;
+  position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 40;
+  padding: 8px 10px; border-radius: 34px;
+  background: rgba(22, 22, 22, .88); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .6), inset 0 0 0 1px rgba(255, 255, 255, .06);
+}
+.navBtn {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px;
+  width: 72px; padding: 8px 0 6px; border-radius: 24px;
+  color: var(--muted); font-size: 11px; font-weight: 500; white-space: nowrap;
+  transition: color .15s ease, background .15s ease;
+}
+.navBtn > svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.navBtn:hover { color: var(--text); }
+.navBtn.on { color: var(--accent); }
+.navDot { position: absolute; top: 6px; right: 20px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px #161616; }
+/* Ortadaki "Beraber izle": büyük, yeşil, çubuğun üstüne taşar. */
+.navMain { width: 96px; margin: 0 4px; color: var(--text); font-size: 12px; font-weight: 600; }
+.navPlay {
+  display: grid; place-items: center; width: 68px; height: 68px; margin-top: -34px; border-radius: 50%;
+  background: var(--accent); color: var(--accent-ink);
+  box-shadow: 0 0 0 6px var(--bg), 0 10px 30px rgba(79, 207, 127, .45);
+  transition: transform .12s ease, filter .15s ease;
+}
+.navPlay svg { width: 32px; height: 32px; fill: currentColor; stroke: none; margin-left: 3px; }
+.navMain:hover .navPlay { filter: brightness(1.08); transform: translateY(-2px); }
+.navMain:active .navPlay { transform: scale(.95); }
+.navMain.on { color: var(--accent); }
+
+@media (max-width: 520px) {
+  .page { padding-left: 14px; padding-right: 14px; }
+  .pageHead h2 { font-size: 22px; }
+  .page .tiles { grid-template-columns: repeat(3, 1fr); gap: 16px 10px; }
+  .homeRow .recsRow { margin: 0 -14px; padding: 4px 14px 10px; gap: 10px; }
+  .homeRow .recsRow .tile { width: 118px; }
+  .join.tabs .homeNav { left: 10px; right: 10px; transform: none; justify-content: space-between; padding: 8px 6px; }
+  .navBtn { width: auto; flex: 1; font-size: 10px; }
+  .navMain { flex: 1.3; margin: 0; font-size: 11px; }
+  .navPlay { width: 62px; height: 62px; margin-top: -32px; }
+}
+
+/* Sekmeler arası kaydırma: yatay hareket bize kalsın, sayfa dikey kaysın. */
+.join.tabs { touch-action: pan-y; }
+.join.tabs .recsRow { touch-action: pan-x pan-y; }
+.join.tabs .page, .join.tabs .joinCard { -webkit-user-drag: none; }
+.join.tabs .tile img { -webkit-user-drag: none; user-select: none; }
+.join.slide .page, .join.slide .joinCard { animation: pgIn .22s ease both; }
+@keyframes pgIn { from { opacity: 0; transform: translateX(var(--from, 0)); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .join.slide .page, .join.slide .joinCard { animation: none; } }
+#aiBox:empty { display: none; }

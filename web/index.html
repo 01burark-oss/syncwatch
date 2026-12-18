@@ -20,7 +20,7 @@
 </head>
 <body>
   <!-- Giriş -->
-  <section id="join" class="join">
+  <section id="join" class="join" data-tab="home">
     <div class="joinCard">
       <div class="logo" aria-hidden="true">
         <svg viewBox="0 0 64 64"><rect width="64" height="64" rx="18" fill="currentColor"/><path d="M26 20l18 12-18 12z" fill="#000000"/></svg>
@@ -48,7 +48,7 @@
         <p id="authErr" class="joinErr" hidden></p>
       </form>
       <form id="joinForm" autocomplete="off" hidden>
-        <p class="who">Merhaba, <strong id="whoName"></strong> · <button id="profBtn" class="linkBtn" type="button">Profilim</button> · <button id="logoutBtn" class="linkBtn" type="button">Çıkış yap</button></p>
+        <p class="who">Merhaba, <strong id="whoName"></strong> · <button id="logoutBtn" class="linkBtn" type="button">Çıkış yap</button></p>
         <div id="createBlock" class="createBlock">
           <button id="createBtn" class="primary big" type="button">Yeni oda oluştur</button>
           <div class="joinOr"><span>ya da koda katıl</span></div>
@@ -59,11 +59,36 @@
         </div>
         <p id="joinErr" class="joinErr" hidden></p>
       </form>
+      <p class="hint">İkiniz de kendi cihazınızdaki dosyayı açarsınız. Dosyası olmayan, diğerinden tek dokunuşla indirebilir.</p>
+      <a id="getApp" class="getApp" href="/indir/syncwatch.apk" download hidden>Android uygulamasını indir</a>
+    </div>
+
+    <!-- Giriş yapınca: alt çubuktaki sayfalar (home.js) -->
+    <div id="pgHome" class="page">
+      <header class="pageHead">
+        <span class="pageLogo" aria-hidden="true"><svg viewBox="0 0 64 64"><rect width="64" height="64" rx="18" fill="currentColor"/><path d="M26 20l18 12-18 12z" fill="#000000"/></svg></span>
+        <h2>SyncWatch</h2>
+      </header>
+      <div id="frInvites"></div>
+      <!-- Yapay zekâ önerisi kutusu (ai.js doldurur) -->
+      <div id="aiBox"></div>
+      <div id="homeRows" class="homeRows"></div>
+      <p class="catCredit">Film bilgileri TMDB'den alınır. SyncWatch, TMDB tarafından onaylanmış ya da sertifikalandırılmış değildir.</p>
+    </div>
+    <div id="pgSearch" class="page">
+      <header class="pageHead"><h2>Ara</h2></header>
+      <div class="linkRow pageSearch">
+        <input id="exInput" maxlength="100" placeholder="Film ya da dizi ara" aria-label="Film ya da dizi ara" autocomplete="off">
+      </div>
+      <div id="exResults" hidden></div>
+      <div id="exIdle"></div>
+    </div>
+    <div id="pgFriends" class="page narrow">
+      <header class="pageHead"><h2>Arkadaşlar</h2></header>
       <!-- Arkadaşlar: istek, davet, bildirim (friends.js) -->
       <section id="friends" class="friends" hidden>
-        <div id="frInvites"></div>
         <div class="frHead">
-          <span>Arkadaşlar</span>
+          <span></span>
           <button id="notifBtn" class="frBell" type="button" aria-pressed="false" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0"/></svg>
             <span id="notifText">Bildirimleri aç</span>
@@ -78,9 +103,39 @@
         </form>
         <p id="frMsg" class="frNote" hidden></p>
       </section>
-      <p class="hint">İkiniz de kendi cihazınızdaki dosyayı açarsınız. Dosyası olmayan, diğerinden tek dokunuşla indirebilir.</p>
-      <a id="getApp" class="getApp" href="/indir/syncwatch.apk" download hidden>Android uygulamasını indir</a>
     </div>
+    <div id="pgProfile" class="page">
+      <header class="pageHead profHead">
+        <span id="pgAvatar" class="avatar big"></span>
+        <div><h2 id="pgName"></h2><small id="pgCount"></small></div>
+        <span class="spacer"></span>
+        <button id="pgLogout" class="ghost small" type="button">Çıkış yap</button>
+      </header>
+      <div id="pgTabs" class="catTabs" role="tablist">
+        <button class="catTab on" type="button" role="tab" data-tab="liked">Beğendiklerim</button>
+        <button class="catTab" type="button" role="tab" data-tab="seen">İzlediklerim</button>
+      </div>
+      <div id="pgBody"></div>
+    </div>
+
+    <nav id="homeNav" class="homeNav" aria-label="Gezinme">
+      <button class="navBtn" type="button" data-tab="home">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 4l8 7.5V19a1.5 1.5 0 0 1-1.5 1.5H15v-6H9v6H5.5A1.5 1.5 0 0 1 4 19z"/></svg><span>Ana sayfa</span>
+      </button>
+      <button class="navBtn" type="button" data-tab="search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg><span>Ara</span>
+      </button>
+      <button class="navBtn navMain" type="button" data-tab="watch">
+        <span class="navPlay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6.5v11l9-5.5z"/></svg></span><span>Beraber izle</span>
+      </button>
+      <button class="navBtn" type="button" data-tab="friends">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="9" r="3.5"/><path d="M2.5 19.5a6.5 6.5 0 0 1 13 0M16 5.800a3.5 3.5 0 0 1 0 6.400M18 14.5a6 6 0 0 1 3.5 5"/></svg><span>Arkadaşlar</span>
+        <i id="navFrDot" class="navDot" hidden></i>
+      </button>
+      <button class="navBtn" type="button" data-tab="profile">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/></svg><span>Profil</span>
+      </button>
+    </nav>
   </section>
 
   <!-- Oda -->
@@ -324,6 +379,15 @@
           <div id="toast" class="toast" hidden></div>
         </div>
 
+        <!-- Oda boşken: ikinizin beğendiklerine göre öneriler (catalog.js) -->
+        <section id="roomRecs" class="roomRecs" hidden>
+          <div class="roomRecsHead">
+            <strong>Birlikte izleyebilecekleriniz</strong>
+            <small id="roomRecsSub"></small>
+          </div>
+          <div id="roomRecsRow" class="recsRow"></div>
+        </section>
+
         <div id="fileBar" class="fileBar" hidden>
           <button id="nowTm" class="nowTm" type="button" title="Film bilgisi" hidden></button>
           <span id="fileName" class="fileName"></span>
@@ -455,6 +519,9 @@
             <button id="filmLike" class="ghost small" type="button" aria-pressed="false">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"/></svg><span>Beğendim</span>
             </button>
+            <button id="filmShow" class="ghost small" type="button">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.5"/></svg><span>Birlikte bak</span>
+            </button>
             <button id="filmSeen" class="ghost small" type="button" aria-pressed="false">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>İzledim</span>
             </button>
@@ -511,6 +578,7 @@
   <script src="cam.js"></script>
   <script src="list.js"></script>
   <script src="catalog.js"></script>
+  <script src="home.js"></script>
   <script src="subs.js"></script>
   <script src="player.js"></script>
   <script src="link.js"></script>
