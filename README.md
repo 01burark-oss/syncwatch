@@ -83,7 +83,7 @@ ICE/TURN: `GET /api/ice`. Dosya uçları: `POST /api/upload/start`, `PUT /api/up
 | `{type:"signal", to, data}` | WebRTC mesajı (dosya aktarımı; `v-` ile başlayanlar ses) |
 | `{type:"voice", on}` | Sesli sohbete katıl / ayrıl |
 | `{type:"cam", on}` | Kamerayı aç / kapat (`c-` ile başlayan `signal`ler kamera) |
-| `{type:"stall", on, position}` | Videom takıldı / toparlandı |
+| `{type:"stall", on, position, buf?, eta?}` | Videom takıldı / toparlandı. `buf`: film inerken izleniyor ve inen kısım sonuna kadar yetmiyor; `eta` tahmini bekleme (sn). Bekleme sürerken aynı mesaj `eta`'yı günceller, sunucu odaya `{type:"holdEta", id, eta}` yollar |
 | `{type:"readyAsk"\|"readyOk"}` | Mola sonrası hazır mısın sorusu / cevabı |
 | `{type:"listAdd"\|"listDone"\|"listDel"\|"watched", ...}` | İzleme listesi |
 

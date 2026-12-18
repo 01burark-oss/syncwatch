@@ -8,6 +8,7 @@
 //   size        dosyanın bayt boyutu
 //   have()      inmiş bayt (sıralı kaynakta baştan itibaren kesintisiz kısım)
 //   done()      indirme bitti mi
+//   progress()  isteğe bağlı: hız ölçümü için toplam inen bayt (have() sıçramalı ilerliyorsa)
 //   sequential  true ise have() baştan itibaren kesintisizdir (odadan indirme);
 //               torrentte parçalar karışık iner, motor izlenen yeri öne alır
 const BUF_WINDOW_MS = 60000;  // ortalama hız bu süre üzerinden ölçülür
@@ -95,6 +96,6 @@ setInterval(() => {
   const src = bufSrc;
   if (!src) return;
   const now = Date.now();
-  bufSamples.push([now, src.have()]);
+  bufSamples.push([now, src.progress ? src.progress() : src.have()]);
   while (bufSamples.length > 2 && now - bufSamples[0][0] > BUF_WINDOW_MS) bufSamples.shift();
 }, 1000);

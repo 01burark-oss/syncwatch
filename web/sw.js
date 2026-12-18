@@ -2,7 +2,47 @@
 // Önbellekleme yapmıyor; her şey ağdan gelir.
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
-self.addEventListener("fetch", () => {});
+// İnerken izleme: /akis/ altındaki istekleri sayfa yanıtlar (inen dosyanın
+// hazır kısmından, bkz. dlstream.js). Başka hiçbir isteğe dokunulmaz.
+self.addEventListener("fetch", (e) => {
+  const u = new URL(e.request.url);
+  if (u.origin !== self.location.origin || !u.pathname.startsWith("/akis/")) return;
+  e.respondWith(akisFetch(e, u));
+});
+
+async function akisFetch(e, u) {
+  const H = { "Cache-Control": "no-store" };
+  if (u.pathname === "/akis/ping") return new Response("ok", { headers: H });
+  let client = e.clientId ? await self.clients.get(e.clientId) : null;
+  if (!client) client = (await self.clients.matchAll({ type: "window" }))[0];
+  if (!client) return new Response("", { status: 503, headers: H });
+  const m = /bytes=(\d+)-(\d*)/.exec(e.request.headers.get("range") || "bytes=0-");
+  const start = Number(m ? m[1] : 0);
+  const end = m && m[2] ? Number(m[2]) : -1;
+  const r = await new Promise((res) => {
+    const ch = new MessageChannel();
+    const timer = setTimeout(() => res(null), 40000);
+    ch.port1.onmessage = (ev) => { clearTimeout(timer); res(ev.data); };
+    client.postMessage({ type: "akis", start, end }, [ch.port2]);
+  });
+  if (!r || !r.ok) {
+    const status = (r && r.status) || 503;
+    const h = { ...H };
+    if (status === 416 && r.total) h["Content-Range"] = `bytes */${r.total}`;
+    return new Response("", { status, headers: h });
+  }
+  const len = r.buf.byteLength;
+  return new Response(r.buf, {
+    status: 206,
+    headers: {
+      ...H,
+      "Content-Type": r.mime || "video/mp4",
+      "Accept-Ranges": "bytes",
+      "Content-Length": String(len),
+      "Content-Range": `bytes ${start}-${start + len - 1}/${r.total}`,
+    },
+  });
+}
 
 // Sunucudan gelen bildirim: { title, body, url, tag, kind }
 self.addEventListener("push", (e) => {

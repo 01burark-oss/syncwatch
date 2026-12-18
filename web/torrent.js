@@ -225,7 +225,7 @@ function openStream(job) {
 function streamStillOurs() {
   const s = tStream;
   if (!s) return false;
-  if (typeof linkMode !== "undefined" && linkMode === "stream" && linkInfo && linkInfo.kind === "stream") return true;
+  if (typeof linkMode !== "undefined" && linkMode === "stream" && linkInfo && linkInfo.kind === "stream" && !linkInfo.dl) return true;
   tStream = null;
   clearTimeout(s.retryTimer);
   clearTimeout(s.openTimer);
