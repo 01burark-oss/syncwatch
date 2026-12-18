@@ -3,12 +3,16 @@
 // seçenekler listelenir. Bir seçenek odaya magnet linki olarak eklenir; indirme
 // her cihazda kendi tarafında yapılır (bkz. torrent.js). Oda dışındayken
 // tarayıcıda bağlantı torrent programında açılır, magnet kopyalanabilir.
+// Uygulamada (Android/Windows) ana ekrandan seçilince yeni bir oda açılır;
+// torrent odaya eklenir ve uygulamanın içinde inmeye başlar.
 //
 // catalog.js: $, catApi, catEl, catNote, tmKey, closeFilm. app.js: roomId,
-// connected, send, toast, nativeApp. transfer.js: fmtSize. torrent.js: roomTorrent.
+// connected, send, toast, nativeApp, desktopApp, enterRoom, newRoomCode.
+// transfer.js: fmtSize. torrent.js: roomTorrent, tNative, tJob, startTorrent.
 "use strict";
 
 let ftSeq = 0;
+let ftEpsSeq = 0;
 let ftState = null;
 
 const FT_RES_ORDER = ["1080p", "720p", "2160p", "480p", "other"];
@@ -50,6 +54,40 @@ function ftReload() {
   void ftLoad(ftSeq);
 }
 
+// Sezonun bölüm adlarını TMDB'den alır; seçim listesi bununla dolar.
+async function ftLoadEpisodes(st, season) {
+  if (!st || st.item.type !== "tv") return;
+  const my = ++ftEpsSeq;
+  st.episodes = null;
+  st.epsLoading = true;
+  st.epsError = "";
+  ftRender();
+  const d = await catApi(`/api/tmdb/season?id=${encodeURIComponent(st.item.id)}&s=${season}`);
+  if (my !== ftEpsSeq || ftState !== st || st.season !== season) return;
+  st.epsLoading = false;
+  if (d.error) { st.epsError = d.error; ftRender(); return; }
+  const eps = (Array.isArray(d.episodes) ? d.episodes : [])
+    .filter((e) => e && Number.isInteger(e.n) && e.n > 0)
+    .map((e) => ({ n: e.n, name: String(e.name || ""), date: String(e.date || "") }));
+  st.episodes = eps;
+  if (eps.length && !eps.some((e) => e.n === st.episode)) {
+    st.episode = eps[0].n;
+    ftReload();
+    return;
+  }
+  ftRender();
+}
+
+function ftChangeSeason(st, season) {
+  st.season = season;
+  st.episode = 1;
+  st.episodes = null;
+  st.epsError = "";
+  ftSeq++;
+  void ftLoadEpisodes(st, season);
+  void ftLoad(ftSeq);
+}
+
 function ftEpisodeRow(st) {
   const row = catEl("div", "ftEp");
   const withLabel = (text, el) => {
@@ -69,7 +107,7 @@ function ftEpisodeRow(st) {
       if (n === st.season) o.selected = true;
       seasonEl.appendChild(o);
     }
-    seasonEl.addEventListener("change", () => { st.season = Number(seasonEl.value) || 1; ftReload(); });
+    seasonEl.addEventListener("change", () => ftChangeSeason(st, Number(seasonEl.value) || 1));
   } else {
     seasonEl = document.createElement("input");
     seasonEl.className = "ftNum";
@@ -85,19 +123,44 @@ function ftEpisodeRow(st) {
     });
   }
   row.appendChild(withLabel("Sezon", seasonEl));
-  const ep = document.createElement("input");
-  ep.className = "ftNum";
-  ep.type = "number";
-  ep.min = "1";
-  ep.max = "2000";
-  ep.inputMode = "numeric";
-  ep.value = String(st.episode);
-  ep.setAttribute("aria-label", "Bölüm");
-  ep.addEventListener("change", () => {
-    const n = Number(ep.value);
-    if (Number.isInteger(n) && n >= 1 && n <= 2000) { st.episode = n; ftReload(); } else ftRender();
-  });
-  row.appendChild(withLabel("Bölüm", ep));
+  if (Array.isArray(st.episodes) && st.episodes.length) {
+    const sel = document.createElement("select");
+    sel.className = "ftSel ftEpSel";
+    sel.setAttribute("aria-label", "Bölüm");
+    for (const e of st.episodes) {
+      const o = document.createElement("option");
+      o.value = String(e.n);
+      o.textContent = `${e.n}. Bölüm${e.name ? " · " + e.name : ""}`;
+      if (e.n === st.episode) o.selected = true;
+      sel.appendChild(o);
+    }
+    sel.addEventListener("change", () => { st.episode = Number(sel.value) || 1; ftReload(); });
+    row.appendChild(withLabel("Bölüm", sel));
+  } else if (st.epsLoading) {
+    const wait = catEl("span", "ftEpMsg", "Bölümler yükleniyor…");
+    wait.setAttribute("role", "status");
+    row.appendChild(wait);
+  } else {
+    // Bölüm listesi alınamadıysa numarayı elle yazma imkânı kalır.
+    const ep = document.createElement("input");
+    ep.className = "ftNum";
+    ep.type = "number";
+    ep.min = "1";
+    ep.max = "2000";
+    ep.inputMode = "numeric";
+    ep.value = String(st.episode);
+    ep.setAttribute("aria-label", "Bölüm");
+    ep.addEventListener("change", () => {
+      const n = Number(ep.value);
+      if (Number.isInteger(n) && n >= 1 && n <= 2000) { st.episode = n; ftReload(); } else ftRender();
+    });
+    row.appendChild(withLabel("Bölüm", ep));
+    if (st.epsError) {
+      const msg = catEl("span", "ftEpMsg", "Bölüm listesi alınamadı; numarayı yaz.");
+      msg.title = st.epsError;
+      row.appendChild(msg);
+    }
+  }
   return row;
 }
 
@@ -122,10 +185,63 @@ function ftAddToRoom(opt) {
   closeFilm();
 }
 
+// Uygulamada seçilen torrent: önce odaya eklenir, odadaki yankısı gelince
+// cihazın içindeki indiriciyle başlar. Oda yoksa yeni oda açılır.
+function ftInApp() { return nativeApp || desktopApp; }
+
+function ftAutoStart(magnet) {
+  let n = 0;
+  const tick = () => {
+    if (tNative === false) return;
+    if (roomTorrent && roomTorrent.url === magnet && tNative === true) {
+      startTorrent();
+      return;
+    }
+    if (n++ < 100) setTimeout(tick, 200);
+  };
+  tick();
+}
+
+// Odaya bağlanmayı bekleyip torrenti gönderir; yankı gelince indirmeyi başlatır.
+function ftQueueInRoom(magnet) {
+  let sent = false, n = 0;
+  const tick = () => {
+    if (roomId && connected) {
+      if (!sent) {
+        if (!(roomTorrent && roomTorrent.url === magnet)) {
+          send({ type: "torrent", url: magnet });
+          toast("Torrent odaya ekleniyor…");
+        }
+        sent = true;
+      }
+      if (sent && roomTorrent && roomTorrent.url === magnet) {
+        ftAutoStart(magnet);
+        return;
+      }
+    }
+    if (n++ < 150) setTimeout(tick, 200);
+    else if (!sent) toast("Bağlantı yok, eklenemedi");
+    else toast("Torrent odaya eklenemedi, tekrar dene");
+  };
+  tick();
+}
+
+function ftStartInApp(opt) {
+  const magnet = opt.magnet;
+  closeFilm();
+  if (!roomId) {
+    // Ana ekranda: odayı aç, bağlanınca torrenti ekle ve indirmeyi başlat.
+    enterRoom(newRoomCode(), true);
+    toast("Yeni oda açıldı; torrent hazırlanıyor…");
+  }
+  ftQueueInRoom(magnet);
+}
+
 function ftOptionRow(opt) {
   const wrap = catEl("div", "ftOpt");
-  const inRoom = !!roomId && connected;
-  const canOpen = !nativeApp;
+  const inRoom = !!roomId;
+  const inApp = ftInApp();
+  const canOpen = !inApp;
   const main = catEl("span", "ftMain");
   const name = catEl("span", "ftName", opt.name || opt.file || "Torrent");
   if (opt.file) name.title = opt.file;
@@ -142,9 +258,15 @@ function ftOptionRow(opt) {
   if (inRoom) {
     pick = catEl("button", "ftPick");
     pick.type = "button";
-    pick.title = "Torrenti odaya ekle";
-    pick.append(main, catEl("span", "ftGo", "Ekle"));
-    pick.addEventListener("click", () => ftAddToRoom(opt));
+    pick.title = inApp ? "Torrenti odaya ekle ve bu cihaza indir" : "Torrenti odaya ekle";
+    pick.append(main, catEl("span", "ftGo", inApp ? "İndir" : "Ekle"));
+    pick.addEventListener("click", () => (inApp ? ftStartInApp(opt) : ftAddToRoom(opt)));
+  } else if (inApp) {
+    pick = catEl("button", "ftPick");
+    pick.type = "button";
+    pick.title = "Yeni oda aç ve torrenti indirmeye başla";
+    pick.append(main, catEl("span", "ftGo", "İzle"));
+    pick.addEventListener("click", () => ftStartInApp(opt));
   } else if (canOpen) {
     pick = catEl("a", "ftPick");
     pick.href = opt.magnet;
@@ -159,15 +281,13 @@ function ftOptionRow(opt) {
     pick.addEventListener("click", () => ftCopy(opt));
   }
   wrap.appendChild(pick);
-  if (inRoom || canOpen) {
-    const copy = catEl("button", "ftCopy");
-    copy.type = "button";
-    copy.title = "Magnet linkini kopyala";
-    copy.setAttribute("aria-label", "Magnet linkini kopyala");
-    copy.innerHTML = FT_COPY_SVG;
-    copy.addEventListener("click", () => ftCopy(opt));
-    wrap.appendChild(copy);
-  }
+  const copy = catEl("button", "ftCopy");
+  copy.type = "button";
+  copy.title = "Magnet linkini kopyala";
+  copy.setAttribute("aria-label", "Magnet linkini kopyala");
+  copy.innerHTML = FT_COPY_SVG;
+  copy.addEventListener("click", () => ftCopy(opt));
+  wrap.appendChild(copy);
   return wrap;
 }
 
@@ -219,11 +339,14 @@ function ftRender() {
   const list = catEl("div", "ftList");
   for (const x of shown) list.appendChild(ftOptionRow(x));
   box.appendChild(list);
-  box.appendChild(catEl("p", "ftNote", roomId && connected
-    ? "Seçtiğin torrent odaya eklenir; indirmeyi herkes kendi cihazında başlatır."
-    : nativeApp
-      ? "Bir odaya girince seçenekleri tek dokunuşla odaya ekleyebilirsin. Şimdilik dokununca magnet linkini kopyalar."
-      : "Bir odaya girince seçenekleri tek dokunuşla odaya ekleyebilirsin. Şimdilik torrent programında açabilir ya da magnet linkini kopyalayabilirsin."));
+  const inApp = ftInApp();
+  box.appendChild(catEl("p", "ftNote", roomId
+    ? (inApp
+      ? "Dokununca torrent odaya eklenir ve bu cihaza inmeye başlar. İndirme bitince film kendiliğinden açılır."
+      : "Seçtiğin torrent odaya eklenir; indirmeyi herkes kendi cihazında başlatır.")
+    : (inApp
+      ? "Ana ekranda dokununca yeni bir oda açılır; torrent odaya eklenir ve bu cihaza inmeye başlar."
+      : "Bir odaya girince seçenekleri tek dokunuşla odaya ekleyebilirsin. Şimdilik torrent programında açabilir ya da magnet linkini kopyalayabilirsin.")));
 }
 
 function filmTorrentsOpen(item) {
@@ -231,8 +354,10 @@ function filmTorrentsOpen(item) {
   ftSeq++;
   ftState = {
     key: tmKey(item), item, season: 1, episode: 1, seasons: 0,
+    episodes: null, epsLoading: item.type === "tv", epsError: "",
     loading: true, error: "", data: null, filter: "",
   };
+  if (item.type === "tv") void ftLoadEpisodes(ftState, 1);
   void ftLoad(ftSeq);
 }
 
@@ -249,6 +374,7 @@ function filmTorrentsInfo(item, d) {
 
 function filmTorrentsCancel() {
   ftSeq++;
+  ftEpsSeq++;
   ftState = null;
   const box = $("filmTorrents");
   if (box) { box.hidden = true; box.textContent = ""; }
