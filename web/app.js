@@ -773,6 +773,36 @@ function loadFile(f) {
   video.addEventListener("error", onError, { once: true });
 }
 
+// Açık videoyu kapat (ör. film bitince indirilen kopya silindiğinde): oda boş
+// video ekranına döner, dosya "son açtıkların" listesinden de çıkar.
+function closeMyFile() {
+  const f = myFileObj;
+  if (!f) return;
+  const i = recentFiles.indexOf(f);
+  if (i >= 0) recentFiles.splice(i, 1);
+  try { localStorage.removeItem("sw-pos:" + fileKey(f)); } catch {}
+  myFile = null;
+  myFileObj = null;
+  fileLoaded = false;
+  codecWarn = null;
+  if (video.src) URL.revokeObjectURL(video.src);
+  video.removeAttribute("src");
+  video.load();
+  const a = $("saveLink");
+  if (a._file === f) {
+    if (a.href && a.href.startsWith("blob:")) URL.revokeObjectURL(a.href);
+    a.removeAttribute("href");
+    a._file = null;
+    a.hidden = true;
+  }
+  send({ type: "file", file: null });
+  $("videoWrap").classList.add("empty");
+  $("placeholder").hidden = false;
+  $("fileBar").hidden = true;
+  $("readyOverlay").hidden = true;
+  checkFiles();
+}
+
 // Video açılırken sekme kapandıysa: indirilen kopya telefonda (OPFS) duruyor.
 // İndirilenler'e kaydedilebilsin ki telefonun kendi oynatıcısıyla da açılsın.
 async function opfsCopy(o) {
