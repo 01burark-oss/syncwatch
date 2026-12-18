@@ -157,11 +157,11 @@ async function search(url: URL): Promise<Response> {
   for (const s of taSubs) {
     // Sürüm sütunu: "ARROW", "WEB-DL / BluRay", "ION10 / NTG / PSA" ya da "GENEL".
     const groups = s.release.split("/").map((a) => a.trim()).filter((a) => a && !/^genel$/i.test(a));
-    const alts = [...groups, s.rip].map(norm).filter(Boolean);
+    const alts = [...groups, s.rip].map(norm);
     let score = 8 + Math.min(12, Math.log10(1 + s.downloads) * 3);
     let best = 0, hit = "";
     alts.forEach((a, i) => {
-      if (!fileWords.includes(` ${a} `)) return;
+      if (!a || !fileWords.includes(` ${a} `)) return;
       const pts = SOURCE_WORD.test(a) ? 25 : 50; // kaynak türü tutuyor / sürüm grubu tutuyor
       if (pts > best) { best = pts; hit = groups[i] || ""; }
     });
