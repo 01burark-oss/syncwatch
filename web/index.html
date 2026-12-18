@@ -150,10 +150,6 @@
         <div id="peopleList"></div>
         <div id="peopleFriends"></div>
       </div>
-      <button id="voiceBtn" class="iconBtn voiceBtn" type="button" aria-pressed="false" title="Sesli sohbete katıl">
-        <svg class="micOn" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
-        <svg class="micOff" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path d="M4 4l16 16"/></svg>
-      </button>
       <div id="voiceMenu" class="voiceMenu" role="menu" hidden>
         <button id="vmPtt" class="vmRow" type="button" role="menuitemcheckbox" aria-checked="false">
           <span><strong>Bas konuş</strong><small id="vmPttSub"></small></span>
@@ -167,18 +163,29 @@
           <span><strong>Sesli sohbetten çık</strong></span>
         </button>
       </div>
-      <button id="camBtn" class="iconBtn camBtn" type="button" aria-pressed="false" title="Kameranı aç" aria-label="Kamera">
-        <svg class="camOnI" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6.5" width="12.5" height="11" rx="3"/><path d="M15.5 10.5 21 7.5v9l-5.5-3"/></svg>
-        <svg class="camOffI" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6.5" width="12.5" height="11" rx="3"/><path d="M15.5 10.5 21 7.5v9l-5.5-3"/><path d="M4 4l16 16"/></svg>
-      </button>
-      <button id="listBtn" class="iconBtn listBtn" type="button" title="İzleme listesi" aria-label="İzleme listesi" aria-haspopup="dialog">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7h12M8 12h12M8 17h8"/><path d="M4 7h.01M4 12h.01M4 17h.01"/></svg>
-        <span id="listBadge" class="badge" hidden></span>
-      </button>
-      <button id="copyLink" class="ghost" type="button">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>
-        <span>Davet et</span>
-      </button>
+      <!-- Odanın ana düğmeleri: telefonda ikinci satırda, etiketli -->
+      <div class="barActs">
+        <button id="voiceBtn" class="iconBtn voiceBtn" type="button" aria-pressed="false" title="Sesli sohbete katıl">
+          <svg class="micOn" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+          <svg class="micOff" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path d="M4 4l16 16"/></svg>
+          <span class="barLbl">Ses</span>
+        </button>
+        <button id="camBtn" class="iconBtn camBtn" type="button" aria-pressed="false" title="Kameranı aç" aria-label="Kamera">
+          <svg class="camOnI" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6.5" width="12.5" height="11" rx="3"/><path d="M15.5 10.5 21 7.5v9l-5.5-3"/></svg>
+          <svg class="camOffI" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6.5" width="12.5" height="11" rx="3"/><path d="M15.5 10.5 21 7.5v9l-5.5-3"/><path d="M4 4l16 16"/></svg>
+          <span class="barLbl">Kamera</span>
+        </button>
+        <button id="listBtn" class="iconBtn listBtn" type="button" title="İzleme listesi" aria-label="İzleme listesi" aria-haspopup="dialog">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7h12M8 12h12M8 17h8"/><path d="M4 7h.01M4 12h.01M4 17h.01"/></svg>
+          <span class="barLbl">Liste</span>
+          <span id="listBadge" class="badge" hidden></span>
+        </button>
+        <button id="copyLink" class="ghost" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>
+          <span class="deskLbl">Davet et</span>
+          <span class="barLbl">Davet</span>
+        </button>
+      </div>
       <button id="leaveBtn" class="iconBtn leaveBtn" type="button" title="Odadan çık" aria-label="Odadan çık">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 8l-4 4 4 4M6 12h10"/></svg>
       </button>
