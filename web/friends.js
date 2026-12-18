@@ -3,6 +3,7 @@
 "use strict";
 
 let frData = { friends: [], incoming: [], outgoing: [], invites: [] };
+let fcmReady = false;   // sunucuda Android uygulaması bildirimleri ayarlı mı
 let frTimer = 0;
 let frStarted = false;
 
@@ -26,6 +27,7 @@ async function loadFriends() {
   try {
     const d = await frApi("/api/friends");
     frData = { friends: d.friends || [], incoming: d.incoming || [], outgoing: d.outgoing || [], invites: d.invites || [] };
+    if (fcmReady !== !!d.fcm) { fcmReady = !!d.fcm; notifState(); syncPush(); }
   } catch { return; }
   renderFriends();
   if (!$("peopleMenu").hidden) renderRoomFriends();
@@ -174,14 +176,59 @@ async function pushSubscription(create) {
   return sub;
 }
 
-function notifState() {
+// Android uygulaması: bildirimler Firebase ile gelir; köprü (SyncWatchPush) yeni APK'larda var.
+const pushNative = window.SyncWatchPush || null;
+const inApp = typeof nativeApp !== "undefined" && nativeApp;
+
+function nativeToken() {
+  try { return pushNative.token() || ""; } catch { return ""; }
+}
+function nativeAllowed() {
+  try { return !!pushNative.allowed(); } catch { return false; }
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function enableNativePush() {
+  if (!nativeAllowed()) {
+    try { pushNative.ask(); } catch {}
+    // İzin penceresi yanıtlanana kadar bekle.
+    for (let i = 0; i < 60 && !nativeAllowed(); i++) await sleep(500);
+    if (!nativeAllowed()) { notifState("Bildirimler telefonun ayarlarında bu uygulama için kapalı. Ayarlar → Uygulamalar → SyncWatch → Bildirimler'den açabilirsin."); return; }
+  }
+  let token = "";
+  for (let i = 0; i < 20 && !(token = nativeToken()); i++) await sleep(500);
+  if (!token) throw new Error("no token");
+  await frApi("/api/push/fcm", { token });
+  safeSet("sw-push", "on");
+  notifState();
+  frApi("/api/push/test", {}).catch(() => frNote("Deneme bildirimi gönderilemedi. Biraz sonra tekrar dene.", true));
+}
+
+async function disableNativePush() {
+  safeSet("sw-push", "off");
+  const token = nativeToken();
+  if (token) await frApi("/api/push/fcm-off", { token }).catch(() => {});
+  notifState();
+}
+
+function notifState(note) {
   const btn = $("notifBtn"), hint = $("notifHint");
   if (!btn) return;
   const say = (t) => { hint.textContent = t || ""; hint.hidden = !t; };
+  if (inApp) {
+    // Eski APK (köprü yok) ya da sunucu henüz ayarlı değil.
+    if (!pushNative) { btn.hidden = true; say("Bildirimler için uygulamayı güncelle: siteyi Chrome'da açıp \"Android uygulamasını indir\"e dokun."); return; }
+    if (!fcmReady) { btn.hidden = true; say(""); return; }
+    btn.hidden = false;
+    const on = nativeAllowed() && safeGet("sw-push") === "on";
+    btn.setAttribute("aria-pressed", String(on));
+    $("notifText").textContent = on ? "Bildirimler açık" : "Bildirimleri aç";
+    say(note || "");
+    return;
+  }
   if (!pushSupported) {
     btn.hidden = true;
-    if (typeof nativeApp !== "undefined" && nativeApp) say("Bildirimler Android uygulamasına yakında geliyor. Şimdilik siteyi Chrome'dan açıp bildirimleri oradan açabilirsin.");
-    else if (isIOS && !standalone) say("iPhone'da bildirim için: Safari'de Paylaş → Ana Ekrana Ekle, sonra oradan aç.");
+    if (isIOS && !standalone) say("iPhone'da bildirim için: Safari'de Paylaş → Ana Ekrana Ekle, sonra oradan aç.");
     return;
   }
   btn.hidden = false;
@@ -192,6 +239,7 @@ function notifState() {
 }
 
 async function enablePush() {
+  if (pushNative) return enableNativePush();
   const perm = await Notification.requestPermission();
   if (perm !== "granted") { notifState(); return; }
   const sub = await pushSubscription(true);
@@ -202,6 +250,7 @@ async function enablePush() {
 }
 
 async function disablePush() {
+  if (pushNative) return disableNativePush();
   safeSet("sw-push", "off");
   try {
     const sub = await pushSubscription(false);
@@ -215,13 +264,20 @@ async function disablePush() {
 
 // Çıkış yapılırken app.js çağırır.
 async function pushSignOut() {
-  if (!pushSupported || safeGet("sw-push") !== "on") return;
+  if ((!pushSupported && !pushNative) || safeGet("sw-push") !== "on") return;
   await Promise.race([disablePush(), new Promise((r) => setTimeout(r, 2500))]);
 }
 
 // Açık bırakılmışsa aboneliği her açılışta sunucuya yeniden bildir
 // (tarayıcı aboneliği yenilemiş ya da başka hesap girmiş olabilir).
 async function syncPush() {
+  if (pushNative) {
+    // Firebase cihaz kaydı değişmiş olabilir; açıksa her açılışta yeniden bildir.
+    if (!fcmReady || safeGet("sw-push") !== "on" || !nativeAllowed()) return;
+    const token = nativeToken();
+    if (token) frApi("/api/push/fcm", { token }).catch(() => {});
+    return;
+  }
   if (!pushSupported || Notification.permission !== "granted" || safeGet("sw-push") !== "on") return;
   try {
     const sub = await pushSubscription(true);
@@ -253,7 +309,7 @@ function initFriends() {
     try {
       if (btn.getAttribute("aria-pressed") === "true") await disablePush();
       else await enablePush();
-    } catch { frNote("Bildirimler açılamadı. Tarayıcın desteklemiyor olabilir.", true); }
+    } catch { frNote(pushNative ? "Bildirim kaydı alınamadı. İnternetini kontrol edip tekrar dene." : "Bildirimler açılamadı. Tarayıcın desteklemiyor olabilir.", true); }
     btn.disabled = false;
   });
 

@@ -25,6 +25,8 @@ export interface Env {
   TURN_KEY_API_TOKEN?: string;
   // Workers AI (altyazı eşitleme). Ücretsiz günlük kota içinde kullanılır.
   AI?: Ai;
+  // Android uygulamasına bildirim için Firebase hizmet hesabı (JSON, panelden "secret").
+  FCM_SERVICE_ACCOUNT?: string;
 }
 
 const MAX_NAME = 32;
@@ -227,6 +229,8 @@ async function socialApi(req: Request, url: URL, env: Env, who: AuthUser): Promi
       const here = await env.ROOMS.get(env.ROOMS.idFromName(f.room)).hasUser(fid).catch(() => false);
       if (!here) { await acc.setWhere(fid, "", f.room); f.room = ""; }
     }));
+    // Android uygulaması bildirimleri sunucuda ayarlı mı?
+    r.fcm = !!env.FCM_SERVICE_ACCOUNT;
     return json(r);
   }
   if (p === "/api/push/key" && req.method === "GET") return out(await acc.pushKey());
@@ -260,6 +264,10 @@ async function socialApi(req: Request, url: URL, env: Env, who: AuthUser): Promi
       return out(await acc.pushSubscribe(id, body));
     case "/api/push/unsubscribe":
       return out(await acc.pushUnsubscribe(id, String(body?.endpoint || "")));
+    case "/api/push/fcm":
+      return out(await acc.fcmRegister(id, String(body?.token || "")));
+    case "/api/push/fcm-off":
+      return out(await acc.fcmUnregister(id, String(body?.token || "")));
     case "/api/push/test":
       return out(await acc.pushTest(id, url.origin));
   }

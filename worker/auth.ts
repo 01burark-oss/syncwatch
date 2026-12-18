@@ -56,7 +56,9 @@ const userKey = (name: string) => "u:" + name.toLocaleLowerCase("tr");
 export class Accounts extends DurableObject {
   // Arkadaşlar ve bildirimler (bkz. friends.ts). Worker ve odalar bu nesneye
   // doğrudan RPC ile ulaşır: accounts.social().list(...) yerine tek tek sarmalayıcılar.
-  private soc = new Social(this.ctx.storage);
+  private soc = new Social(this.ctx.storage, () => String((this.env as { FCM_SERVICE_ACCOUNT?: string }).FCM_SERVICE_ACCOUNT || ""));
+  fcmRegister(id: string, token: string) { return this.soc.fcmRegister(id, token); }
+  fcmUnregister(id: string, token: string) { return this.soc.fcmUnregister(id, token); }
   friendsList(id: string) { return this.soc.list(id); }
   friendAdd(id: string, name: string, origin: string) { return this.soc.add(id, name, origin); }
   friendAnswer(id: string, name: string, accept: boolean, origin: string) { return this.soc.answer(id, name, accept, origin); }
