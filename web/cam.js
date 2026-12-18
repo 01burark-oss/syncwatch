@@ -186,8 +186,63 @@ function closeCamPeer(peerId, sayBye) {
 }
 
 // ---------- Pencereler ----------
-// Videonun sağ üst köşesinde: karşı tarafın görüntüsü ve (daha küçük) kendi
-// görüntün. Dokununca büyür / küçülür.
+// Videonun bir köşesinde (varsayılan sağ üst): karşı tarafın görüntüsü ve
+// (daha küçük) kendi görüntün. Dokununca büyür / küçülür; sürükleyince en
+// yakın köşeye yerleşir ve konum hatırlanır.
+const CAM_POS_KEY = "sw-campos"; // "tr" | "tl" | "br" | "bl"
+function applyCamPos(pos) {
+  const layer = $("camLayer");
+  layer.classList.toggle("posL", pos[1] === "l");
+  layer.classList.toggle("posB", pos[0] === "b");
+}
+applyCamPos(/^[tb][lr]$/.test(safeGet(CAM_POS_KEY) || "") ? safeGet(CAM_POS_KEY) : "tr");
+
+(function camDrag() {
+  const layer = $("camLayer");
+  let start = null; // { id, x, y }
+  let dragging = false;
+  let swallowClick = false;
+  layer.addEventListener("pointerdown", (e) => {
+    if (!e.target.closest(".camTile") || (e.pointerType === "mouse" && e.button !== 0)) return;
+    start = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    dragging = false;
+    swallowClick = false;
+    // Parmak/fare pencerenin dışına çıkınca da hareketi biz alalım.
+    try { e.target.closest(".camTile").setPointerCapture(e.pointerId); } catch {}
+  });
+  layer.addEventListener("pointermove", (e) => {
+    if (!start || e.pointerId !== start.id) return;
+    const dx = e.clientX - start.x, dy = e.clientY - start.y;
+    if (!dragging) {
+      if (Math.hypot(dx, dy) < 8) return;
+      dragging = true;
+      layer.classList.add("dragging");
+    }
+    layer.style.transform = `translate(${dx}px, ${dy}px)`;
+  });
+  const end = (e) => {
+    if (!start || e.pointerId !== start.id) return;
+    start = null;
+    if (!dragging) return;
+    dragging = false;
+    swallowClick = true;
+    setTimeout(() => { swallowClick = false; }, 300);
+    const wrap = $("videoWrap").getBoundingClientRect();
+    const r = layer.getBoundingClientRect();
+    const dock = $("videoWrap").classList.contains("dockOpen") ? Math.min(340, innerWidth * 0.4) : 0;
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const pos = (cy > wrap.top + wrap.height / 2 ? "b" : "t") + (cx < wrap.left + (wrap.width - dock) / 2 ? "l" : "r");
+    layer.style.transform = "";
+    layer.classList.remove("dragging");
+    applyCamPos(pos);
+    safeSet(CAM_POS_KEY, pos);
+  };
+  layer.addEventListener("pointerup", end);
+  layer.addEventListener("pointercancel", end);
+  // Sürükleme bitince gelen tıklama pencereyi büyütmesin.
+  layer.addEventListener("click", (e) => { if (swallowClick) { e.stopPropagation(); e.preventDefault(); swallowClick = false; } }, true);
+})();
+
 function camTile(key, name, stream, self) {
   const layer = $("camLayer");
   let el = layer.querySelector(`[data-key="${key}"]`);
