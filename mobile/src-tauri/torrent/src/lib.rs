@@ -16,6 +16,7 @@ use librqbit::{
     AddTorrent, AddTorrentOptions, AddTorrentResponse, ManagedTorrent, Session,
     SessionOptions,
 };
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use serde::Serialize;
 
 type ManagedTorrentHandle = Arc<ManagedTorrent>;
@@ -64,6 +65,32 @@ pub struct Status {
     /// Hata kodu: meta_timeout | no_video | bad_link | failed
     pub error: Option<String>,
     pub detail: Option<String>,
+}
+
+/// İnerken izleme için dosyadan okunan bir parça.
+pub struct StreamChunk {
+    pub data: Vec<u8>,
+    /// Parçanın dosyadaki başlangıcı.
+    pub start: u64,
+    /// Dosyanın tam boyu.
+    pub total: u64,
+    pub name: String,
+}
+
+pub enum StreamError {
+    /// İnen bir dosya yok.
+    NotReady,
+    /// İstenen yer dosyanın dışında.
+    OutOfRange(u64),
+    /// İstenen kısım süresinde inmedi; biraz sonra yeniden denenebilir.
+    Timeout,
+    Failed(String),
+}
+
+/// Oynatıcının durduğu yeri gösteren imleç: indirici bu noktadan sonrasına öncelik verir.
+struct Cursor {
+    gen: u64,
+    stream: Box<dyn tokio::io::AsyncSeek + Send + Unpin>,
 }
 
 pub enum Source {
@@ -118,8 +145,11 @@ pub struct Engine {
     dht: bool,
     /// Her torrente eklenen eşler (testte yerel kaynak için).
     extra_peers: Vec<SocketAddr>,
+    /// İndirme hız sınırı, bayt/sn (testte inerken okumayı denemek için).
+    limit_bps: Mutex<Option<u32>>,
     session: tokio::sync::OnceCell<Arc<Session>>,
     inner: Mutex<Inner>,
+    cursor: tokio::sync::Mutex<Option<Cursor>>,
 }
 
 fn is_video(name: &str) -> bool {
@@ -138,7 +168,9 @@ impl Engine {
             dir,
             dht,
             extra_peers,
+            limit_bps: Mutex::new(None),
             session: tokio::sync::OnceCell::new(),
+            cursor: tokio::sync::Mutex::new(None),
             inner: Mutex::new(Inner {
                 gen: 0,
                 phase: Phase::Idle,
@@ -152,6 +184,11 @@ impl Engine {
                 detail: None,
             }),
         })
+    }
+
+    /// Sonraki indirmeler için hız sınırı koyar (test için).
+    pub fn set_download_limit(&self, bps: Option<u32>) {
+        *self.limit_bps.lock().unwrap() = bps;
     }
 
     async fn session(&self) -> anyhow::Result<Arc<Session>> {
@@ -373,6 +410,10 @@ impl Engine {
             overwrite: true,
             output_folder: Some(out.to_string_lossy().into_owned()),
             initial_peers: Some(peers),
+            ratelimits: librqbit::limits::LimitsConfig {
+                upload_bps: None,
+                download_bps: self.limit_bps.lock().unwrap().and_then(std::num::NonZeroU32::new),
+            },
             ..Default::default()
         };
         let handle = session
@@ -392,16 +433,20 @@ impl Engine {
             return Ok(());
         }
         handle.wait_until_completed().await?;
+        *self.cursor.lock().await = None;
+        let path = find_file(&out, &file).ok_or_else(|| anyhow::anyhow!("inen dosya bulunamadı"))?;
+        // Önce "bitti" de (inerken izleyen artık dosyadan okusun), sonra torrenti kapat.
+        {
+            let mut g = self.inner.lock().unwrap();
+            if g.gen != gen {
+                return Ok(());
+            }
+            g.handle = None;
+            g.path = Some(path);
+            g.phase = Phase::Done;
+        }
         // Bitti: paylaşmayı sürdürme, dosyayı bırak.
         let _ = session.delete(handle.id().into(), false).await;
-        let path = find_file(&out, &file).ok_or_else(|| anyhow::anyhow!("inen dosya bulunamadı"))?;
-        let mut g = self.inner.lock().unwrap();
-        if g.gen != gen {
-            return Ok(());
-        }
-        g.handle = None;
-        g.path = Some(path);
-        g.phase = Phase::Done;
         Ok(())
     }
 
@@ -411,6 +456,7 @@ impl Engine {
             g.gen += 1;
             g.handle.take()
         };
+        *self.cursor.lock().await = None;
         if let (Some(h), Some(s)) = (handle, self.session.get()) {
             let _ = s.delete(h.id().into(), false).await;
         }
@@ -438,6 +484,73 @@ impl Engine {
                 let _ = std::fs::remove_file(&p);
             }
         }
+    }
+
+    /// İnerken izleme: dosyanın `offset`ten başlayan en fazla `max` baytını verir.
+    /// O kısım henüz inmediyse en çok `wait` kadar bekler; bu sırada indirici
+    /// istenen yere öncelik verir. İndirme bittiyse doğrudan dosyadan okur.
+    pub async fn stream_read(self: &Arc<Self>, offset: u64, max: usize, wait: Duration) -> Result<StreamChunk, StreamError> {
+        let (gen, phase, file, handle) = {
+            let g = self.inner.lock().unwrap();
+            (g.gen, g.phase, g.file.clone(), g.handle.clone())
+        };
+        let Some(file) = file else { return Err(StreamError::NotReady) };
+        if offset >= file.size {
+            return Err(StreamError::OutOfRange(file.size));
+        }
+        let max = max.clamp(1, 4 << 20).min((file.size - offset) as usize);
+        let chunk = |data: Vec<u8>| StreamChunk { data, start: offset, total: file.size, name: file.name.clone() };
+        if phase == Phase::Done {
+            let me = self.clone();
+            return tokio::task::spawn_blocking(move || me.read(offset, max))
+                .await
+                .map_err(|e| StreamError::Failed(e.to_string()))?
+                .map(chunk)
+                .map_err(|e| StreamError::Failed(format!("{e:#}")));
+        }
+        let (Phase::Downloading, Some(handle)) = (phase, handle) else {
+            return Err(StreamError::NotReady);
+        };
+        let fail = |e: anyhow::Error| StreamError::Failed(format!("{e:#}"));
+        // İmleci istenen yere taşı: bu istek bittikten sonra da öncelik orada kalsın.
+        {
+            let mut c = self.cursor.lock().await;
+            if c.as_ref().map(|c| c.gen) != Some(gen) {
+                *c = None;
+                let s = handle.clone().stream(file.index).await.map_err(fail)?;
+                *c = Some(Cursor { gen, stream: Box::new(s) });
+            }
+            if let Some(c) = c.as_mut() {
+                let _ = c.stream.seek(std::io::SeekFrom::Start(offset)).await;
+            }
+        }
+        let mut s = handle.stream(file.index).await.map_err(fail)?;
+        s.seek(std::io::SeekFrom::Start(offset)).await.map_err(|e| StreamError::Failed(e.to_string()))?;
+        let mut buf = vec![0u8; max];
+        let mut n = 0;
+        while n < max {
+            // İlk bayt için bekle; sonrasında yalnızca hazır olanı al.
+            let limit = if n == 0 { wait } else { Duration::from_millis(20) };
+            match tokio::time::timeout(limit, s.read(&mut buf[n..])).await {
+                Err(_) if n == 0 => return Err(StreamError::Timeout),
+                Err(_) => break,
+                Ok(Err(e)) if n == 0 => {
+                    // İndirme tam bu sırada bittiyse torrent kapanmış olabilir: dosyadan oku.
+                    if self.inner.lock().unwrap().phase == Phase::Done {
+                        return self
+                            .read(offset, max)
+                            .map(chunk)
+                            .map_err(|e| StreamError::Failed(format!("{e:#}")));
+                    }
+                    return Err(StreamError::Failed(e.to_string()));
+                }
+                Ok(Err(_)) => break,
+                Ok(Ok(0)) => break,
+                Ok(Ok(r)) => n += r,
+            }
+        }
+        buf.truncate(n);
+        Ok(chunk(buf))
     }
 
     /// İnmiş dosyadan bir parça okur (sayfa dosyayı kendi deposuna kopyalar).
