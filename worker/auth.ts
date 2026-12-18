@@ -4,6 +4,7 @@
 // yalnızca özeti saklanır. Tarayıcı oturumu HttpOnly çerezle taşır; mobil
 // uygulama için aynı anahtar "Authorization: Bearer" ya da ?token= ile de olur.
 import { DurableObject } from "cloudflare:workers";
+import { Social } from "./friends";
 
 export const COOKIE = "sw_s";
 const SESSION_DAYS = 365;
@@ -53,6 +54,24 @@ export function cleanUsername(v: unknown): string | null {
 const userKey = (name: string) => "u:" + name.toLocaleLowerCase("tr");
 
 export class Accounts extends DurableObject {
+  // Arkadaşlar ve bildirimler (bkz. friends.ts). Worker ve odalar bu nesneye
+  // doğrudan RPC ile ulaşır: accounts.social().list(...) yerine tek tek sarmalayıcılar.
+  private soc = new Social(this.ctx.storage, () => String((this.env as { FCM_SERVICE_ACCOUNT?: string }).FCM_SERVICE_ACCOUNT || ""));
+  fcmRegister(id: string, token: string) { return this.soc.fcmRegister(id, token); }
+  fcmUnregister(id: string, token: string) { return this.soc.fcmUnregister(id, token); }
+  friendsList(id: string) { return this.soc.list(id); }
+  friendAdd(id: string, name: string, origin: string) { return this.soc.add(id, name, origin); }
+  friendAnswer(id: string, name: string, accept: boolean, origin: string) { return this.soc.answer(id, name, accept, origin); }
+  friendRemove(id: string, name: string) { return this.soc.remove(id, name); }
+  friendInvite(id: string, name: string, room: string, origin: string) { return this.soc.invite(id, name, room, origin); }
+  inviteDismiss(id: string, room: string) { return this.soc.dismiss(id, room); }
+  setWhere(id: string, room: string, onlyIf = "") { return this.soc.setWhere(id, room, onlyIf); }
+  chatNotify(fromId: string, room: string, text: string, absent: string[], origin: string) { return this.soc.chatNotify(fromId, room, text, absent, origin); }
+  pushKey() { return this.soc.pushKey(); }
+  pushSubscribe(id: string, sub: unknown) { return this.soc.subscribe(id, sub); }
+  pushUnsubscribe(id: string, endpoint: string) { return this.soc.unsubscribe(id, endpoint); }
+  pushTest(id: string, origin: string) { return this.soc.test(id, origin); }
+
   async register(name: string, password: string): Promise<{ ok: true; token: string; name: string } | { ok: false; error: string; status: number }> {
     const key = userKey(name);
     if (await this.ctx.storage.get(key)) return { ok: false, error: "Bu kullanıcı adı alınmış", status: 409 };

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Firebase ayarları (google-services.json'dan). google-services eklentisi yerine
+     bu dosya kullanılır; Firebase açılışta bu değerleri kendisi okur. -->
+<resources>
+    <string name="gcm_defaultSenderId" translatable="false">943490338591</string>
+    <string name="google_app_id" translatable="false">1:943490338591:android:74cea32c54ac03659e2a2a</string>
+    <string name="google_api_key" translatable="false">AIzaSyAX94mg1BOjkkFJ9QAZSSBAwyrrG26q1W0</string>
+    <string name="project_id" translatable="false">syncwatch-379ee</string>
+    <string name="google_storage_bucket" translatable="false">syncwatch-379ee.firebasestorage.app</string>
+</resources>
