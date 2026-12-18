@@ -1,0 +1,81 @@
+/* ---------- Film kataloğu: afişler, film kartı, profil ---------- */
+.catDlg { z-index: 62; }
+.filmDlg { z-index: 64; }
+
+.poster {
+  flex: none; display: grid; place-items: center; overflow: hidden;
+  width: 100%; aspect-ratio: 2 / 3; border-radius: 14px;
+  background: var(--surface-2); color: var(--muted); font-weight: 600; font-size: 22px;
+}
+.poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.poster.thumb { width: 38px; border-radius: 9px; font-size: 14px; }
+.poster.big { width: 132px; border-radius: 18px; }
+
+.catTabs { display: flex; gap: 4px; padding: 4px; background: var(--bg); border-radius: 99px; }
+.catTab { flex: 1; padding: 8px 10px; border-radius: 99px; font-size: 13px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.catTab:hover { color: var(--text); }
+.catTab.on { background: var(--surface-2); color: var(--text); }
+.catTab[hidden] { display: none; }
+
+.catRow { padding-left: 6px; }
+.catOpen { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; text-align: left; padding: 0; }
+.catResults { min-height: 120px; }
+
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 14px 10px; padding: 6px 4px 10px; }
+.tile { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 0; text-align: left; }
+.tile .poster { margin-bottom: 4px; transition: transform .15s ease, box-shadow .15s ease; }
+.tile:hover .poster { transform: translateY(-2px); box-shadow: 0 0 0 2px var(--accent); }
+.tile strong { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile small { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.profCard { width: min(560px, 100%); max-height: min(86dvh, 720px); }
+.catCredit { margin: 0; font-size: 11px; color: var(--muted); opacity: .7; }
+
+.filmCard { position: relative; width: min(520px, 100%); max-height: min(88dvh, 760px); overflow-y: auto; gap: 14px; }
+.filmClose { position: absolute; top: 14px; right: 14px; background: var(--surface-2); }
+.filmTop { display: flex; gap: 16px; align-items: flex-start; }
+.filmHead { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1; padding-right: 38px; }
+.filmHead > strong { font-size: 20px; line-height: 1.25; }
+.filmMeta { font-size: 13px; color: var(--muted); }
+.filmRating { font-size: 13px; font-weight: 600; color: var(--accent); }
+.filmActs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; margin-right: -38px; }
+.filmActs .small { padding: 8px 14px; }
+.filmActs .ghost { background: var(--surface-2); }
+.filmActs .ghost svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.filmActs .ghost[aria-pressed="true"] { background: rgba(79, 207, 127, .16); color: var(--accent); }
+.filmActs #filmLike[aria-pressed="true"] svg { fill: currentColor; }
+.filmActs .primary:disabled { background: var(--surface-2); color: var(--muted); cursor: default; filter: none; }
+.filmOverview { margin: 0; font-size: 14px; line-height: 1.55; color: #d6d6d6; }
+.filmOverview:empty { display: none; }
+.filmCast { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
+.filmWhere { display: grid; gap: 10px; }
+.filmWhere:empty { display: none; }
+.filmWhere .menuHead { padding: 0; font-size: 13px; font-weight: 600; color: var(--text); }
+.filmWhere .listEmpty { margin: 0; }
+.provGroup { display: grid; gap: 6px; }
+.provGroup > small { font-size: 12px; color: var(--muted); }
+.provRow { display: flex; flex-wrap: wrap; gap: 6px; }
+.prov { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px 5px 5px; border-radius: 99px; background: var(--surface-2); font-size: 13px; }
+.prov img { width: 26px; height: 26px; border-radius: 50%; object-fit: cover; }
+.prov:not(:has(img)) { padding-left: 12px; }
+.provLink { justify-self: start; font-size: 13px; text-decoration: none; }
+
+/* Oynatıcının altında: açık dosyanın eşleştiği film */
+.nowTm {
+  display: inline-flex; align-items: center; gap: 8px; max-width: 36ch;
+  padding: 3px 12px 3px 3px; border-radius: 99px; background: var(--surface); color: var(--text); font-size: 13px;
+}
+.nowTm[hidden] { display: none; }
+.nowTm:hover { background: var(--surface-2); }
+.nowTm .poster.thumb { width: 22px; border-radius: 50%; aspect-ratio: 1; font-size: 11px; }
+.nowTm > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nowTm:not([hidden]) + .fileName { display: none; }
+
+.frProf { cursor: pointer; }
+.frProf:hover strong { color: var(--accent); }
+
+@media (max-width: 520px) {
+  .poster.big { width: 104px; }
+  .filmHead > strong { font-size: 18px; }
+  .tiles { grid-template-columns: repeat(3, 1fr); }
+}

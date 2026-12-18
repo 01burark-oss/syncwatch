@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="friends.css">
+  <link rel="stylesheet" href="catalog.css">
 </head>
 <body>
   <!-- Giriş -->
@@ -46,7 +47,7 @@
         <p id="authErr" class="joinErr" hidden></p>
       </form>
       <form id="joinForm" autocomplete="off" hidden>
-        <p class="who">Merhaba, <strong id="whoName"></strong> · <button id="logoutBtn" class="linkBtn" type="button">Çıkış yap</button></p>
+        <p class="who">Merhaba, <strong id="whoName"></strong> · <button id="profBtn" class="linkBtn" type="button">Profilim</button> · <button id="logoutBtn" class="linkBtn" type="button">Çıkış yap</button></p>
         <div id="createBlock" class="createBlock">
           <button id="createBtn" class="primary big" type="button">Yeni oda oluştur</button>
           <div class="joinOr"><span>ya da koda katıl</span></div>
@@ -323,6 +324,7 @@
         </div>
 
         <div id="fileBar" class="fileBar" hidden>
+          <button id="nowTm" class="nowTm" type="button" title="Film bilgisi" hidden></button>
           <span id="fileName" class="fileName"></span>
           <span id="syncState" class="syncState"></span>
           <span id="uploadInfo" class="uploadInfo" hidden></span>
@@ -398,10 +400,70 @@
         </button>
       </div>
       <form id="listForm" class="linkRow" autocomplete="off">
-        <input id="listInput" maxlength="120" placeholder="Film ya da dizi adı" aria-label="Listeye eklenecek film">
+        <input id="listInput" maxlength="120" placeholder="Film ya da dizi ara" aria-label="Listeye eklenecek film">
         <button class="primary" type="submit">Ekle</button>
       </form>
+      <div id="listSearch" class="listBody catResults" hidden></div>
+      <div id="listTabs" class="catTabs" role="tablist">
+        <button class="catTab on" type="button" role="tab" data-tab="list">Liste</button>
+        <button class="catTab" type="button" role="tab" data-tab="recs">Öneriler</button>
+        <button class="catTab" type="button" data-tab="prof">Profilim</button>
+      </div>
       <div id="listBody" class="listBody"></div>
+      <div id="listRecs" class="listBody" hidden></div>
+    </div>
+  </div>
+
+  <!-- Profil: beğendiklerim, izlediklerim, öneriler (catalog.js) -->
+  <div id="profDlg" class="linkDlg catDlg" hidden>
+    <div class="linkDlgCard listCard profCard" role="dialog" aria-labelledby="profTitle">
+      <div class="listHead">
+        <strong id="profTitle">Profilim</strong>
+        <button id="profClose" class="iconBtn" type="button" aria-label="Kapat">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <div id="profSearchRow" class="linkRow">
+        <input id="profInput" maxlength="100" placeholder="Film ya da dizi ara" aria-label="Film ya da dizi ara" autocomplete="off">
+      </div>
+      <div id="profSearch" class="listBody catResults" hidden></div>
+      <div id="profTabs" class="catTabs" role="tablist">
+        <button class="catTab on" type="button" role="tab" data-tab="liked">Beğendiklerim</button>
+        <button class="catTab" type="button" role="tab" data-tab="seen">İzlediklerim</button>
+        <button class="catTab" type="button" role="tab" data-tab="recs">Öneriler</button>
+      </div>
+      <div id="profBody" class="listBody"></div>
+      <p class="catCredit">Film bilgileri TMDB'den alınır. SyncWatch, TMDB tarafından onaylanmış ya da sertifikalandırılmış değildir.</p>
+    </div>
+  </div>
+
+  <!-- Film kartı -->
+  <div id="filmDlg" class="linkDlg catDlg filmDlg" hidden>
+    <div class="linkDlgCard filmCard" role="dialog" aria-labelledby="filmTitle">
+      <button id="filmClose" class="iconBtn filmClose" type="button" aria-label="Kapat">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+      <div class="filmTop">
+        <div id="filmPoster" class="poster big"></div>
+        <div class="filmHead">
+          <strong id="filmTitle"></strong>
+          <span id="filmMeta" class="filmMeta"></span>
+          <span id="filmRating" class="filmRating" hidden></span>
+          <div class="filmActs">
+            <button id="filmAdd" class="primary small" type="button">Listeye ekle</button>
+            <button id="filmLike" class="ghost small" type="button" aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"/></svg><span>Beğendim</span>
+            </button>
+            <button id="filmSeen" class="ghost small" type="button" aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>İzledim</span>
+            </button>
+          </div>
+        </div>
+      </div>
+      <p id="filmOverview" class="filmOverview"></p>
+      <p id="filmCast" class="filmCast" hidden></p>
+      <div id="filmWhere" class="filmWhere"></div>
+      <p class="catCredit">Film bilgileri TMDB'den, platform bilgisi JustWatch'tan alınır.</p>
     </div>
   </div>
 
@@ -447,6 +509,7 @@
   <script src="voice.js"></script>
   <script src="cam.js"></script>
   <script src="list.js"></script>
+  <script src="catalog.js"></script>
   <script src="subs.js"></script>
   <script src="player.js"></script>
   <script src="link.js"></script>

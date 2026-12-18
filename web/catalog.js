@@ -1,0 +1,388 @@
+// Film kataloğu (TMDB): arama, film kartı, profil (beğendiklerim / izlediklerim),
+// öneriler ve açılan dosyanın filmle eşleşmesi.
+// Yalnızca bilgi gösterir; dosyayı ya da linki yine siz eklersiniz.
+//
+// app.js'teki genel değişken/fonksiyonları kullanır: $, send, toast, connected,
+// roomId, members, myId, myName. list.js'ten: listItems.
+"use strict";
+
+const TM_IMG = "https://image.tmdb.org/t/p/";
+let myProfile = [];        // [{ id, type, title, year, poster, rating, liked?, seen? }]
+let profLoaded = false;
+let nowTm = null;          // şu an açık dosyanın eşleştiği film
+let filmOpen = null;       // film kartında gösterilen
+let profView = { user: "", items: [], mine: true, tab: "liked" };
+
+const tmKey = (x) => (x ? x.type + ":" + x.id : "");
+const tmRef = (x) => ({ id: x.id, type: x.type, year: x.year || null, poster: x.poster || "", rating: x.rating || 0 });
+
+async function catApi(path, body) {
+  try {
+    const r = await fetch(path, body === undefined ? {} : {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    const d = await r.json().catch(() => ({}));
+    return r.ok ? d : { error: d.error || "Bir sorun oldu, tekrar dene.", nokey: !!d.nokey };
+  } catch {
+    return { error: "Bağlantı yok" };
+  }
+}
+
+function catEl(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+function catNote(text) { return catEl("p", "listEmpty", text); }
+
+function posterEl(item, cls, size) {
+  const box = catEl("span", "poster" + (cls ? " " + cls : ""));
+  if (item.poster) {
+    const img = new Image();
+    img.loading = "lazy";
+    img.alt = "";
+    img.referrerPolicy = "no-referrer";
+    img.src = TM_IMG + (size || "w185") + item.poster;
+    img.addEventListener("error", () => { img.remove(); box.textContent = (item.title || "?").slice(0, 1).toLocaleUpperCase("tr"); });
+    box.appendChild(img);
+  } else {
+    box.textContent = (item.title || "?").slice(0, 1).toLocaleUpperCase("tr");
+  }
+  return box;
+}
+
+function tmLine(item) {
+  const parts = [];
+  if (item.year) parts.push(String(item.year));
+  parts.push(item.type === "tv" ? "Dizi" : "Film");
+  if (item.rating) parts.push("★ " + item.rating.toFixed(1).replace(".", ","));
+  return parts.join(" · ");
+}
+
+// Afişli kutucuk (öneriler ve profil için).
+function filmTile(item, sub) {
+  const b = catEl("button", "tile");
+  b.type = "button";
+  b.title = item.title;
+  b.append(posterEl(item), catEl("strong", "", item.title), catEl("small", "", sub || tmLine(item)));
+  b.addEventListener("click", () => openFilm(item));
+  return b;
+}
+function tileGrid(items, subOf) {
+  const g = catEl("div", "tiles");
+  for (const x of items) g.appendChild(filmTile(x, subOf ? subOf(x) : ""));
+  return g;
+}
+
+// ---------- Profil verisi ----------
+async function loadProfile() {
+  const d = await catApi("/api/profile");
+  if (d.items) { myProfile = d.items; profLoaded = true; }
+  return myProfile;
+}
+const profOf = (item) => myProfile.find((x) => tmKey(x) === tmKey(item));
+
+async function setProfile(item, change) {
+  const d = await catApi("/api/profile", { item: { ...tmRef(item), title: item.title }, ...change });
+  if (d.error) { toast(d.error); return false; }
+  myProfile = d.items || [];
+  profLoaded = true;
+  if (!$("profDlg").hidden && profView.mine) { profView.items = myProfile; renderProfile(); }
+  return true;
+}
+
+// ---------- Arama ----------
+// Yazdıkça sonuçlar "box" içinde listelenir; kutu boşalınca gizlenir.
+function bindSearch(input, box, onToggle) {
+  let timer = 0, seq = 0;
+  const show = (on) => { box.hidden = !on; if (onToggle) onToggle(on); };
+  const run = async () => {
+    const q = input.value.trim();
+    const my = ++seq;
+    if (q.length < 2) { show(false); return; }
+    const d = await catApi("/api/tmdb/search?q=" + encodeURIComponent(q));
+    if (my !== seq) return;
+    box.textContent = "";
+    if (d.nokey) box.appendChild(catNote("Film kataloğu henüz ayarlanmadı. Adı yazıp Ekle'ye basarak listeye yine ekleyebilirsin."));
+    else if (d.error) box.appendChild(catNote(d.error));
+    else if (!d.items.length) box.appendChild(catNote("Sonuç bulunamadı."));
+    else for (const x of d.items) box.appendChild(searchRow(x));
+    show(true);
+  };
+  input.addEventListener("input", () => {
+    clearTimeout(timer);
+    if (input.value.trim().length < 2) { seq++; show(false); return; }
+    timer = setTimeout(run, 280);
+  });
+  return { clear() { clearTimeout(timer); seq++; input.value = ""; show(false); } };
+}
+
+function inRoomList(item) {
+  return typeof listItems !== "undefined" && listItems.some((x) => !x.done && x.tm && tmKey(x.tm) === tmKey(item));
+}
+function addToList(item) {
+  if (!roomId || !connected) { toast("Bağlantı yok, eklenemedi"); return false; }
+  send({ type: "listAdd", title: item.title, tm: tmRef(item) });
+  toast(`Listeye eklendi · ${item.title}`);
+  return true;
+}
+
+function searchRow(item) {
+  const row = catEl("div", "listRow catRow");
+  const open = catEl("button", "catOpen");
+  open.type = "button";
+  const info = catEl("span", "listInfo");
+  info.append(catEl("strong", "", item.title), catEl("small", "", tmLine(item)));
+  open.append(posterEl(item, "thumb", "w92"), info);
+  open.addEventListener("click", () => openFilm(item));
+  row.appendChild(open);
+  if (roomId && !inRoomList(item)) {
+    const add = catEl("button", "iconBtn");
+    add.type = "button";
+    add.title = "Listeye ekle";
+    add.setAttribute("aria-label", "Listeye ekle");
+    add.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+    add.addEventListener("click", () => { if (addToList(item)) add.remove(); });
+    row.appendChild(add);
+  }
+  return row;
+}
+
+// ---------- Film kartı ----------
+function filmButtons() {
+  const item = filmOpen;
+  if (!item) return;
+  const p = profOf(item) || {};
+  $("filmLike").setAttribute("aria-pressed", String(!!p.liked));
+  $("filmSeen").setAttribute("aria-pressed", String(!!p.seen));
+  const add = $("filmAdd");
+  add.hidden = !roomId;
+  const listed = inRoomList(item);
+  add.disabled = listed;
+  add.textContent = listed ? "Listede" : "Listeye ekle";
+}
+
+function provGroup(label, list) {
+  if (!list || !list.length) return null;
+  const g = catEl("div", "provGroup");
+  g.appendChild(catEl("small", "", label));
+  const row = catEl("div", "provRow");
+  for (const p of list) {
+    const chip = catEl("span", "prov");
+    if (p.logo) {
+      const img = new Image();
+      img.alt = "";
+      img.loading = "lazy";
+      img.referrerPolicy = "no-referrer";
+      img.src = TM_IMG + "w92" + p.logo;
+      chip.appendChild(img);
+    }
+    chip.appendChild(catEl("span", "", p.name));
+    row.appendChild(chip);
+  }
+  g.appendChild(row);
+  return g;
+}
+
+function renderWhere(pr) {
+  const box = $("filmWhere");
+  box.textContent = "";
+  box.appendChild(catEl("p", "menuHead", "Nereden izlenir"));
+  const groups = pr ? [
+    provGroup("Abonelikle", pr.stream), provGroup("Ücretsiz", pr.free),
+    provGroup("Kiralık", pr.rent), provGroup("Satın al", pr.buy),
+  ].filter(Boolean) : [];
+  if (!groups.length) { box.appendChild(catNote("Türkiye'de şu an bir platformda görünmüyor.")); return; }
+  box.append(...groups);
+  if (pr.link) {
+    const a = catEl("a", "linkBtn provLink", "Platformlara git");
+    a.href = pr.link;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    box.appendChild(a);
+  }
+}
+
+async function openFilm(item) {
+  filmOpen = item;
+  const key = tmKey(item);
+  $("filmTitle").textContent = item.title;
+  $("filmMeta").textContent = [item.year, item.type === "tv" ? "Dizi" : "Film"].filter(Boolean).join(" · ");
+  $("filmRating").hidden = !item.rating;
+  $("filmRating").textContent = item.rating ? "★ " + item.rating.toFixed(1).replace(".", ",") : "";
+  $("filmOverview").textContent = item.overview || "";
+  $("filmCast").hidden = true;
+  $("filmWhere").textContent = "";
+  const poster = posterEl(item, "big", "w342");
+  poster.id = "filmPoster";
+  $("filmPoster").replaceWith(poster);
+  filmButtons();
+  $("filmDlg").hidden = false;
+  if (!profLoaded) loadProfile().then(() => { if (tmKey(filmOpen) === key) filmButtons(); });
+
+  const d = await catApi(`/api/tmdb/info?type=${item.type}&id=${item.id}`);
+  if (tmKey(filmOpen) !== key || $("filmDlg").hidden) return;
+  if (d.error) { if (!item.overview) $("filmOverview").textContent = d.error; return; }
+  const meta = [d.year, d.type === "tv" ? (d.seasons ? `${d.seasons} sezon` : "Dizi") : "Film"];
+  if (d.runtime) meta.push(d.runtime >= 60 ? `${Math.floor(d.runtime / 60)} sa ${d.runtime % 60} dk` : `${d.runtime} dk`);
+  if (d.genres.length) meta.push(d.genres.slice(0, 3).join(", "));
+  $("filmMeta").textContent = meta.filter(Boolean).join(" · ");
+  $("filmOverview").textContent = d.overview || "Bu film için özet yok.";
+  const people = [];
+  if (d.by.length) people.push((d.type === "tv" ? "Yaratan: " : "Yönetmen: ") + d.by.join(", "));
+  if (d.cast.length) people.push("Oyuncular: " + d.cast.join(", "));
+  $("filmCast").textContent = people.join(" · ");
+  $("filmCast").hidden = !people.length;
+  renderWhere(d.providers);
+}
+function closeFilm() { $("filmDlg").hidden = true; filmOpen = null; }
+
+$("filmClose").addEventListener("click", closeFilm);
+$("filmDlg").addEventListener("click", (e) => { if (e.target === $("filmDlg")) closeFilm(); });
+$("filmAdd").addEventListener("click", () => { if (filmOpen && addToList(filmOpen)) { $("filmAdd").disabled = true; $("filmAdd").textContent = "Listede"; } });
+for (const [id, field] of [["filmLike", "liked"], ["filmSeen", "seen"]]) {
+  $(id).addEventListener("click", async () => {
+    const item = filmOpen;
+    if (!item) return;
+    const on = $(id).getAttribute("aria-pressed") !== "true";
+    $(id).setAttribute("aria-pressed", String(on));
+    await setProfile(item, { [field]: on });
+    if (filmOpen === item) filmButtons();
+  });
+}
+
+// ---------- Öneriler ----------
+async function renderRecs(box, withNames) {
+  box.textContent = "";
+  box.appendChild(catNote("Öneriler hazırlanıyor…"));
+  const d = await catApi("/api/tmdb/recs" + (withNames.length ? "?with=" + encodeURIComponent(withNames.join(",")) : ""));
+  box.textContent = "";
+  if (d.nokey) { box.appendChild(catNote("Film kataloğu henüz ayarlanmadı.")); return; }
+  if (d.error) { box.appendChild(catNote(d.error)); return; }
+  const items = d.items.filter((x) => !inRoomList(x));
+  if (d.basis === "trend") {
+    box.appendChild(catNote("Henüz beğendiğin bir film yok. Film kartındaki Beğendim düğmesiyle birkaç film işaretle, öneriler zevkinize göre gelsin. Şimdilik bu hafta çok izlenenler:"));
+  } else {
+    box.appendChild(catNote(withNames.length
+      ? `Senin ve ${withNames.join(", ")} için, beğendiklerinize göre seçildi.`
+      : "Beğendiklerine göre seçildi."));
+  }
+  if (!items.length) { box.appendChild(catNote("Şimdilik önerecek yeni bir şey yok.")); return; }
+  box.appendChild(tileGrid(items, (x) => (x.both ? "İkinize de uygun" : x.because ? `${x.because} gibi` : "")));
+}
+
+// ---------- Profil penceresi ----------
+function renderProfile() {
+  const body = $("profBody");
+  const v = profView;
+  for (const b of $("profTabs").children) b.classList.toggle("on", b.dataset.tab === v.tab);
+  if (v.tab === "recs") { renderRecs(body, []); return; }
+  body.textContent = "";
+  const items = v.items.filter((x) => x[v.tab]).sort((a, b) => b[v.tab] - a[v.tab]);
+  if (!items.length) {
+    body.appendChild(catNote(v.mine
+      ? (v.tab === "liked"
+        ? "Beğendiğin filmleri arayıp Beğendim'e bas. Öneriler bunlara göre gelir."
+        : "İzlediğin filmler burada birikir. Odada sonuna kadar izledikleriniz kendiliğinden eklenir.")
+      : "Henüz bir şey eklememiş."));
+    return;
+  }
+  body.appendChild(tileGrid(items));
+}
+
+async function openProfile(user) {
+  const mine = !user || user === myName;
+  profView = { user: mine ? "" : user, items: mine ? myProfile : [], mine, tab: "liked" };
+  $("profTitle").textContent = mine ? "Profilim" : user;
+  $("profSearchRow").hidden = !mine;
+  const tabs = $("profTabs").children;
+  tabs[0].textContent = mine ? "Beğendiklerim" : "Beğendikleri";
+  tabs[1].textContent = mine ? "İzlediklerim" : "İzledikleri";
+  tabs[2].hidden = !mine;
+  profSearch.clear();
+  $("profBody").textContent = "";
+  $("profDlg").hidden = false;
+  const d = await catApi("/api/profile" + (mine ? "" : "?user=" + encodeURIComponent(user)));
+  if (profView.user !== (mine ? "" : user)) return;
+  if (d.error) { $("profBody").appendChild(catNote(d.error)); return; }
+  if (mine) { myProfile = d.items; profLoaded = true; }
+  profView.items = d.items;
+  renderProfile();
+}
+function closeProfile() { $("profDlg").hidden = true; }
+
+const profSearch = bindSearch($("profInput"), $("profSearch"), (on) => {
+  $("profTabs").hidden = on;
+  $("profBody").hidden = on;
+});
+$("profBtn").addEventListener("click", () => openProfile());
+$("profClose").addEventListener("click", closeProfile);
+$("profDlg").addEventListener("click", (e) => { if (e.target === $("profDlg")) closeProfile(); });
+$("profTabs").addEventListener("click", (e) => {
+  const b = e.target.closest(".catTab");
+  if (!b) return;
+  profView.tab = b.dataset.tab;
+  renderProfile();
+});
+
+// ---------- İzleme listesi penceresi: arama ve öneriler ----------
+let listTab = "list";
+function showListTab(tab) {
+  listTab = tab;
+  for (const b of $("listTabs").children) b.classList.toggle("on", b.dataset.tab === tab);
+  $("listBody").hidden = tab !== "list";
+  $("listRecs").hidden = tab !== "recs";
+  if (tab === "recs") {
+    const names = [...new Set(members.filter((m) => m.id !== myId && m.name !== myName).map((m) => m.name))];
+    renderRecs($("listRecs"), names);
+  }
+}
+const listSearch = bindSearch($("listInput"), $("listSearch"), (on) => {
+  $("listTabs").hidden = on;
+  $("listBody").hidden = on || listTab !== "list";
+  $("listRecs").hidden = on || listTab !== "recs";
+});
+$("listTabs").addEventListener("click", (e) => {
+  const b = e.target.closest(".catTab");
+  if (!b) return;
+  if (b.dataset.tab === "prof") openProfile();
+  else showListTab(b.dataset.tab);
+});
+$("listForm").addEventListener("submit", () => setTimeout(() => listSearch.clear(), 0));
+$("listBtn").addEventListener("click", () => { listSearch.clear(); showListTab("list"); });
+
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (!$("filmDlg").hidden) { closeFilm(); e.stopImmediatePropagation(); }
+  else if (!$("profDlg").hidden) { closeProfile(); e.stopImmediatePropagation(); }
+}, true);
+
+// ---------- Açılan dosyanın filmle eşleşmesi ----------
+// app.js loadFile() çağırır. Bulunursa dosya adının yanında filmin adı görünür.
+let matchSeq = 0;
+async function catalogMatch(name) {
+  const my = ++matchSeq;
+  nowTm = null;
+  $("nowTm").hidden = true;
+  if (!name) return;
+  const d = await catApi("/api/tmdb/match?name=" + encodeURIComponent(name));
+  if (my !== matchSeq || !d.item) return;
+  nowTm = d.item;
+  const b = $("nowTm");
+  b.textContent = "";
+  let label = d.item.title + (d.item.year ? ` (${d.item.year})` : "");
+  if (d.season != null && d.episode != null) label += ` · ${d.season}. sezon ${d.episode}. bölüm`;
+  b.append(posterEl(d.item, "thumb", "w92"), catEl("span", "", label));
+  b.hidden = false;
+}
+$("nowTm").addEventListener("click", () => { if (nowTm) openFilm(nowTm); });
+
+// player.js film sonuna gelince çağırır: profilde "izlediklerim"e eklenir.
+function catalogWatched() {
+  if (!nowTm) return null;
+  // Dizide tek bölüm bitince dizinin tamamı izlenmiş sayılmasın.
+  if (nowTm.type !== "movie") return null;
+  setProfile(nowTm, { seen: true });
+  return tmRef(nowTm);
+}

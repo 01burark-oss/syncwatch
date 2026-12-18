@@ -104,6 +104,11 @@ function renderFriends() {
   list.textContent = "";
   for (const f of frData.friends) {
     const row = frRow(f.name, f.room ? "Şu an odada" : "");
+    // Ada dokununca arkadaşın beğendikleri ve izledikleri açılır (catalog.js).
+    const who = row.querySelector(".pInfo");
+    who.classList.add("frProf");
+    who.title = "Profilini gör";
+    who.addEventListener("click", () => { if (typeof openProfile === "function") openProfile(f.name); });
     if (f.room) {
       row.classList.add("live");
       row.appendChild(frBtn("Katıl", "primary small", () => goRoom(f.room)));

@@ -5,6 +5,7 @@
 // uygulama için aynı anahtar "Authorization: Bearer" ya da ?token= ile de olur.
 import { DurableObject } from "cloudflare:workers";
 import { Social } from "./friends";
+import { Profiles } from "./tmdb";
 
 export const COOKIE = "sw_s";
 const SESSION_DAYS = 365;
@@ -71,6 +72,13 @@ export class Accounts extends DurableObject {
   pushSubscribe(id: string, sub: unknown) { return this.soc.subscribe(id, sub); }
   pushUnsubscribe(id: string, endpoint: string) { return this.soc.unsubscribe(id, endpoint); }
   pushTest(id: string, origin: string) { return this.soc.test(id, origin); }
+
+  // Profil: beğenilen ve izlenen filmler (bkz. tmdb.ts).
+  private prof = new Profiles(this.ctx.storage);
+  profileGet(id: string) { return this.prof.get(id); }
+  profileSet(id: string, item: unknown, liked?: boolean, seen?: boolean) { return this.prof.set(id, item, liked, seen); }
+  // Arkadaşsa görünen adını döndürür.
+  async profileFriend(id: string, other: string) { return (await this.prof.isFriend(id, other)) ? this.prof.nameOf(other) : null; }
 
   async register(name: string, password: string): Promise<{ ok: true; token: string; name: string } | { ok: false; error: string; status: number }> {
     const key = userKey(name);

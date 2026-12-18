@@ -671,6 +671,7 @@ function loadFile(f) {
   $("fileBar").hidden = false;
   $("fileName").textContent = f.name;
   $("fileName").title = f.name;
+  if (typeof catalogMatch === "function") catalogMatch(f.name);
 
   let done = false;
   const ext = (f.name.match(/\.([^.]+)$/) || [, ""])[1].toLowerCase();
