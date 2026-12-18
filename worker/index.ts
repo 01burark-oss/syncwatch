@@ -914,6 +914,14 @@ export class Room extends DurableObject<Env> {
         if (this.list.length !== n) await this.saveList();
         break;
       }
+      // Katalogdaki bir filmi odadakilere göster (film kartındaki "Birlikte bak").
+      case "filmShow": {
+        const title = cleanText(m.title, MAX_TITLE);
+        const tm = cleanTm(m.tm);
+        if (!title || !tm) return;
+        this.broadcast({ type: "film", from: me.name, fromId: me.id, title, tm });
+        break;
+      }
       // Film sonuna kadar izlendi: listede varsa işaretle, yoksa geçmişe ekle.
       case "watched": {
         const title = cleanText(m.title, MAX_TITLE);
