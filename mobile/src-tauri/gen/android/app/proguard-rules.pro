@@ -29,3 +29,6 @@
 -keepclassmembers class dev.syncwatch.app.BackgroundBridge {
     @android.webkit.JavascriptInterface <methods>;
 }
+-keepclassmembers class dev.syncwatch.app.ScreenBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}

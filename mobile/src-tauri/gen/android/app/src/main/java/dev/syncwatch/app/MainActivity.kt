@@ -39,6 +39,8 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(BackgroundBridge(this), "SyncWatchBg")
     // Bildirimler (Firebase): sayfa cihaz kaydını buradan alıp sunucuya bildirir.
     webView.addJavascriptInterface(PushBridge(this), "SyncWatchPush")
+    // Yatay video oynarken ekranı yan çevirir, bitince telefonun kendi ayarına bırakır.
+    webView.addJavascriptInterface(ScreenBridge(this), "SyncWatchScreen")
     PushService.refreshToken(applicationContext)
     // Uygulama arka plandayken sayfanın işlemi düşük öncelikli sayılıp kapatılmasın.
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
