@@ -37,6 +37,12 @@ const SYNC_PER_DAY = 30;             // oda başına günlük yapay zekâ eşitl
 const REACTIONS = ["❤️", "😂", "😮", "😢", "😡", "👍", "🔥", "🍿"];
 const MAX_FILE = 5 * 1024 ** 3; // 5 GB
 const PART_SIZE = 10 * 1024 * 1024; // 10 MB; son parça hariç hepsi bu boyutta
+const GRACE_MS = 15_000;     // bağlantısı kopan bu kadar beklenir; dönerse film hiç durmaz
+const RESUME_LEAD_MS = 1500; // takılma bitince herkes aynı anda başlasın diye kısa pay
+const MAX_HISTORY = 200;     // saklanan son sohbet mesajı sayısı
+const MAX_HISTORY_CHARS = 60_000;
+const MAX_LIST = 100;        // izleme listesi + geçmiş
+const MAX_TITLE = 120;
 
 function cleanText(s: unknown, max: number): string {
   if (typeof s !== "string") return "";
@@ -439,7 +445,13 @@ type Shared = { key: string; name: string; size: number; by: string };
 // odaya özel kısa özeti. IP'nin kendisi saklanmaz ve paylaşılmaz.
 // uid: hesabın kimliği (küçük harfli kullanıcı adı); arkadaşlara "odada" bilgisi ve
 // sohbet bildirimi için. origin: bildirimlerde kullanılacak site adresi.
-type Attachment = { id: string; name: string; file: FileInfo | null; voice?: boolean; net?: string; uid?: string; origin?: string };
+// cid: sekmenin kalıcı kimliği. Bağlantı kısa süreliğine kopup geri gelince aynı
+// kişi olduğu buradan anlaşılır (oda kimliği, dosyası ve sesli sohbeti korunur).
+type Attachment = { id: string; name: string; file: FileInfo | null; voice?: boolean; cam?: boolean; net?: string; cid?: string; uid?: string; origin?: string };
+// Bağlantısı kopmuş ama henüz "ayrıldı" sayılmayan kişi.
+type Ghost = { att: Attachment; until: number; leftAt: number; pos: number };
+type ChatMsg = { from: string; text: string; time: number };
+type ListItem = { id: string; title: string; by: string; t: number; done?: number };
 type PlayState = { playing: boolean; position: number; serverTime: number; touched: boolean };
 type SubState = { name: string; data: string; by: string; offset: number };
 type LinkState = { url: string; by: string };
@@ -450,6 +462,12 @@ export class Room extends DurableObject<Env> {
   private sub: SubState | null = null;
   private link: LinkState | null = null;
   private created = false;
+  private ghosts: Record<string, Ghost> = {};
+  private chat: ChatMsg[] = [];
+  private list: ListItem[] = [];
+  // Geçici durumlar (kalıcı değil): biri takıldığı için bekleme, "hazır mısın" sorusu.
+  private hold: { id: string; name: string } | null = null;
+  private ask: { id: string; name: string; ok: string[] } | null = null;
   private roomName = "";
   // Odaya en son ne zaman girdikleri: kimlik -> zaman. Odada olmayan arkadaşa
   // sohbet bildirimi göndermek için.
@@ -466,6 +484,9 @@ export class Room extends DurableObject<Env> {
       this.sub = (await ctx.storage.get<SubState>("sub")) ?? null;
       this.link = (await ctx.storage.get<LinkState>("link")) ?? null;
       this.created = (await ctx.storage.get<boolean>("created")) ?? false;
+      this.ghosts = (await ctx.storage.get<Record<string, Ghost>>("ghosts")) ?? {};
+      this.chat = (await ctx.storage.get<ChatMsg[]>("chat")) ?? [];
+      this.list = (await ctx.storage.get<ListItem[]>("list")) ?? [];
       this.roomName = (await ctx.storage.get<string>("roomName")) ?? "";
       this.seen = (await ctx.storage.get<Record<string, number>>("seen")) ?? {};
     });
@@ -490,10 +511,33 @@ export class Room extends DurableObject<Env> {
       this.created = true;
       await this.ctx.storage.put("created", true);
     }
+    // Aynı sekme geri mi geldi? Kopmuş sayılan kaydı ya da hâlâ açık görünen eski
+    // bağlantısı varsa kimliği, dosyası ve sesli sohbeti korunur; "katıldı" yazılmaz.
+    const rawCid = url.searchParams.get("cid") || "";
+    const cid = /^[a-z0-9]{8,32}$/.test(rawCid) ? rawCid : "";
+    let old: Attachment | null = null;
+    if (cid) {
+      for (const w of this.ctx.getWebSockets()) {
+        const a = w.deserializeAttachment() as Attachment | null;
+        if (a && a.cid === cid && a.name === name) {
+          old = a;
+          this.left.add(w);
+          try { w.close(4000, "replaced"); } catch {}
+        }
+      }
+      const g = this.ghosts[cid];
+      if (g) {
+        if (g.att.name === name) old = g.att;
+        delete this.ghosts[cid];
+        await this.saveGhosts();
+      }
+    }
     this.ctx.acceptWebSocket(server);
+    const net = await netTag(req, this.ctx.id.toString());
     const uid = url.searchParams.get("uid") || "";
     const roomName = url.searchParams.get("room") || "";
-    const me: Attachment = { id: randomId(), name, file: null, net: await netTag(req, this.ctx.id.toString()), uid, origin: url.searchParams.get("origin") || url.origin };
+    const origin = url.searchParams.get("origin") || url.origin;
+    const me: Attachment = old ? { ...old, net, cid, uid, origin } : { id: randomId(), name, file: null, net, cid, uid, origin };
     server.serializeAttachment(me);
     if (uid && roomName) {
       if (this.roomName !== roomName) { this.roomName = roomName; await this.ctx.storage.put("roomName", roomName); }
@@ -502,11 +546,14 @@ export class Room extends DurableObject<Env> {
       this.ctx.waitUntil(this.accounts().setWhere(uid, roomName).catch(() => {}));
     }
 
-    this.sendTo(server, { type: "welcome", id: me.id, storage: !!this.env.FILES, shared: this.shared, ai: !!this.env.AI });
+    this.sendTo(server, { type: "welcome", id: me.id, storage: !!this.env.FILES, shared: this.shared, ai: !!this.env.AI, resumed: !!old });
     if (this.sub) this.sendTo(server, { type: "subtitle", ...this.sub, quiet: true });
     if (this.link) this.sendTo(server, { type: "link", ...this.link, quiet: true });
+    this.sendTo(server, { type: "history", items: this.chat });
+    this.sendTo(server, { type: "list", items: this.list });
     this.sendTo(server, this.stateMsg(""));
-    this.broadcast({ type: "system", text: `${name} odaya katıldı`, time: Date.now() });
+    if (this.ask) this.sendTo(server, { type: "ready", ask: this.ask });
+    if (!old) this.broadcast({ type: "system", text: `${name} odaya katıldı`, time: Date.now() });
     this.broadcast(this.presence());
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -580,15 +627,58 @@ export class Room extends DurableObject<Env> {
         this.play.position = pos;
         this.play.serverTime = now;
         this.play.touched = true;
+        this.hold = null;
+        this.clearAsk();
         await this.ctx.storage.put("play", this.play);
         this.broadcast({ ...this.stateMsg(me.name), byId: me.id, text: m.type });
         break;
       }
 
+      // Birinin videosu takıldı: herkes onun olduğu yerde bekler; toparlanınca
+      // kısa bir payla birlikte devam edilir.
+      case "stall": {
+        if (m.on) {
+          const pos = Number(m.position);
+          if (!(pos >= 0 && pos <= 24 * 3600)) return;
+          if (!this.play.playing || now < this.play.serverTime || this.hold) return;
+          if (this.openSockets().length < 2) return;
+          this.hold = { id: me.id, name: me.name };
+          this.play = { playing: false, position: pos, serverTime: now, touched: true };
+          await this.ctx.storage.put("play", this.play);
+          this.broadcast({ ...this.stateMsg(me.name), byId: me.id, text: "stall" });
+        } else {
+          if (!this.hold || this.hold.id !== me.id) return;
+          this.hold = null;
+          this.play = { playing: true, position: this.play.position, serverTime: now + RESUME_LEAD_MS, touched: true };
+          await this.ctx.storage.put("play", this.play);
+          this.broadcast({ ...this.stateMsg(me.name), byId: me.id, text: "unstall" });
+        }
+        break;
+      }
+
+      // Uzun moladan sonra: "hazır mısın?" Herkes hazır deyince 3-2-1 başlar.
+      case "readyAsk": {
+        if (this.play.playing) return;
+        this.ask = { id: me.id, name: me.name, ok: [] };
+        if (!(await this.maybeStart())) this.broadcast({ type: "ready", ask: this.ask });
+        break;
+      }
+      case "readyOk": {
+        if (!this.ask || this.ask.id === me.id) return;
+        if (!this.ask.ok.includes(me.id)) this.ask.ok.push(me.id);
+        if (!(await this.maybeStart())) this.broadcast({ type: "ready", ask: this.ask });
+        break;
+      }
+      case "readyCancel":
+        if (this.ask && this.ask.id === me.id) this.clearAsk();
+        break;
+
       case "countdown": {
         // Herkes 3-2-1 sayar; oynatma 3 sn sonra aynı anda başlar.
         const pos = Number(m.position);
         if (!(pos >= 0 && pos <= 24 * 3600)) return;
+        this.hold = null;
+        this.clearAsk();
         this.play = { playing: true, position: pos, serverTime: now + 3000, touched: true };
         await this.ctx.storage.put("play", this.play);
         this.broadcast({ ...this.stateMsg(me.name), text: "countdown" });
@@ -669,10 +759,61 @@ export class Room extends DurableObject<Env> {
 
       case "chat": {
         const text = cleanText(m.text, MAX_CHAT);
-        if (text) {
-          this.broadcast({ type: "chat", from: me.name, fromId: me.id, text, time: now });
-          this.chatPush(me, text, now);
+        if (!text) return;
+        // Saat her mesajda artar: istemci yeniden bağlanınca kaçırdıklarını buna göre ayırır.
+        const last = this.chat.length ? this.chat[this.chat.length - 1].time : 0;
+        const time = Math.max(now, last + 1);
+        this.chat.push({ from: me.name, text, time });
+        let chars = this.chat.reduce((n, c) => n + c.text.length, 0);
+        while (this.chat.length > MAX_HISTORY || chars > MAX_HISTORY_CHARS) chars -= this.chat.shift()!.text.length;
+        await this.ctx.storage.put("chat", this.chat);
+        this.broadcast({ type: "chat", from: me.name, fromId: me.id, text, time });
+        this.chatPush(me, text, now);
+        break;
+      }
+
+      // İzleme listesi: sıradakiler ve izlenenler odada saklanır.
+      case "listAdd": {
+        const title = cleanText(m.title, MAX_TITLE);
+        if (!title) return;
+        if (this.list.some((x) => !x.done && sameTitle(x.title, title))) return;
+        this.list.push({ id: randomId(), title, by: me.name, t: now });
+        await this.saveList();
+        break;
+      }
+      case "listDone": {
+        const it = this.list.find((x) => x.id === m.id);
+        if (!it) return;
+        if (m.done) it.done = now; else delete it.done;
+        await this.saveList();
+        break;
+      }
+      case "listDel": {
+        const n = this.list.length;
+        this.list = this.list.filter((x) => x.id !== m.id);
+        if (this.list.length !== n) await this.saveList();
+        break;
+      }
+      // Film sonuna kadar izlendi: listede varsa işaretle, yoksa geçmişe ekle.
+      case "watched": {
+        const title = cleanText(m.title, MAX_TITLE);
+        if (!title) return;
+        const it = this.list.find((x) => sameTitle(x.title, title));
+        if (it) {
+          if (it.done) return;
+          it.done = now;
+        } else {
+          this.list.push({ id: randomId(), title, by: "", t: now, done: now });
         }
+        await this.saveList();
+        break;
+      }
+
+      case "cam": {
+        // Kamerasını açtı / kapattı
+        me.cam = !!m.on;
+        ws.serializeAttachment(me);
+        this.broadcast(this.presence());
         break;
       }
 
@@ -717,16 +858,16 @@ export class Room extends DurableObject<Env> {
     }
   }
 
-  async webSocketClose(ws: WebSocket) {
-    await this.leave(ws);
+  async webSocketClose(ws: WebSocket, _code?: number, reason?: string) {
+    await this.leave(ws, reason === "leave");
   }
 
   async webSocketError(ws: WebSocket) {
-    await this.leave(ws);
+    await this.leave(ws, false);
   }
 
   private left = new WeakSet<WebSocket>();
-  private async leave(ws: WebSocket) {
+  private async leave(ws: WebSocket, explicit: boolean) {
     // Hata ve kapanma olayı ikisi birden gelirse "ayrıldı" iki kez yazılmasın.
     if (this.left.has(ws)) return;
     this.left.add(ws);
@@ -734,35 +875,135 @@ export class Room extends DurableObject<Env> {
     try { ws.close(1000, ""); } catch {}
     if (!me) return;
     const rest = this.ctx.getWebSockets().filter((w) => w !== ws && w.readyState === WebSocket.OPEN);
-    // Biri çıkınca diğerinin videosu yalnız oynamaya devam etmesin.
-    if (this.play.playing) {
+    // Aynı sekme yeni bağlantıyla zaten içerideyse bu, yerini bıraktığı eski bağlantıdır.
+    if (me.cid && rest.some((w) => (w.deserializeAttachment() as Attachment | null)?.cid === me.cid)) return;
+    // Bağlantı kendiliğinden koptuysa (kötü internet) hemen "ayrıldı" sayma:
+    // kısa süre bekle. O sürede dönerse film hiç durmaz, sesli sohbet de kopmaz.
+    if (!explicit && me.cid && rest.length) {
       const now = Date.now();
-      // Geri sayım sürerken (serverTime ileride) konum geriye gitmesin.
-      this.play.position += Math.max(0, now - this.play.serverTime) / 1000;
+      this.ghosts[me.cid] = { att: me, until: now + GRACE_MS, leftAt: now, pos: this.currentPos(now) };
+      await this.saveGhosts();
+      await this.armAlarm();
+      this.broadcast(this.presence(rest), rest);
+      return;
+    }
+    await this.finalLeave(me, rest, null);
+  }
+
+  // Bekleme süresi doldu: dönmeyenler artık ayrılmış sayılır.
+  async alarm() {
+    const now = Date.now();
+    let changed = false;
+    for (const [cid, g] of Object.entries(this.ghosts)) {
+      if (g.until > now) continue;
+      delete this.ghosts[cid];
+      changed = true;
+      const open = this.openSockets();
+      if (open.some((w) => (w.deserializeAttachment() as Attachment | null)?.cid === cid)) continue; // çoktan dönmüş
+      await this.finalLeave(g.att, open, g);
+    }
+    if (changed) await this.saveGhosts();
+    await this.armAlarm();
+  }
+
+  private async finalLeave(me: Attachment, rest: WebSocket[], g: Ghost | null) {
+    const now = Date.now();
+    if (this.hold && this.hold.id === me.id) this.hold = null;
+    if (this.ask) {
+      if (this.ask.id === me.id) this.clearAsk(rest);
+      else await this.maybeStart(rest);
+    }
+    // Biri çıkınca diğerinin videosu yalnız oynamaya devam etmesin.
+    let rewound = false;
+    if (this.play.playing) {
+      // Beklenirken kimse sarmadıysa film, kopan kişinin kaldığı yere alınır:
+      // döndüğünde kaçırdığı kısım olmaz.
+      if (g && g.att.file && this.play.serverTime <= g.leftAt) {
+        this.play.position = g.pos;
+        rewound = true;
+      } else {
+        // Geri sayım sürerken (serverTime ileride) konum geriye gitmesin.
+        this.play.position = this.currentPos(now);
+      }
       this.play.playing = false;
       this.play.serverTime = now;
       await this.ctx.storage.put("play", this.play);
-      this.broadcast(this.stateMsg(""), rest);
+      this.broadcast({ ...this.stateMsg(me.name), byId: me.id, text: rewound ? "gone" : "left" }, rest);
     }
-    this.broadcast({ type: "system", text: `${me.name} odadan ayrıldı`, time: Date.now() }, rest);
+    this.broadcast({ type: "system", text: `${me.name} odadan ayrıldı`, time: now }, rest);
     if (me.uid && this.roomName && !rest.some((w) => (w.deserializeAttachment() as Attachment | null)?.uid === me.uid)) {
       this.ctx.waitUntil(this.accounts().setWhere(me.uid, "", this.roomName).catch(() => {}));
     }
     this.broadcast(this.presence(rest), rest);
   }
 
+  private currentPos(now: number): number {
+    const p = this.play;
+    return p.playing ? p.position + Math.max(0, now - p.serverTime) / 1000 : p.position;
+  }
+
+  private async saveGhosts() {
+    if (Object.keys(this.ghosts).length) await this.ctx.storage.put("ghosts", this.ghosts);
+    else await this.ctx.storage.delete("ghosts");
+  }
+
+  private async armAlarm() {
+    const times = Object.values(this.ghosts).map((g) => g.until);
+    if (times.length) await this.ctx.storage.setAlarm(Math.min(...times));
+    else await this.ctx.storage.deleteAlarm();
+  }
+
+  private async saveList() {
+    // Sınır aşılırsa önce en eski izlenenler düşer.
+    while (this.list.length > MAX_LIST) {
+      const i = this.list.findIndex((x) => x.done);
+      this.list.splice(i >= 0 ? i : 0, 1);
+    }
+    await this.ctx.storage.put("list", this.list);
+    this.broadcast({ type: "list", items: this.list });
+  }
+
+  private clearAsk(sockets = this.openSockets()) {
+    if (!this.ask) return;
+    this.ask = null;
+    this.broadcast({ type: "ready", ask: null }, sockets);
+  }
+
+  // Dosyası açık olan herkes (soran dışında) hazır dediyse 3-2-1 başlat.
+  private async maybeStart(sockets = this.openSockets()): Promise<boolean> {
+    const ask = this.ask;
+    if (!ask) return false;
+    const need = sockets
+      .map((w) => w.deserializeAttachment() as Attachment)
+      .filter((a) => a.id !== ask.id && a.file);
+    if (need.some((a) => !ask.ok.includes(a.id))) return false;
+    this.ask = null;
+    this.hold = null;
+    this.play = { playing: true, position: this.play.position, serverTime: Date.now() + 3000, touched: true };
+    await this.ctx.storage.put("play", this.play);
+    this.broadcast({ type: "ready", ask: null }, sockets);
+    this.broadcast({ ...this.stateMsg(ask.name), text: "countdown" }, sockets);
+    return true;
+  }
+
   private stateMsg(by: string) {
     const p = this.play;
-    return { type: "state", playing: p.playing, position: p.position, serverTime: p.serverTime, by, fresh: !p.touched };
+    return { type: "state", playing: p.playing, position: p.position, serverTime: p.serverTime, by, fresh: !p.touched, hold: this.hold };
   }
 
   private presence(sockets = this.openSockets()) {
     return {
       type: "presence",
-      members: sockets.map((w) => {
-        const a = w.deserializeAttachment() as Attachment;
-        return { id: a.id, name: a.name, file: a.file, voice: !!a.voice, net: a.net || "" };
-      }),
+      members: [
+        ...sockets.map((w) => {
+          const a = w.deserializeAttachment() as Attachment;
+          return { id: a.id, name: a.name, file: a.file, voice: !!a.voice, cam: !!a.cam, net: a.net || "" };
+        }),
+        // Bağlantısı kopmuş, dönmesi beklenenler.
+        ...Object.values(this.ghosts).map((g) => (
+          { id: g.att.id, name: g.att.name, file: g.att.file, voice: !!g.att.voice, cam: !!g.att.cam, net: g.att.net || "", away: true }
+        )),
+      ],
     };
   }
 
@@ -780,6 +1021,11 @@ export class Room extends DurableObject<Env> {
       try { w.send(s); } catch {}
     }
   }
+}
+
+function sameTitle(a: string, b: string): boolean {
+  const n = (x: string) => x.toLocaleLowerCase("tr").replace(/[\s._-]+/g, " ").trim();
+  return n(a) === n(b);
 }
 
 function randomId(): string {

@@ -142,6 +142,40 @@ function renderSubNow(force) {
   requestAnimationFrame(loop);
 })();
 
+// ---------- Görünüm (boyut ve konum, bu cihaza özel) ----------
+const SUB_SIZES = [["Küçük", 0.75], ["Normal", 1], ["Büyük", 1.3], ["Çok büyük", 1.65]];
+const SUB_POS = [["Altta", "0%"], ["Biraz yukarıda", "10%"], ["Ortaya yakın", "22%"], ["Üstte", "top"]];
+function readIdx(key, def, max) {
+  let v = def;
+  try { const x = localStorage.getItem(key); if (x !== null && x !== "") v = Number(x); } catch {}
+  return v >= 0 && v <= max ? Math.round(v) : def;
+}
+let subSize = readIdx("sw-sub-size", 1, SUB_SIZES.length - 1);
+let subPos = readIdx("sw-sub-pos", 0, SUB_POS.length - 1);
+function applySubLook() {
+  subLayer.style.setProperty("--subScale", String(SUB_SIZES[subSize][1]));
+  const pos = SUB_POS[subPos][1];
+  subLayer.classList.toggle("top", pos === "top");
+  subLayer.style.setProperty("--subLift", pos === "top" ? "0%" : pos);
+  $("smSizeVal").textContent = SUB_SIZES[subSize][0];
+  $("smPosVal").textContent = SUB_POS[subPos][0];
+  $("smSizeMinus").disabled = subSize === 0;
+  $("smSizePlus").disabled = subSize === SUB_SIZES.length - 1;
+  $("smPosDown").disabled = subPos === 0;
+  $("smPosUp").disabled = subPos === SUB_POS.length - 1;
+}
+function setSubLook(size, pos) {
+  subSize = Math.max(0, Math.min(SUB_SIZES.length - 1, size));
+  subPos = Math.max(0, Math.min(SUB_POS.length - 1, pos));
+  try { localStorage.setItem("sw-sub-size", String(subSize)); localStorage.setItem("sw-sub-pos", String(subPos)); } catch {}
+  applySubLook();
+}
+$("smSizeMinus").addEventListener("click", () => setSubLook(subSize - 1, subPos));
+$("smSizePlus").addEventListener("click", () => setSubLook(subSize + 1, subPos));
+$("smPosDown").addEventListener("click", () => setSubLook(subSize, subPos - 1));
+$("smPosUp").addEventListener("click", () => setSubLook(subSize, subPos + 1));
+applySubLook();
+
 // ---------- Kaydırma ----------
 function fmtOffset(o) {
   if (Math.abs(o) < 0.05) return "0 sn";

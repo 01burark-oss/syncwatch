@@ -111,6 +111,14 @@
           <span><strong>Sesli sohbetten çık</strong></span>
         </button>
       </div>
+      <button id="camBtn" class="iconBtn camBtn" type="button" aria-pressed="false" title="Kameranı aç" aria-label="Kamera">
+        <svg class="camOnI" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6.5" width="12.5" height="11" rx="3"/><path d="M15.5 10.5 21 7.5v9l-5.5-3"/></svg>
+        <svg class="camOffI" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6.5" width="12.5" height="11" rx="3"/><path d="M15.5 10.5 21 7.5v9l-5.5-3"/><path d="M4 4l16 16"/></svg>
+      </button>
+      <button id="listBtn" class="iconBtn listBtn" type="button" title="İzleme listesi" aria-label="İzleme listesi" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7h12M8 12h12M8 17h8"/><path d="M4 7h.01M4 12h.01M4 17h.01"/></svg>
+        <span id="listBadge" class="badge" hidden></span>
+      </button>
       <button id="copyLink" class="ghost" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>
         <span>Davet et</span>
@@ -135,6 +143,13 @@
             <span id="driftText"></span>
             <button id="driftFix" type="button">Eşitle</button>
           </div>
+
+          <div id="roomBar" class="driftBar roomBar" hidden>
+            <span id="roomBarText"></span>
+            <button id="roomBarBtn" type="button" hidden></button>
+          </div>
+
+          <div id="camLayer" class="camLayer"></div>
 
           <button id="pttBtn" class="pttBtn" type="button" hidden aria-label="Konuşmak için basılı tut">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
@@ -202,6 +217,22 @@
                     <button id="smMinus" type="button" aria-label="0,5 sn erken">−0,5</button>
                     <button id="smReset" class="smVal" type="button" title="Sıfırla"><span id="smOffset">0 sn</span></button>
                     <button id="smPlus" type="button" aria-label="0,5 sn geç">+0,5</button>
+                  </div>
+                </div>
+                <div class="smLook">
+                  <strong>Boyut</strong>
+                  <div class="smStep">
+                    <button id="smSizeMinus" type="button" aria-label="Altyazıyı küçült">A−</button>
+                    <span id="smSizeVal" class="smVal">Normal</span>
+                    <button id="smSizePlus" type="button" aria-label="Altyazıyı büyüt">A+</button>
+                  </div>
+                </div>
+                <div class="smLook">
+                  <strong>Konum</strong>
+                  <div class="smStep">
+                    <button id="smPosDown" type="button" aria-label="Altyazıyı aşağı al">↓</button>
+                    <span id="smPosVal" class="smVal">Altta</span>
+                    <button id="smPosUp" type="button" aria-label="Altyazıyı yukarı al">↑</button>
                   </div>
                 </div>
                 <button id="smAuto" class="vmRow" type="button">
@@ -337,6 +368,22 @@
     </form>
   </div>
 
+  <div id="listDlg" class="linkDlg" hidden>
+    <div class="linkDlgCard listCard" role="dialog" aria-label="İzleme listesi">
+      <div class="listHead">
+        <strong>İzleme listesi</strong>
+        <button id="listClose" class="iconBtn" type="button" aria-label="Kapat">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <form id="listForm" class="linkRow" autocomplete="off">
+        <input id="listInput" maxlength="120" placeholder="Film ya da dizi adı" aria-label="Listeye eklenecek film">
+        <button class="primary" type="submit">Ekle</button>
+      </form>
+      <div id="listBody" class="listBody"></div>
+    </div>
+  </div>
+
   <div id="sheet" class="sheet" hidden>
     <div class="sheetBackdrop" data-close></div>
     <div class="sheetPanel" role="dialog" aria-label="Seçenekler">
@@ -377,6 +424,8 @@
   <script src="app.js"></script>
   <script src="transfer.js"></script>
   <script src="voice.js"></script>
+  <script src="cam.js"></script>
+  <script src="list.js"></script>
   <script src="subs.js"></script>
   <script src="player.js"></script>
   <script src="link.js"></script>
