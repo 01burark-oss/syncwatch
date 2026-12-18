@@ -2,8 +2,10 @@
 // dosyayı aynı kaynaktan kendi cihazına indirir, sonra birlikte izlenir.
 //
 // - Android ve Windows uygulamasında indirme uygulamanın içinde yapılır (Rust
-//   tarafı, mobile/src-tauri/torrent). Bitince dosya tarayıcı deposuna (OPFS)
-//   alınır ve diğer indirilen dosyalar gibi açılır.
+//   tarafı, mobile/src-tauri/torrent). Uygulama destekliyorsa film inerken
+//   izlenir: <video> inmekte olan dosyayı uygulamanın özel adresinden
+//   (swstream) okur, indirici oynatılan yere öncelik verir. Desteklemiyorsa
+//   (eski sürüm) indirme bitince dosya tarayıcı deposuna (OPFS) alınıp açılır.
 // - Tarayıcılar torrent ağına bağlanamaz; orada link kullanıcının kendi torrent
 //   programında açılır ve inen dosya "İzlenecek dosyayı seç" ile seçilir.
 //
@@ -17,7 +19,8 @@
 "use strict";
 
 let roomTorrent = null;      // { url, by, file: {name,size} | null }
-let tJob = null;             // uygulamadaki indirme: { url, phase, st, copying, copied, error }
+let tJob = null;             // uygulamadaki indirme: { url, phase, st, copying, copied, error, streaming, noStream }
+let tStreamOk = false;       // uygulama inerken izlemeyi destekliyor mu
 let tNative = null;          // null: bilinmiyor, true/false: uygulamada torrent indirici var mı
 let tPoll = 0;
 const tPeers = new Map();    // üye kimliği -> { name, pct, phase }
@@ -71,6 +74,7 @@ async function probeNative() {
     try {
       const st = await tInvoke("torrent_status");
       tNative = true;
+      probeStream();
       // Sayfa yenilendiyse ama uygulama indirmeyi sürdürüyorsa kaldığı yerden göster.
       if (st && st.phase !== "idle" && !tJob) {
         const url = safeGet("sw-torrent-job");
@@ -86,6 +90,168 @@ async function probeNative() {
   tNative = false;
   renderTorrent();
 }
+
+// ---------- İnerken izleme ----------
+// Android ve Windows'ta uygulamanın özel protokolü bu adresten sunulur.
+const STREAM_BASE = window.SW_STREAM_BASE || "http://swstream.localhost/";
+let tStream = null;          // açık akış: { job, url, name, size, retries, retryTimer }
+
+async function probeStream() {
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4000);
+    const r = await fetch(STREAM_BASE + "ping", { cache: "no-store", signal: ctrl.signal });
+    clearTimeout(timer);
+    tStreamOk = r.ok && (await r.text()).trim() === "ok";
+  } catch { tStreamOk = false; }
+  if (!tStreamOk && typeof diag === "function" && tNative) diag("torrent: inerken izleme yok (uygulama eski ya da adres engelli)");
+}
+
+// Akış videosunu kapatıp boş video ekranına dön.
+function closeStreamView() {
+  const s = tStream;
+  if (!s) return;
+  tStream = null;
+  clearTimeout(s.retryTimer);
+  clearTimeout(s.openTimer);
+  video.removeEventListener("error", s.onError);
+  if (s.offMeta) s.offMeta();
+  if (typeof linkMode === "undefined" || linkMode !== "stream") return; // başka bir şey açılmış
+  leaveLinkMode();
+  try { video.pause(); } catch {}
+  video.removeAttribute("src");
+  video.load();
+  fileLoaded = false;
+  myFile = null;
+  send({ type: "file", file: null });
+  $("videoWrap").classList.add("empty");
+  $("placeholder").hidden = false;
+  $("fileBar").hidden = true;
+  $("readyOverlay").hidden = true;
+  if (typeof renderOffer === "function") { renderOffer(); renderUploadUi(); }
+  checkFiles();
+}
+
+// İnmekte olan dosyayı oynatıcıda aç. Açılamazsa eski yola (bitince aç) dönülür.
+function openStream(job) {
+  const info = job.st.file;
+  if (tStream) closeStreamView();
+  // Önceki kaynağı bırak (yerel dosya ya da link).
+  if (myFileObj && typeof savePos === "function") savePos(myFileObj, video.currentTime);
+  leaveLinkMode();
+  myFileObj = null;
+  fileLoaded = false;
+  unlocked = false;
+  try { video.pause(); } catch {}
+  if (video.src && video.src.startsWith("blob:")) URL.revokeObjectURL(video.src);
+
+  const s = tStream = { job, name: info.name, size: info.size, retries: 0, retryTimer: 0, openTimer: 0, opened: false };
+  const src = () => `${STREAM_BASE}v?n=${Date.now()}`;
+  job.streaming = true;
+  linkInfo = { kind: "stream", url: "", name: info.name };
+  linkMode = "stream";
+  pWrap.classList.add("linkMode");
+  $("videoWrap").classList.remove("empty");
+  $("placeholder").hidden = true;
+  $("fileBar").hidden = false;
+  $("fileName").textContent = info.name;
+  $("fileName").title = info.name;
+  if (typeof catalogMatch === "function") catalogMatch(info.name);
+
+  const giveUp = (why) => {
+    if (tStream !== s) return;
+    diag(`torrent akış açılamadı: ${why}`);
+    job.streaming = false;
+    job.noStream = true;
+    closeStreamView();
+    toast("İnerken izleme bu dosyada açılamadı; indirme bitince açılacak");
+    renderTorrent();
+  };
+  const onMeta = () => {
+    if (tStream !== s || !streamStillOurs()) return;
+    clearTimeout(s.openTimer);
+    if (s.opened) {
+      // Hata sonrası yeniden açıldı: kaldığı yere dön (odaya "sardı" gitmesin).
+      if (s.resumeAt > 0) { ourSeek = true; video.currentTime = s.resumeAt; }
+      return;
+    }
+    s.opened = true;
+    if (!video.videoWidth && !video.videoHeight) { giveUp("görüntü yok"); return; }
+    fileLoaded = true;
+    // Boyut 0 gider: bu cihaz dosyayı başkasına gönderemez (henüz tam değil).
+    // Aynı dosya olduğu süreden anlaşılır.
+    myFile = { name: info.name, size: 0, duration: video.duration || 0 };
+    $("cTitle").textContent = info.name;
+    if (typeof renderOffer === "function") { renderOffer(); renderUploadUi(); }
+    send({ type: "file", file: myFile });
+    $("readyOverlay").hidden = false;
+    checkFiles();
+    diag(`torrent akış açıldı ${video.videoWidth}x${video.videoHeight} ${Math.round(video.duration)}sn`);
+    renderTorrent();
+  };
+  s.onError = () => {
+    if (tStream !== s || !streamStillOurs()) return;
+    const e = video.error;
+    // Açılmadan hata: bu dosya inerken oynatılamıyor (ya da adres engelli).
+    if (!s.opened) {
+      if (++s.retries <= 2) { s.retryTimer = setTimeout(() => { if (tStream === s) video.src = src(); }, 1500); return; }
+      giveUp(`hata ${e && e.code} ${e && e.message}`);
+      return;
+    }
+    // Oynarken hata: o kısım zamanında inmedi. Kaldığı yerden yeniden dene.
+    s.retries++;
+    s.resumeAt = video.currentTime || s.resumeAt || 0;
+    diag(`torrent akış koptu (${e && e.code}) ${Math.round(s.resumeAt)}sn deneme=${s.retries}`);
+    clearTimeout(s.retryTimer);
+    s.retryTimer = setTimeout(() => {
+      if (tStream !== s) return;
+      video.src = src();
+      // Oda oynuyorsa senkron döngüsü yeniden başlatır.
+    }, Math.min(8000, 1000 * s.retries));
+  };
+  video.addEventListener("loadedmetadata", onMeta);
+  video.addEventListener("error", s.onError);
+  s.offMeta = () => video.removeEventListener("loadedmetadata", onMeta);
+  // Üst bilgi (ör. sonda duran MP4 dizini) inene kadar bekleyebilir; çok uzarsa vazgeç.
+  s.openTimer = setTimeout(() => giveUp("zaman aşımı"), 120000);
+  video.src = src();
+}
+
+// Kullanıcı başka bir dosya ya da link açtıysa akış artık bizim değil.
+function streamStillOurs() {
+  const s = tStream;
+  if (!s) return false;
+  if (typeof linkMode !== "undefined" && linkMode === "stream" && linkInfo && linkInfo.kind === "stream") return true;
+  tStream = null;
+  clearTimeout(s.retryTimer);
+  clearTimeout(s.openTimer);
+  video.removeEventListener("error", s.onError);
+  if (s.offMeta) s.offMeta();
+  if (s.job) {
+    s.job.streaming = false;
+    s.job.noStream = true;
+    // İndirme bitmişti: yapılacak iş kalmadı. Dosya uygulamada kalır, sonraki indirmede temizlenir.
+    if (s.job.finished && tJob === s.job) {
+      tJob = null;
+      try { localStorage.removeItem("sw-torrent-job"); } catch {}
+      setTimeout(renderTorrent, 0);
+    }
+  }
+  return false;
+}
+
+// İnerken izlenen film bitince: uygulamadaki kopya yer kaplıyor, silinebilsin.
+// Karşı taraf bir an önce bitirirse oda durur ve bizde "ended" hiç gelmez;
+// bu yüzden sona çok yakın durmak da bitmiş sayılır.
+function streamEnded() {
+  const s = tStream;
+  if (!s || s.endAsked || !streamStillOurs() || !(video.duration > 0) || !isFinite(video.duration)) return;
+  if (!video.ended && video.duration - video.currentTime > 1.5) return;
+  s.endAsked = true;
+  showNotice(`Film bitti. İndirilen video bu cihazda ${fmtSize(s.size)} yer kaplıyor.`, { label: "Sil, yer aç", onClick: () => { stopJob(true); toast("Video silindi"); } });
+}
+video.addEventListener("ended", streamEnded);
+video.addEventListener("pause", streamEnded);
 
 const T_ERRORS = {
   meta_timeout: "Torrent bilgisi alınamadı. Kaynakta kimse (seed) olmayabilir; biraz sonra tekrar dene.",
@@ -184,9 +350,15 @@ async function pollTorrent() {
   } else if (st.phase === "downloading") {
     if (st.file && roomTorrent && !roomTorrent.file) send({ type: "torrentFile", name: st.file.name, size: st.file.size });
     sendProgress(st.total_bytes ? (st.done_bytes / st.total_bytes) * 100 : 0, "downloading");
+    // İlk veriler gelince filmi inerken aç.
+    if (job.streaming) streamStillOurs();
+    else if (tStreamOk && !job.noStream && st.file && st.done_bytes > 0) openStream(job);
   } else if (st.phase === "done") {
     clearInterval(tPoll);
-    copyToStore(job);
+    if (job.streaming && streamStillOurs()) {
+      // Film zaten oynuyor: dosya uygulamada kalır, oradan izlenmeye devam eder.
+      if (!job.finished) { job.finished = true; sendProgress(100, "done"); toast("İndirme bitti"); }
+    } else copyToStore(job);
   }
   bgTorrent();
   renderTorrent();
@@ -254,6 +426,7 @@ async function copyToStore(job) {
 
 function stopJob(deleteFiles) {
   clearInterval(tPoll);
+  closeStreamView();
   if (tJob) {
     tJob = null;
     try { localStorage.removeItem("sw-torrent-job"); } catch {}
@@ -271,7 +444,7 @@ function bgTorrent() {
   if (!bg) return;
   try {
     const st = tJob && tJob.st;
-    const active = tJob && ["meta", "downloading", "done"].includes(tJob.phase);
+    const active = tJob && !tJob.finished && ["meta", "downloading", "done"].includes(tJob.phase);
     if (!active) { if (tBgOn) { tBgOn = false; bg.stop(); } return; }
     const pct = st && st.total_bytes ? Math.floor((st.done_bytes / st.total_bytes) * 100) : 0;
     const title = `İndiriliyor: ${torrentTitle() || "torrent"}`;
@@ -304,7 +477,7 @@ function renderTorrent() {
   const job = tJob;
   const mini = $("tMini");
   // Video açıkken süren indirme videonun altında görünür.
-  const showMini = !!job && $("placeholder").hidden;
+  const showMini = !!job && !job.finished && $("placeholder").hidden;
   mini.hidden = !showMini;
   if (!rt && !job) { box.hidden = true; $("placeholder").classList.remove("tBusy"); return; }
   box.hidden = false;
@@ -387,13 +560,15 @@ function renderTorrent() {
   } else if (rt && tNative && !job) note = desktopApp
     ? "Herkes kendi cihazına indirir; indirme bitince film kendiliğinden açılır."
     : "Herkes kendi cihazına indirir. İndirirken mobil veri kullanıyorsan kotana dikkat et.";
-  else if (job && job.phase === "downloading") note = "Uygulamayı kapatma; indirme bitince video kendiliğinden açılır.";
+  else if (job && job.phase === "downloading") note = tStreamOk && !job.noStream
+    ? "Uygulamayı kapatma; ilk kısım inince film açılır ve inerken izlenir."
+    : "Uygulamayı kapatma; indirme bitince video kendiliğinden açılır.";
   $("tNote").textContent = note;
   $("tNote").hidden = !note;
 
   if (showMini) {
     $("tMiniFill").style.width = pct.toFixed(1) + "%";
-    $("tMiniText").textContent = `“${title || "torrent"}” ${line || "hazırlanıyor…"}`;
+    $("tMiniText").textContent = job.streaming ? `İnerken izleniyor · ${line || "hazırlanıyor…"}` : `“${title || "torrent"}” ${line || "hazırlanıyor…"}`;
   }
 }
 

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use base64::Engine as _;
-use syncwatch_torrent::{Engine, Source, Status, Want};
+use syncwatch_torrent::{Engine, Source, Status, StreamError, Want};
 use tauri::{AppHandle, Manager, State, Url};
 use tauri_plugin_deep_link::DeepLinkExt;
 
@@ -86,6 +86,80 @@ async fn torrent_read(engine: Torrent<'_>, offset: u64, len: usize) -> Result<St
     .map_err(|e| e.to_string())?
 }
 
+// ---------- İnerken izleme ----------
+// Sayfadaki <video>, inmekte olan dosyayı bu özel protokolden okur:
+// Android ve Windows'ta http://swstream.localhost/v . Her yanıt dosyanın en
+// fazla 1 MB'lık bir parçasıdır (Range); oynatıcı devamını kendisi ister.
+// İstenen kısım henüz inmediyse bir süre beklenir, indirici de oraya öncelik verir.
+const STREAM_CHUNK: usize = 1024 * 1024;
+const STREAM_WAIT: std::time::Duration = std::time::Duration::from_secs(25);
+
+fn stream_mime(name: &str) -> &'static str {
+    match name.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mkv" => "video/x-matroska",
+        "mov" => "video/quicktime",
+        "ts" | "m2ts" => "video/mp2t",
+        "avi" => "video/x-msvideo",
+        _ => "application/octet-stream",
+    }
+}
+
+/// "bytes=A-B" ya da "bytes=A-" başlığından (başlangıç, istenen bitiş) çıkarır.
+fn parse_range(v: Option<&str>) -> Option<(u64, Option<u64>)> {
+    let Some(v) = v else { return Some((0, None)) };
+    let v = v.trim().strip_prefix("bytes=")?;
+    let (a, b) = v.split(',').next()?.trim().split_once('-')?;
+    let start = a.trim().parse().ok()?;
+    let end = match b.trim() {
+        "" => None,
+        e => Some(e.parse().ok()?),
+    };
+    Some((start, end))
+}
+
+async fn stream_response(engine: Arc<Engine>, request: tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
+    use tauri::http::{header, Response, StatusCode};
+    let base = || {
+        Response::builder()
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, format!("https://{SITE_HOST}"))
+            .header(header::CACHE_CONTROL, "no-store")
+    };
+    let plain = |code: StatusCode, text: &str| base().status(code).header(header::CONTENT_TYPE, "text/plain").body(text.as_bytes().to_vec()).unwrap();
+    // Sayfa, uygulamanın inerken izlemeyi desteklediğini buradan anlar.
+    if request.uri().path() == "/ping" {
+        return plain(StatusCode::OK, "ok");
+    }
+    let range = request.headers().get(header::RANGE).and_then(|v| v.to_str().ok());
+    let Some((start, end)) = parse_range(range) else {
+        return plain(StatusCode::BAD_REQUEST, "range");
+    };
+    let want = end
+        .map(|e| e.saturating_sub(start).saturating_add(1))
+        .unwrap_or(u64::MAX)
+        .min(STREAM_CHUNK as u64) as usize;
+    match engine.stream_read(start, want, STREAM_WAIT).await {
+        Ok(c) if !c.data.is_empty() => base()
+            .status(StatusCode::PARTIAL_CONTENT)
+            .header(header::CONTENT_TYPE, stream_mime(&c.name))
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(header::CONTENT_RANGE, format!("bytes {}-{}/{}", c.start, c.start + c.data.len() as u64 - 1, c.total))
+            .header(header::CONTENT_LENGTH, c.data.len())
+            .body(c.data)
+            .unwrap(),
+        Ok(_) => plain(StatusCode::SERVICE_UNAVAILABLE, "empty"),
+        Err(StreamError::OutOfRange(total)) => base()
+            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+            .header(header::CONTENT_RANGE, format!("bytes */{total}"))
+            .body(Vec::new())
+            .unwrap(),
+        Err(StreamError::NotReady) => plain(StatusCode::NOT_FOUND, "not ready"),
+        Err(StreamError::Timeout) => plain(StatusCode::SERVICE_UNAVAILABLE, "timeout"),
+        Err(StreamError::Failed(e)) => plain(StatusCode::INTERNAL_SERVER_ERROR, &e),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -99,6 +173,12 @@ pub fn run() {
     }));
     builder
         .plugin(tauri_plugin_deep_link::init())
+        .register_asynchronous_uri_scheme_protocol("swstream", |ctx, request, responder| {
+            let engine = ctx.app_handle().state::<Arc<Engine>>().inner().clone();
+            tauri::async_runtime::spawn(async move {
+                responder.respond(stream_response(engine, request).await);
+            });
+        })
         .invoke_handler(tauri::generate_handler![
             torrent_start,
             torrent_choose,

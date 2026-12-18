@@ -12,7 +12,7 @@
 //   fileLoaded, unlocked, members, myId, myName, fmtTime, safeGet, safeSet
 "use strict";
 
-let linkMode = null;   // null | "direct" | "hls" | "youtube"
+let linkMode = null;   // null | "direct" | "hls" | "youtube" | "stream" (torrent inerken, bkz. torrent.js)
 let linkInfo = null;   // { kind, url, id?, name }
 let roomLink = null;   // odadaki link { url, by }
 let hls = null;

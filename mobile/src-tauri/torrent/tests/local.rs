@@ -4,7 +4,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use librqbit::{CreateTorrentOptions, ListenerOptions, Session, SessionOptions};
-use syncwatch_torrent::{Engine, Phase, Source, Want};
+use syncwatch_torrent::{Engine, Phase, Source, StreamError, Want};
 
 fn write(p: &Path, len: usize, seed: u8) -> Vec<u8> {
     let mut x = seed as u32 + 1;
@@ -102,6 +102,38 @@ async fn downloads_only_the_chosen_video() {
     wait(&e2, Phase::Done).await;
     assert_eq!(e2.read(0, 16).unwrap(), &ep2[..16]);
 
+    // 2b) İnerken izleme: indirme yavaşken dosyanın ortasından ve sonundan
+    // okunur; istenen yer öncelikle iner ve doğru baytlar gelir.
+    let out3 = tmp("out3");
+    let e3 = Engine::with_options(out3.clone(), false, vec![peer]);
+    e3.set_download_limit(Some(400_000));
+    assert!(matches!(e3.stream_read(0, 1000, Duration::from_millis(100)).await, Err(StreamError::NotReady)));
+    e3.start(Source::Bytes(bytes.clone()), Some(Want { name: "bolum2.mkv".into(), size: ep2.len() as u64 })).await;
+    wait(&e3, Phase::Downloading).await;
+    let tail_at = ep2.len() as u64 - 50_000;
+    let tail = e3.stream_read(tail_at, 100_000, Duration::from_secs(30)).await.ok().expect("son kısım");
+    assert_eq!(tail.total, ep2.len() as u64);
+    assert_eq!(tail.start, tail_at);
+    assert!(!tail.data.is_empty() && tail.data[..] == ep2[tail_at as usize..tail_at as usize + tail.data.len()]);
+    let st = e3.status();
+    assert_eq!(st.phase, Phase::Downloading, "sonu okurken indirme sürüyor olmalı: {st:?}");
+    assert!(st.done_bytes < st.total_bytes);
+    // Baştan sırayla oku (oynatıcının yaptığı gibi), indirme sürerken.
+    let mut got = Vec::new();
+    while got.len() < ep2.len() {
+        let c = e3.stream_read(got.len() as u64, 300_000, Duration::from_secs(30)).await.ok().expect("parça");
+        assert_eq!(c.start, got.len() as u64);
+        assert!(!c.data.is_empty());
+        got.extend(c.data);
+    }
+    assert!(got == ep2, "inerken okunan dosya kaynakla aynı olmalı");
+    assert!(matches!(e3.stream_read(ep2.len() as u64, 10, Duration::from_secs(1)).await, Err(StreamError::OutOfRange(_))));
+    wait(&e3, Phase::Done).await;
+    // Bittikten sonra da aynı yoldan okunur.
+    let c = e3.stream_read(1000, 5000, Duration::from_secs(1)).await.ok().expect("bitince");
+    assert_eq!(c.data[..], ep2[1000..6000]);
+    e3.cancel(true).await;
+
     // 3) Vazgeç: dosyalar silinir.
     e2.cancel(true).await;
     assert_eq!(e2.status().phase, Phase::Idle);
@@ -116,5 +148,5 @@ async fn downloads_only_the_chosen_video() {
     assert_eq!(e2.status().error.as_deref(), Some("bad_link"));
 
     seed.stop().await;
-    for d in [src, out, out2] { let _ = std::fs::remove_dir_all(d); }
+    for d in [src, out, out2, out3] { let _ = std::fs::remove_dir_all(d); }
 }
