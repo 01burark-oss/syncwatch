@@ -35,6 +35,7 @@ const LANES = IS_ANDROID ? 3 : 4;
 const P2P_SEG = 4 * 1024 * 1024;
 const CLOUD_SEG = 4 * 1024 * 1024;
 const UP_LANES = 4;
+const SIDE_LANE = 9; // inerken izlemede sıra dışı aralıklar için ayrı şerit
 
 // ---------- Ortak ----------
 const peers = new Map(); // peerId -> { pc, role, ... }
@@ -97,6 +98,7 @@ function segPlan(dl, offset, segSize, ahead) {
   const size = dl.file.size;
   const segs = new Map(); // başlangıç -> { a, b, got, parts }
   const queue = [];       // şeridi düşen, başka şeride verilecek parçalar
+  const sideQueue = [];   // sıra dışı istenen küçük aralıklar (inerken izleme)
   let next = offset;      // henüz kimseye verilmemiş ilk bayt
   let head = offset;      // diske yazılmış son konum
   let headA = offset;     // head'in içinde olduğu parçanın başı
@@ -122,7 +124,19 @@ function segPlan(dl, offset, segSize, ahead) {
       segs.set(seg.a, seg);
       return seg;
     },
+    // Sıra dışı küçük bir aralık (ör. MP4 dizini dosyanın sonunda): diske
+    // yazılmaz, belleğe toplanıp isteyene verilir. Yalnızca yan şerit alır.
+    side(a, b) {
+      return new Promise((res) => { sideQueue.push({ a, b, got: 0, parts: [], isSide: true, done: res }); wake(); });
+    },
+    takeSide: () => sideQueue.shift() || null,
     push(seg, buf) {
+      if (seg.isSide) {
+        seg.parts.push(buf);
+        seg.got += buf.byteLength;
+        if (seg.got >= seg.b - seg.a && seg.done) { const f = seg.done; seg.done = null; f(new Blob(seg.parts)); }
+        return;
+      }
       const before = head;
       seg.parts.push(buf);
       seg.got += buf.byteLength;
@@ -132,6 +146,7 @@ function segPlan(dl, offset, segSize, ahead) {
     },
     // Parça yarım kaldı: gelen kısmı korunur, kalanını başka şerit ister.
     requeue(seg) {
+      if (seg.isSide) { if (seg.done && !sideQueue.includes(seg)) { sideQueue.push(seg); wake(); } return; }
       if (queue.includes(seg)) return;
       queue.push(seg);
       queue.sort((x, y) => x.a - y.a);
@@ -540,6 +555,7 @@ async function startDownload(m, resume) {
     peerId: m.id, peerName: m.name, file: fileInfo, received: offset, sink,
     lastBytes: offset, lastT: performance.now(), speed: 0, state: "connecting",
   };
+  if (typeof dlStreamAdopt === "function") dlStreamAdopt(download);
   renderDownload();
 
   closePeer(m.id);
@@ -556,7 +572,7 @@ async function openLane(dl, lane, offset) {
   const pc = newPc(peerId, lane, dl.sid);
   const ch = pc.createDataChannel("file", { ordered: true });
   ch.binaryType = "arraybuffer";
-  const p = { pc, channel: ch, role: "recv", sid: dl.sid, lane, seg: null, lastData: performance.now() };
+  const p = { pc, channel: ch, role: "recv", sid: dl.sid, lane, seg: null, lastData: performance.now(), sideOnly: lane === SIDE_LANE };
   peers.set(key, p);
   const live = () => download === dl && peers.get(key) === p;
   const noLink = "Doğrudan bağlantı kurulamadı. İkinizden biri başka bir ağa (ör. telefonun interneti) geçip tekrar deneyebilir.";
@@ -612,7 +628,7 @@ async function openLane(dl, lane, offset) {
 // Boştaki şeride sıradaki parçayı iste.
 function laneNext(dl, p) {
   if (!dl.plan || p.seg || p.channel.readyState !== "open") return;
-  const seg = dl.plan.take();
+  const seg = p.sideOnly ? dl.plan.takeSide() : dl.plan.take();
   if (!seg) {
     if (p.waiting) return;
     p.waiting = true;
@@ -634,7 +650,8 @@ function laneLost(dl, p, key, reason) {
   if (dl.state === "done" || dl.state === "saving" || dl.state === "failed") return;
   closeLane(key);
   if (dl.plan && p.seg) { dl.plan.requeue(p.seg); p.seg = null; }
-  const rest = peerLanes(dl.peerId, "recv").length;
+  if (p.sideOnly) return;
+  const rest = peerLanes(dl.peerId, "recv").filter((x) => !x.sideOnly).length;
   if (!dl.plan || !rest || (!p.lane && dl.state === "connecting")) { failDownload(reason); return; }
   diag(`şerit ${p.lane} düştü, kalan=${rest}`);
 }
@@ -677,7 +694,8 @@ async function finishDownload(dl) {
     download = null;
     renderDownload();
     toast("İndirme bitti");
-    loadFile(file);
+    // Film inerken izleniyorsa oynatma kaldığı yerden bu dosyaya geçer.
+    if (!(typeof dlStreamFinish === "function" && dlStreamFinish(dl, file))) loadFile(file);
     if (dl.sink.kind !== "disk") offerSave(file);
   } catch (err) {
     console.warn(err);
@@ -705,6 +723,7 @@ function cancelDownload() {
   if (dl.ctrl) dl.ctrl.abort();
   if (dl.peerId) closePeer(dl.peerId);
   dl.sink.abort().catch(() => {});
+  if (typeof dlStreamClose === "function") dlStreamClose(dl);
   download = null;
   renderDownload();
   renderOffer();
@@ -721,7 +740,7 @@ async function makeSink(fileInfo) {
       suggestedName: fileInfo.name,
       types: ext ? [{ description: "Video", accept: { "video/*": [ext] } }] : undefined,
     });
-    return diskSink(handle);
+    return teeSink(diskSink(handle), fileInfo);
   }
   // Telefon / Android uygulaması: kaydetme penceresi yok. Videoyu belleğe değil
   // tarayıcının kendi depolamasına (OPFS) yaz; büyük dosyada uygulama çökmez,
@@ -745,7 +764,8 @@ async function opfsSink(fileInfo) {
   const handle = await dir.getFileHandle(fname, { create: true });
   if (!handle.createWritable) return null;
   if (navigator.storage.persist) navigator.storage.persist().catch(() => {});
-  const sink = diskSink(handle);
+  // Önce inerken okunabilen depo denenir; olmazsa eski yol (bitince okunur).
+  const sink = (await akisSink("indirilenler", fname, handle)) || diskSink(handle);
   sink.kind = "opfs";
   const finish = sink.finish;
   sink.finish = async () => {
@@ -757,6 +777,137 @@ async function opfsSink(fileInfo) {
     return g;
   };
   return sink;
+}
+
+// ---------- İnerken okunabilen depo (akis-depo.js işçisi) ----------
+let akisW = null;
+let akisSeq = 0;
+let akisOwner = null;        // işçideki açık dosyayı kullanan sink
+const akisWaiters = new Map();
+function akisCall(op, args) {
+  if (!akisW) {
+    akisW = new Worker("akis-depo.js");
+    akisW.onmessage = (e) => {
+      const m = e.data;
+      if (m.writeError) { if (akisOwner) akisOwner.onWriteError(m.writeError); return; }
+      const w = akisWaiters.get(m.id);
+      if (!w) return;
+      akisWaiters.delete(m.id);
+      if (m.error) { const err = new Error(m.error.message); err.name = m.error.name; w.rej(err); } else w.res(m);
+    };
+    akisW.onerror = () => {
+      const err = new Error("depo işçisi çalışmadı");
+      for (const w of akisWaiters.values()) w.rej(err);
+      akisWaiters.clear();
+      akisW = null;
+    };
+  }
+  const id = ++akisSeq;
+  return new Promise((res, rej) => {
+    akisWaiters.set(id, { res, rej });
+    akisW.postMessage({ id, op, ...args });
+  });
+}
+
+// OPFS'te yerinde yazan sink: yazılan kısım indirme sürerken read() ile okunur.
+// handle verilirse finish() o dosyayı döndürür (telefon); verilmezse bu yalnızca
+// geçici bir kopyadır (masaüstünde teeSink). Açılamazsa null.
+async function akisSink(dirName, name, handle, only) {
+  if (typeof Worker === "undefined" || !navigator.storage || !navigator.storage.getDirectory) return null;
+  let written = 0;
+  let open = false;
+  const sink = {
+    kind: "disk",
+    readable: true,
+    async reopen(max) {
+      sink.failed = null;
+      if (open && max == null) written = (await akisCall("flush")).size;
+      else {
+        akisOwner = sink;
+        written = (await akisCall("open", { dir: dirName, name, only: !!only, max })).size;
+        open = true;
+      }
+      return written;
+    },
+    write(buf) {
+      if (!open || sink.failed) return;
+      akisW.postMessage({ op: "write", buf });
+      written += buf.byteLength;
+    },
+    onWriteError(err) {
+      if (sink.failed) return;
+      sink.failed = err;
+      diag(`depoya yazma hatası ${err.name}: ${err.message} yazılan=${written}`);
+      if (sink.onFail) sink.onFail(err);
+      else if (download && download.sink === sink) {
+        failDownload(err.name === "QuotaExceededError"
+          ? "Cihazda yer kalmadı. Biraz yer açıp tekrar dene, kaldığı yerden devam eder."
+          : "Dosya cihaza yazılamadı.");
+      }
+    },
+    available() { return open && !sink.failed ? written : 0; },
+    async read(a, len) { return (await akisCall("read", { a, len })).buf; },
+    async flush() { if (open) await akisCall("flush"); },
+    // Durunca dosya açık kalır: inen kısım izlenmeye devam edebilsin.
+    async pause() { if (open) await akisCall("flush").catch(() => {}); },
+    async finish() {
+      await akisCall("close");
+      open = false;
+      if (akisOwner === sink) akisOwner = null;
+      if (sink.failed) throw sink.failed;
+      const f = await handle.getFile();
+      f._handle = handle;
+      f._src = "indirme";
+      return f;
+    },
+    async abort() {
+      if (!open) return;
+      open = false;
+      if (akisOwner === sink) akisOwner = null;
+      await akisCall("close").catch(() => {});
+    },
+    async remove() {
+      open = false;
+      if (akisOwner === sink) akisOwner = null;
+      await akisCall("remove", { dir: dirName, name }).catch(() => {});
+    },
+  };
+  try {
+    await sink.reopen();
+    // İlk açılışta dosya kapatılır; indirme başlarken reopen yeniden açar.
+    return sink;
+  } catch (err) {
+    diag(`okunabilir depo yok: ${err && err.name}: ${err && err.message}`);
+    return null;
+  }
+}
+
+// Masaüstünde dosya kullanıcının seçtiği yere yazılır ve bitene kadar oradan
+// okunamaz. İnerken izlenebilsin diye inen veri tarayıcı deposundaki geçici
+// bir kopyaya da yazılır; indirme bitince kopya silinir.
+async function teeSink(disk, fileInfo) {
+  let cache = null;
+  try {
+    cache = await akisSink("akis", `${fileInfo.size}-${fileInfo.name.replace(/[\\/:*?"<>|]/g, "_")}`, null, true);
+  } catch {}
+  if (!cache) return disk;
+  const drop = () => { const c = cache; cache = null; disk.readable = false; if (c) c.remove(); };
+  cache.onFail = drop; // kopyaya yer kalmadıysa indirme sürer, yalnızca inerken izleme kapanır
+  const reopen = disk.reopen.bind(disk), write = disk.write.bind(disk), abort = disk.abort.bind(disk);
+  disk.readable = true;
+  disk.reopen = async () => {
+    const off = await reopen();
+    if (cache) {
+      try { if ((await cache.reopen(off)) !== off) drop(); } catch { drop(); }
+    }
+    return off;
+  };
+  disk.write = (buf) => { write(buf); if (cache) cache.write(buf); };
+  disk.available = () => (cache ? cache.available() : 0);
+  disk.read = (a, len) => cache.read(a, len);
+  disk.abort = async () => { drop(); await abort(); };
+  disk.dropCache = drop;
+  return disk;
 }
 
 function diskSink(handle) {
@@ -909,7 +1060,14 @@ function renderDlMini(dl) {
   if (dl.state === "connecting") t = `“${dl.file.name}” için bağlanılıyor…`;
   else if (dl.state === "saving") t = "Kaydediliyor…";
   else if (dl.state === "failed") t = `${dl.error} (%${Math.floor(pct)} indi)`;
-  else if (dl.speed > 0) t += ` · ${fmtDuration((dl.file.size - dl.received) / dl.speed)} kaldı`;
+  else {
+    if (dl.speed > 0) t += ` · ${fmtDuration((dl.file.size - dl.received) / dl.speed)} kaldı`;
+    // İnerken izleniyorsa: takılmadan izlemek için ne kadar kaldığı.
+    if (dl.streaming) {
+      const hint = typeof bufHint === "function" ? bufHint() : "";
+      t = `İnerken izleniyor · ${hint ? hint + " · " : ""}%${Math.floor(pct)}` + (dl.speed > 0 ? ` · ${fmtDuration((dl.file.size - dl.received) / dl.speed)} kaldı` : "");
+    }
+  }
   $("dlMiniText").textContent = t;
   $("dlMiniText").title = t;
   $("dlMiniCancel").textContent = dl.state === "failed" ? "Devam et" : "Vazgeç";
@@ -1258,10 +1416,11 @@ async function startCloudDownload(sh, resume) {
     lastBytes: offset, lastT: performance.now(), speed: 0, state: "connecting",
   };
   download = dl;
+  if (typeof dlStreamAdopt === "function") dlStreamAdopt(dl);
   renderDownload();
 
   try {
-    const url = "/api/files/" + sh.key.split("/").map(encodeURIComponent).join("/");
+    const url = dl.url = "/api/files/" + sh.key.split("/").map(encodeURIComponent).join("/");
     // Dosya aynı anda birkaç Range isteğiyle iner; parçalar sırayla yazılır.
     const plan = dl.plan = planFor(dl, offset, CLOUD_SEG);
     let n = 0;

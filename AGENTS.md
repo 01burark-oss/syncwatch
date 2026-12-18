@@ -39,8 +39,10 @@ Proje sahibi Türkçe yazar. Arayüz metinleri, kod yorumları, commit ve PR ba�
 - `player.js`, `subs.js`: oynatıcı düğmeleri, altyazı.
 - `list.js`, `catalog.js`, `home.js`, `ai.js`: izleme listesi, katalog, ana sayfa, yapay zekâ önerisi.
 - `endask.js`: film bitince uygulamanın indirdiği kopyanın silinip silinmeyeceğini sorar (kullanıcının kendi seçtiği dosyaya dokunmaz).
+- `buffer.js`: takılmadan izleme eşiği. Film inerken izleniyorsa (torrent ya da odadan indirme) ölçülen ortalama hız, dosya boyutu ve film süresine göre "şimdi başlarsak sonuna kadar yeter mi" hesabını yapar; yetmiyorsa `app.js` içindeki takılma döngüsü odayı bekletir ve tahmini süreyi gösterir.
+- `dlstream.js`, `akis-depo.js`: odadaki dosya (buluttan ya da karşı cihazdan) inerken izleme. İnen veri OPFS'e okunabilir biçimde yazılır (`akis-depo.js` işçisi, `transfer.js` içinde `akisSink`; masaüstünde seçilen dosyanın yanında geçici kopya, `teeSink`). Video `/akis/v` adresinden okur; `sw.js` her isteği sayfaya sorar. İndirme bitince oynatma kaldığı yerden asıl dosyaya geçer. Service worker sayfayı yönetmiyorsa ya da video açılamazsa eski yol: bitince açılır.
 - `link.js`, `torrent.js`: link ve torrent kaynağı. `friends.js`: arkadaşlar ve bildirim aboneliği.
-- `sw.js`: service worker. Bilerek önbellekleme yapmaz, yalnızca bildirim ve ana ekrana ekleme içindir.
+- `sw.js`: service worker. Bilerek önbellekleme yapmaz; bildirim, ana ekrana ekleme ve inerken izlemenin `/akis/` adresi içindir.
 - `indir/syncwatch.apk` ve `indir/syncwatch-kurulum.exe`: CI'ın işlediği Android APK'sı ve Windows kurulum dosyası. Elle değiştirme.
 
 ### mobile/
