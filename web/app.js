@@ -1474,7 +1474,8 @@ $("fsBtn").addEventListener("click", async () => {
   if (immersive) {
     if (fsElement()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
     pseudoFs = false;
-    if (landscapeMq.matches) toast("Telefonu dik çevirince normal görünüme döner");
+    if (autoRot === "on") autoRotateOff("off"); // kendiliğinden çevrilen ekranı bırak
+    else if (landscapeMq.matches) toast("Telefonu dik çevirince normal görünüme döner");
     updateImmersive();
     return;
   }
@@ -1497,3 +1498,82 @@ video.addEventListener("loadedmetadata", updateImmersive);
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && pseudoFs) { pseudoFs = false; updateImmersive(); }
 });
+
+// ---------- Yatay videoda ekranı kendiliğinden çevir ----------
+// Telefonda video oynamaya başlayınca, video dikey değilse ekran yan döner.
+// Video bitince ya da kapanınca telefon eski haline (kendi döndürme ayarına) döner.
+// Uygulamada köprü (SyncWatchScreen) ekranı çevirir; tarayıcıda tam ekran + yön kilidi denenir.
+const screenBridge = window.SyncWatchScreen || null;
+const phoneMq = matchMedia("(pointer: coarse) and (hover: none)");
+let autoRot = "idle"; // idle | on | off (kullanıcı kendi kapattı; yeni videoya kadar tekrar çevirme)
+let autoRotFs = false; // tam ekranı biz açtık
+let autoRotRetry = null;
+
+function wantsAutoRotate() {
+  if (autoRot !== "idle" || !phoneMq.matches) return false;
+  if ($("videoWrap").classList.contains("empty")) return false;
+  return video.videoWidth > 0 && video.videoWidth > video.videoHeight;
+}
+
+async function autoRotateOn() {
+  if (!wantsAutoRotate()) return;
+  if (screenBridge) {
+    autoRot = "on";
+    try { screenBridge.landscape(); } catch {}
+    return;
+  }
+  // Tarayıcı: yön yalnızca tam ekranda kilitlenebiliyor; iPhone'da hiç yok.
+  if (!(screen.orientation && screen.orientation.lock)) return;
+  if (innerWidth > innerHeight) return; // zaten yan tutuluyor
+  const wrapEl = $("videoWrap");
+  const req = wrapEl.requestFullscreen || wrapEl.webkitRequestFullscreen;
+  if (!req) return;
+  try {
+    if (fsElement() !== wrapEl) { await req.call(wrapEl); autoRotFs = true; }
+    await screen.orientation.lock("landscape");
+    autoRot = "on";
+    updateImmersive();
+  } catch {
+    // Tam ekran dokunuş ister; video karşıdan başlatıldıysa ilk dokunuşta bir kez daha dene.
+    if (autoRotFs && autoRot !== "on") {
+      // Tam ekran açıldı ama yön kilitlenemedi: tam ekranda kalsın, kullanıcı kendi çevirir.
+      autoRot = "on";
+      updateImmersive();
+      return;
+    }
+    if (!autoRotRetry) {
+      autoRotRetry = () => { autoRotRetry = null; if (!video.paused) autoRotateOn(); };
+      wrapEl.addEventListener("click", autoRotRetry, { once: true });
+    }
+  }
+}
+
+function autoRotateOff(next) {
+  if (autoRotRetry) { $("videoWrap").removeEventListener("click", autoRotRetry); autoRotRetry = null; }
+  const was = autoRot;
+  autoRot = next;
+  if (was !== "on") return;
+  if (screenBridge) { try { screenBridge.auto(); } catch {} return; }
+  if (screen.orientation && screen.orientation.unlock) { try { screen.orientation.unlock(); } catch {} }
+  if (autoRotFs && fsElement()) { try { (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch {} }
+  autoRotFs = false;
+}
+
+video.addEventListener("play", autoRotateOn);
+video.addEventListener("playing", autoRotateOn);
+video.addEventListener("ended", () => autoRotateOff("idle"));
+video.addEventListener("loadedmetadata", () => {
+  // Yeni video: dikeyse ekranı geri bırak, yataysa oynamaya başlayınca yeniden çevrilir.
+  if (autoRot === "on" && !(video.videoWidth > video.videoHeight)) autoRotateOff("idle");
+  else if (autoRot === "off") autoRot = "idle";
+});
+// Video kapatılınca (odadan çıkış, dosyayı kaldırma, bağlantı modu bitişi) ekran normale döner.
+new MutationObserver(() => {
+  if ($("videoWrap").classList.contains("empty")) autoRotateOff("idle");
+}).observe($("videoWrap"), { attributes: true, attributeFilter: ["class"] });
+// Tarayıcıda kullanıcı tam ekrandan kendi çıktıysa bu video için bir daha zorlama.
+function autoRotFsCheck() {
+  if (autoRot === "on" && !screenBridge && !fsElement()) { autoRotFs = false; autoRotateOff("off"); }
+}
+document.addEventListener("fullscreenchange", autoRotFsCheck);
+document.addEventListener("webkitfullscreenchange", autoRotFsCheck);
