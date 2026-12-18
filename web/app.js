@@ -241,8 +241,20 @@ $("leaveBtn").addEventListener("click", () => {
 const nativeApp = / SyncWatchApp/.test(navigator.userAgent);
 if (nativeApp) document.documentElement.classList.add("nativeApp");
 
-// Android tarayıcısında uygulamayı indirme bağlantısını göster.
+// Windows uygulamasının içinde mi? (Aynı kabuk masaüstünde tarayıcı kimliğine ek koymaz;
+// uygulamanın sayfaya verdiği köprüden anlaşılır.)
+const desktopApp = !nativeApp && !!window.__TAURI_INTERNALS__;
+if (desktopApp) document.documentElement.classList.add("desktopApp");
+
+// Android ve Windows tarayıcısında uygulamayı indirme bağlantısını göster.
+const WIN_APP_URL = "/indir/syncwatch-kurulum.exe";
+const onWindows = /Windows NT/i.test(navigator.userAgent);
 if (!nativeApp && /Android/i.test(navigator.userAgent)) $("getApp").hidden = false;
+else if (!desktopApp && onWindows) {
+  $("getApp").href = WIN_APP_URL;
+  $("getApp").textContent = "Windows uygulamasını indir";
+  $("getApp").hidden = false;
+}
 
 function safeGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
 function safeSet(k, v) { try { localStorage.setItem(k, v); } catch {} }

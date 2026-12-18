@@ -1,9 +1,9 @@
 // Torrent kaynağı: odaya bir magnet ya da .torrent linki eklenir, iki taraf da
 // dosyayı aynı kaynaktan kendi cihazına indirir, sonra birlikte izlenir.
 //
-// - Android uygulamasında indirme uygulamanın içinde yapılır (Rust tarafı,
-//   mobile/src-tauri/torrent). Bitince dosya tarayıcı deposuna (OPFS) alınır ve
-//   diğer indirilen dosyalar gibi açılır.
+// - Android ve Windows uygulamasında indirme uygulamanın içinde yapılır (Rust
+//   tarafı, mobile/src-tauri/torrent). Bitince dosya tarayıcı deposuna (OPFS)
+//   alınır ve diğer indirilen dosyalar gibi açılır.
 // - Tarayıcılar torrent ağına bağlanamaz; orada link kullanıcının kendi torrent
 //   programında açılır ve inen dosya "İzlenecek dosyayı seç" ile seçilir.
 //
@@ -13,7 +13,7 @@
 //
 // app.js / transfer.js'teki genel değişken ve fonksiyonları kullanır:
 //   $, send, toast, showNotice, members, myId, myName, myFile, fileLoaded,
-//   nativeApp, loadFile, opfsSink, opfsCopy, fmtSize, fmtDuration, diag
+//   nativeApp, desktopApp, WIN_APP_URL, onWindows, loadFile, opfsSink, opfsCopy, fmtSize, fmtDuration, diag
 "use strict";
 
 let roomTorrent = null;      // { url, by, file: {name,size} | null }
@@ -59,14 +59,14 @@ function torrentTitle() {
 // ---------- Uygulamadaki indirici ----------
 function tInvoke(cmd, args) {
   const T = window.__TAURI_INTERNALS__;
-  if (!nativeApp || !T || typeof T.invoke !== "function") return Promise.reject(new Error("yok"));
+  if (!(nativeApp || desktopApp) || !T || typeof T.invoke !== "function") return Promise.reject(new Error("yok"));
   return T.invoke(cmd, args || {});
 }
 
 // Uygulamada torrent indirici var mı? (Eski APK'da yok.) Köprü sayfadan biraz
 // sonra hazır olabildiği için birkaç kez denenir.
 async function probeNative() {
-  if (!nativeApp) { tNative = false; return; }
+  if (!nativeApp && !desktopApp) { tNative = false; return; }
   for (let i = 0; i < 6; i++) {
     try {
       const st = await tInvoke("torrent_status");
@@ -368,6 +368,8 @@ function renderTorrent() {
   // Eski uygulamada link açılamaz (WebView magnet linkini tanımaz); orada yalnızca kopyalanır.
   open.hidden = !(rt && tNative === false && !nativeApp);
   if (rt) open.href = rt.url;
+  // Windows tarayıcısında: uygulamayı kurarsa link doğrudan uygulamada iner.
+  $("tApp").hidden = !(rt && tNative === false && !nativeApp && !desktopApp && onWindows);
   $("tCopy").hidden = !rt || busy;
   $("tStop").hidden = !job || job.copying;
   $("tStop").textContent = job && job.phase === "error" ? "Vazgeç" : "Durdur";
@@ -380,7 +382,11 @@ function renderTorrent() {
       : "Link bilgisayarındaki torrent programında (ör. qBittorrent) açılır. İnince dosyayı yukarıdan seç."
         + (rt.file ? ` İzlenecek dosya: “${rt.file.name}”.` : "");
     if (!nativeApp && /Android/i.test(navigator.userAgent)) note = "Android uygulamasında torrent doğrudan uygulamanın içinde iner. Tarayıcıda ise link bir torrent uygulamasında açılır.";
-  } else if (rt && tNative && !job) note = "Herkes kendi cihazına indirir. İndirirken mobil veri kullanıyorsan kotana dikkat et.";
+    else if (!nativeApp && onWindows) note = "Windows uygulamasında torrent doğrudan uygulamanın içinde iner. Tarayıcıda ise link torrent programında (ör. qBittorrent) açılır; inince dosyayı yukarıdan seç."
+      + (rt.file ? ` İzlenecek dosya: “${rt.file.name}”.` : "");
+  } else if (rt && tNative && !job) note = desktopApp
+    ? "Herkes kendi cihazına indirir; indirme bitince film kendiliğinden açılır."
+    : "Herkes kendi cihazına indirir. İndirirken mobil veri kullanıyorsan kotana dikkat et.";
   else if (job && job.phase === "downloading") note = "Uygulamayı kapatma; indirme bitince video kendiliğinden açılır.";
   $("tNote").textContent = note;
   $("tNote").hidden = !note;

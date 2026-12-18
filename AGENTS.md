@@ -14,10 +14,11 @@ Proje sahibi Türkçe yazar. Arayüz metinleri, kod yorumları, commit ve PR ba�
 |---|---|
 | `worker/` | Cloudflare Worker (TypeScript). Tek giriş noktası `worker/index.ts`. |
 | `web/` | Tarayıcı istemcisi. Derleme adımı yok; düz HTML, CSS ve JS. Cloudflare bu klasörü olduğu gibi sunar. |
-| `mobile/` | Android uygulaması (Tauri 2, Rust). Canlı siteyi açan ince bir kabuk. |
+| `mobile/` | Android ve Windows uygulaması (Tauri 2, Rust). Canlı siteyi açan ince bir kabuk. |
 | `wrangler.jsonc` | Cloudflare ayarı: Durable Objects, R2, Workers AI bağlamaları. |
 | `worker-configuration.d.ts` | `wrangler types` çıktısı. Elle düzenleme. |
 | `.github/workflows/android.yml` | APK derlemesi. |
+| `.github/workflows/windows.yml` | Windows kurulum dosyası derlemesi. |
 
 ### worker/
 
@@ -40,7 +41,7 @@ Proje sahibi Türkçe yazar. Arayüz metinleri, kod yorumları, commit ve PR ba�
 - `endask.js`: film bitince uygulamanın indirdiği kopyanın silinip silinmeyeceğini sorar (kullanıcının kendi seçtiği dosyaya dokunmaz).
 - `link.js`, `torrent.js`: link ve torrent kaynağı. `friends.js`: arkadaşlar ve bildirim aboneliği.
 - `sw.js`: service worker. Bilerek önbellekleme yapmaz, yalnızca bildirim ve ana ekrana ekleme içindir.
-- `indir/syncwatch.apk`: CI'ın işlediği APK. Elle değiştirme.
+- `indir/syncwatch.apk` ve `indir/syncwatch-kurulum.exe`: CI'ın işlediği Android APK'sı ve Windows kurulum dosyası. Elle değiştirme.
 
 ### mobile/
 
@@ -48,6 +49,7 @@ Proje sahibi Türkçe yazar. Arayüz metinleri, kod yorumları, commit ve PR ba�
 - `src-tauri/src/lib.rs`: Rust tarafı, davet linkleri (`?oda=KOD`).
 - `src-tauri/torrent/`: gömülü torrent indirici (librqbit), kendi testleriyle.
 - `src-tauri/gen/android/app/src/main/java/dev/syncwatch/app/`: Kotlin tarafı. `gen/` adına rağmen bu dosyalar elle yazılmıştır ve depoya işlenir: `MainActivity.kt`, `SaveBridge.kt`, `BackgroundBridge.kt`, `TransferService.kt`, `PushBridge.kt`, `PushService.kt`.
+- `src-tauri/tauri.windows.conf.json`: yalnızca Windows derlemesine eklenen ayarlar (pencere boyutu, NSIS kurulum dosyası). Windows uygulaması aynı Rust kodudur; Kotlin köprüleri orada yoktur, yalnızca torrent komutları vardır. Web, Windows uygulamasında olduğunu `desktopApp` (`web/app.js`, `window.__TAURI_INTERNALS__` var ve `SyncWatchApp` eki yok) ile anlar. Masaüstünde ikinci kopya açılmaz (`tauri-plugin-single-instance`).
 - Web, uygulamada olduğunu tarayıcı kimliğindeki `SyncWatchApp` ekinden anlar ve `SyncWatchNative`, `SyncWatchBg`, `SyncWatchPush` JS köprülerini kullanır. Bir köprüyü değiştirirsen hem Kotlin hem `web/` tarafını birlikte güncelle ve eski APK'ların yeni siteyle çalışmaya devam ettiğinden emin ol.
 
 ## Yerelde çalıştırma
@@ -91,6 +93,7 @@ Android APK yerelde ancak Android SDK ve NDK kuruluysa derlenir (`cd mobile && n
 - **Çalışma biçimi:** Değişikliği bir dalda yap, PR aç, denetimler geçince `main`'e birleştir. PR'lar tek commit olarak (squash) birleştirilir, başlık Türkçe ve kısa olur.
 - **"Workers Builds" denetimi** `main` dışındaki her dalda başarısız görünür (önizleme derlemesi). Bu, değişikliğin bozuk olduğunu göstermez; yerine `npx wrangler deploy --dry-run` sonucuna bak.
 - **APK:** `mobile/**` ya da iş akışı dosyası değişince GitHub Actions (`Android APK`) torrent testini çalıştırır, APK'yı derler ve `main` üzerinde `web/indir/syncwatch.apk` dosyasını "Android APK güncellendi (derleme N)" commit'iyle işler. Mobil bir değişiklikten sonra bu commit'in gerçekten `main`'e düştüğünü denetle. Derleme bazen Maven 429 hatasıyla düşer; bir kez yeniden çalıştırmak yeter.
+- **Windows:** `mobile/**` (Android'e özgü `gen/android` dışında) ya da `windows.yml` değişince GitHub Actions (`Windows uygulaması`) kurulum dosyasını derler ve `main` üzerinde `web/indir/syncwatch-kurulum.exe` dosyasını "Windows uygulaması güncellendi (derleme N)" commit'iyle işler. Dosya imzasızdır (SmartScreen uyarısı beklenir).
 - Bu bot commit'i yüzünden `main` sen çalışırken ilerleyebilir; PR açmadan önce `git fetch origin main` yap.
 - Yeni bir Durable Object sınıfı eklersen `wrangler.jsonc` içindeki `migrations` listesine yeni bir etiket ekle; eski etiketleri değiştirme.
 

@@ -1,4 +1,4 @@
-//! SyncWatch'ın Android kabuğu. Arayüzün kendisi sitede
+//! SyncWatch'ın Android ve Windows kabuğu. Arayüzün kendisi sitede
 //! (syncwatch.01burark.workers.dev) duruyor; uygulama onu açar.
 //! Böylece site güncellenince uygulamayı yeniden kurmak gerekmez.
 
@@ -88,7 +88,16 @@ async fn torrent_read(engine: Torrent<'_>, offset: u64, len: usize) -> Result<St
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Masaüstünde tek kopya çalışsın: iki kopya aynı indirme klasörünü bozardı.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        if let Some(win) = app.get_webview_window("main") {
+            let _ = win.unminimize();
+            let _ = win.set_focus();
+        }
+    }));
+    builder
         .plugin(tauri_plugin_deep_link::init())
         .invoke_handler(tauri::generate_handler![
             torrent_start,
