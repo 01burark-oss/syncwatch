@@ -47,6 +47,11 @@ jobs:
         with:
           workspaces: mobile/src-tauri
 
+      # Gömülü torrent indiriciyi dene: aynı makinede bir kaynak açıp ondan indirir.
+      - name: Torrent indiriciyi test et
+        working-directory: mobile/src-tauri
+        run: cargo test -p syncwatch-torrent
+
       - name: APK derle (Tauri)
         working-directory: mobile
         env:
