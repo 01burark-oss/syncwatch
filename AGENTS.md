@@ -122,7 +122,6 @@ APK, depodaki `mobile/syncwatch.keystore` ile imzalanır (ayar `mobile/src-tauri
 
 - Her şey Cloudflare'de çalışır (Workers, Durable Objects, R2 kovası `syncwatch-files`). Başka bir sunucu ya da barındırma ekleme.
 - Sesli sohbet odaya girince kendiliğinden bağlanmaz; kullanıcı mikrofon düğmesiyle katılır. Katıldıktan sonra bas-konuş varsayılan olarak açıktır.
-- Torrent: yalnızca kullanıcının yapıştırdığı link indirilir. Torrent arama, katalogdan otomatik torrent bulma ya da indirme bittikten sonra paylaşmayı sürdürme eklenmez.
 - Odalar yalnızca açıkça oluşturulur; davet linki doğrudan odaya sokar.
 - Katalog ve film kartlarındaki TMDB ve JustWatch atıf yazıları kalır (kullanım koşulu).
 - Bir dizi bölümünün bitmesi diziyi "izlendi" yapmaz; yalnızca filmler kendiliğinden "İzlediklerim"e eklenir.
