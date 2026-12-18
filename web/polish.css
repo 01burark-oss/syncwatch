@@ -1,0 +1,181 @@
+/* ---------- Genel cila: dokunma hissi, yumuşak kenarlar, ferah düğmeler ----------
+   En son yüklenir; diğer dosyalardaki kuralların üstüne ince ayar yapar. */
+
+/* Dokununca çıkan mavi kutu yerine kendi basma hissimiz. */
+* { -webkit-tap-highlight-color: transparent; }
+button, a, label, input { touch-action: manipulation; }
+::selection { background: rgba(79, 207, 127, .35); color: #fff; }
+.ghost, .iconBtn, .navBtn, .catTab, .authTab, .vmRow, .sheetRow, .aiPill, .aiIdea, .frBell, .send, .tile .poster {
+  transition: background .15s ease, color .15s ease, transform .1s ease, box-shadow .15s ease, filter .15s ease;
+}
+.ghost:active, .iconBtn:active, .aiPill:active, .aiIdea:active, .frBell:active, .send:active { transform: scale(.96); }
+.tile:active .poster { transform: scale(.97); }
+.vmRow:active, .sheetRow:active { background: var(--surface-2); }
+.primary:disabled, .ghost:disabled { opacity: .55; cursor: default; }
+
+/* İnce, koyu kaydırma çubukları (bilgisayarda). */
+* { scrollbar-width: thin; scrollbar-color: #2e2e2e transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #2e2e2e; border-radius: 99px; border: 3px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background-color: #444; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* ---------- Keskin çizgiler yerine yumuşak gölge ---------- */
+.voiceMenu, .reactPick, .linkDlgCard {
+  border: 0;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, .6), inset 0 0 0 1px rgba(255, 255, 255, .05);
+}
+.voiceMenu { border-radius: 22px; padding: 8px; }
+.vmRow { border-radius: 16px; }
+.dropzone { border: 0; }
+.dropzone:hover { background: radial-gradient(80% 60% at 50% 0%, rgba(79, 207, 127, .07), transparent 70%), var(--surface); }
+.videoWrap.dragging .dropzone { background: var(--surface-2); box-shadow: inset 0 0 0 2px var(--accent); }
+.driftBar { border: 0; box-shadow: 0 8px 24px rgba(0, 0, 0, .45), inset 0 0 0 1px rgba(242, 184, 75, .22); }
+.roomBar { box-shadow: 0 8px 24px rgba(0, 0, 0, .45), inset 0 0 0 1px rgba(79, 207, 127, .22); }
+.seekPrev canvas { border: 0; box-shadow: 0 8px 24px rgba(0, 0, 0, .55), 0 0 0 2px rgba(255, 255, 255, .85); }
+#peopleFriends:not(:empty) { border-top: 0; margin-top: 8px; padding-top: 8px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06); }
+body:not(.immersive) .composer .pttBtn { border: 0; box-shadow: inset 0 0 0 1.5px rgba(79, 207, 127, .4); }
+.sheetGrip { background: rgba(255, 255, 255, .18); }
+.sheetRow { border-radius: 18px; padding: 13px 10px; }
+
+/* ---------- Pencereler ve menüler yumuşakça açılsın ---------- */
+.linkDlg { background: rgba(0, 0, 0, .62); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); animation: plFade .18s ease both; }
+.linkDlgCard { animation: plRise .24s cubic-bezier(.2, .9, .3, 1) both; }
+.voiceMenu:not(.subMenu), .reactPick { animation: plDrop .16s ease both; }
+.subMenu { animation: plFade .16s ease both; }
+.toast { box-shadow: 0 8px 24px rgba(0, 0, 0, .4); }
+@keyframes plFade { from { opacity: 0; } }
+@keyframes plRise { from { opacity: 0; transform: translateY(14px) scale(.98); } }
+@keyframes plDrop { from { opacity: 0; transform: translateY(-6px); } }
+.reactPick { animation-name: plFade; }
+@media (prefers-reduced-motion: reduce) {
+  .linkDlg, .linkDlgCard, .voiceMenu, .reactPick, .skel { animation: none !important; }
+}
+
+/* ---------- Afişler ---------- */
+.poster { position: relative; }
+.poster img { position: absolute; inset: 0; }
+.poster.big { box-shadow: 0 10px 30px rgba(0, 0, 0, .5); }
+@media (hover: hover) and (pointer: fine) {
+  .tile:hover .poster { transform: translateY(-3px); box-shadow: 0 10px 24px rgba(0, 0, 0, .55), 0 0 0 2px var(--accent); }
+}
+@media (hover: none) {
+  .tile:hover .poster { transform: none; box-shadow: none; }
+  .aiPill:hover { box-shadow: none; }
+}
+
+/* Yüklenirken boş yazı yerine afiş iskeleti */
+.skelRow { display: flex; gap: 14px; overflow: hidden; }
+.skel { flex: none; width: 148px; aspect-ratio: 2 / 3; border-radius: 14px; background: var(--surface); animation: plPulse 1.3s ease-in-out infinite; }
+.skel.line { width: 180px; height: 20px; aspect-ratio: auto; border-radius: 99px; }
+.skel:nth-child(2) { animation-delay: .1s; } .skel:nth-child(3) { animation-delay: .2s; }
+.skel:nth-child(4) { animation-delay: .3s; } .skel:nth-child(5) { animation-delay: .4s; }
+@keyframes plPulse { 50% { opacity: .45; } }
+@media (max-width: 520px) { .skelRow { gap: 10px; } .skel { width: 118px; } }
+
+/* Bilgisayarda afiş sıralarını fareyle kaydırmak için oklar */
+.rowWrap { position: relative; min-width: 0; }
+.rowArrow {
+  position: absolute; top: calc(50% - 44px); z-index: 2; width: 44px; height: 44px; border-radius: 50%;
+  display: none; place-items: center; background: rgba(28, 28, 28, .92); color: var(--text);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .55), inset 0 0 0 1px rgba(255, 255, 255, .08);
+  opacity: 0; transition: opacity .15s ease, background .15s ease, transform .1s ease;
+}
+.rowArrow svg { width: 20px; height: 20px; }
+.rowArrow.prev { left: -10px; } .rowArrow.next { right: -10px; }
+.rowArrow:hover { background: var(--accent); color: var(--accent-ink); }
+.rowArrow:active { transform: scale(.94); }
+@media (hover: hover) and (pointer: fine) {
+  .rowArrow { display: grid; }
+  .rowWrap:hover .rowArrow:not([disabled]), .rowArrow:focus-visible { opacity: 1; }
+  .rowArrow[disabled] { pointer-events: none; }
+  .rowWrap .recsRow { scrollbar-width: none; }
+  .rowWrap .recsRow::-webkit-scrollbar { display: none; }
+}
+
+/* ---------- Film kartı: düğmeler rahat basılsın ---------- */
+.filmCard { padding: 24px; gap: 16px; }
+.filmActs { gap: 8px; margin-top: 10px; }
+.filmActs .small { min-height: 42px; padding: 0 16px; font-size: 14px; font-weight: 500; }
+.filmActs .primary.small { font-weight: 600; }
+.filmActs .ghost svg { width: 18px; height: 18px; }
+.filmClose { width: 40px; height: 40px; }
+.prov { padding: 6px 14px 6px 6px; }
+@media (max-width: 520px) {
+  /* Telefonda düğmeler afişin altında, tam genişlikte tek sıra. */
+  .filmCard { padding: 20px 18px; }
+  .filmTop { display: grid; grid-template-columns: 104px minmax(0, 1fr); grid-template-rows: auto auto 1fr; gap: 6px 16px; align-items: start; }
+  .filmTop .filmHead { display: contents; }
+  .filmTop .poster.big { grid-row: 1 / span 3; }
+  .filmTop .filmHead > strong { padding-right: 44px; }
+  .filmActs { grid-column: 1 / -1; margin: 10px 0 0; }
+  .filmActs .small { flex: 1 1 0; min-height: 46px; justify-content: center; padding: 0 10px; white-space: nowrap; }
+}
+
+/* ---------- Sekmeler ve pencere içleri ---------- */
+.catTab { padding: 10px 12px; font-size: 14px; }
+.authTab { padding: 11px 12px; }
+.listHead .iconBtn { width: 40px; height: 40px; }
+.listRow { padding: 10px 6px 10px 12px; border-radius: 16px; }
+.listRow .iconBtn { width: 40px; height: 40px; }
+.listEmpty { line-height: 1.55; }
+
+/* ---------- Arkadaşlar sayfası ---------- */
+.page .frHead { justify-content: flex-start; padding: 0; }
+.frBell { padding: 0 16px; height: 44px; font-size: 14px; }
+.frBell svg { width: 18px; height: 18px; }
+.page .frNote, .page .frEmpty {
+  padding: 14px 18px; border-radius: 18px; background: var(--surface); font-size: 14px; line-height: 1.5;
+}
+.page .frNote.bad { background: rgba(255, 107, 107, .1); }
+.page .frAdd input { height: 52px; }
+.page .frAdd .ghost { height: 52px; padding: 0 24px; font-weight: 600; background: var(--accent); color: var(--accent-ink); }
+.page .frAdd .ghost:hover { filter: brightness(1.06); }
+.frRow { padding: 12px 12px 12px 14px; border-radius: 20px; gap: 12px; }
+.frRow .small, .frInvite .small { min-height: 40px; padding: 0 16px; font-size: 14px; }
+.frRow .frRm { padding: 0 10px; }
+.frRow.pending { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08); }
+.frInvite { padding: 14px 14px 14px 18px; border-radius: 20px; }
+
+/* ---------- Profil ---------- */
+.profHead .ghost.small { min-height: 40px; padding: 0 16px; font-size: 14px; }
+.page .catTabs { padding: 5px; }
+.who .linkBtn { padding: 6px 2px; }
+
+/* ---------- Oda: videonun altındaki satır ---------- */
+.fileBar .ghost.small { min-height: 38px; padding: 0 16px; font-size: 14px; }
+.fileBar { gap: 10px; font-size: 14px; }
+.fileBar .iconBtn { width: 42px; height: 42px; }
+.nowTm { padding: 4px 14px 4px 4px; font-size: 14px; min-height: 38px; }
+.nowTm .poster.thumb { width: 28px; }
+.dlMini { border-radius: 20px; padding: 10px 10px 10px 18px; }
+.dlMini .ghost.small { min-height: 36px; padding: 0 14px; }
+.notice { border-radius: 18px; padding: 12px 16px; line-height: 1.5; }
+.notice .noticeBtn { padding: 7px 14px; margin-top: 2px; }
+.roomCode .ghost.small { min-height: 38px; padding: 0 16px; font-size: 14px; }
+.dlActions .ghost, .dlActions .primary { min-height: 42px; padding: 0 20px; }
+
+/* Ses kaydırıcısı gizliyken yer kaplamasın (süre yazısı düğmelerden kopuyordu). */
+.cVol input.cVolRange { width: 0; min-width: 0; flex: none; }
+.cVol:hover input.cVolRange, .cVol input.cVolRange:focus-visible { width: 84px; }
+
+/* Sohbet */
+.msg { padding: 8px 13px; line-height: 1.4; }
+.chatEmpty { text-align: center; line-height: 1.5; }
+.composer input::placeholder, input::placeholder { color: #6f6f6f; }
+
+/* ---------- Giriş ---------- */
+.joinCard .hint { line-height: 1.55; }
+.codeJoin { min-height: 48px; }
+.getApp { padding: 10px 18px; border-radius: 99px; background: rgba(79, 207, 127, .1); }
+.getApp:hover { background: rgba(79, 207, 127, .18); }
+
+@media (max-width: 820px) {
+  .fileBar { min-height: 44px; }
+  .voiceMenu:not(.subMenu) { right: 12px; width: min(340px, calc(100vw - 24px)); }
+  .vmRow { padding: 14px 12px; }
+  .vmRow strong { font-size: 15px; }
+  .sheetRow strong { font-size: 16px; }
+  .sheetRow small { font-size: 13px; }
+  .listCard { max-height: 86dvh; }
+}
