@@ -7,7 +7,9 @@
 // - Tarayıcılar torrent ağına bağlanamaz; orada link kullanıcının kendi torrent
 //   programında açılır ve inen dosya "İzlenecek dosyayı seç" ile seçilir.
 //
-// Uygulama yalnızca odaya yapıştırılan linki indirir; arama ya da katalog yoktur.
+// Uygulama yalnızca odaya eklenen linki indirir. Film kartındaki torrent
+// seçenekleri (filmtorrents.js) de seçilen magneti odaya ekler; ayrı bir
+// torrent arama ekranı yoktur.
 //
 // app.js / transfer.js'teki genel değişken ve fonksiyonları kullanır:
 //   $, send, toast, showNotice, members, myId, myName, myFile, fileLoaded,

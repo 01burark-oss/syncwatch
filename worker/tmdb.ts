@@ -4,11 +4,13 @@
 //  /api/tmdb/match?name=<dosya adı>   -> dosya adından filmi bul
 //  /api/tmdb/home                    -> ana sayfa sıraları (çok izlenenler, vizyondakiler...)
 //  /api/tmdb/recs[?with=ad1,ad2]      -> beğenilenlere göre öneriler (odadakilerle ortak)
+//  /api/tmdb/torrents?type=&id=[&s=&e=] -> Torrentio'dan torrent seçenekleri
 //  /api/profile[?user=<arkadaş>]      -> beğendiklerim / izlediklerim
 //  POST /api/profile                  -> { item, liked?, seen? } ekle, güncelle, çıkar
 // Anahtar Cloudflare panelinde TMDB_API_KEY adıyla gizli değişken olarak durur
 // (v3 "API Key" ya da v4 "Read Access Token", ikisi de olur).
-// Katalog yalnızca bilgi gösterir; dosya ya da torrent aramaz.
+// Katalog bilgi gösterir; torrent seçenekleri yalnızca film kartında istenince
+// Torrentio'dan getirilir (bkz. torrentOptions).
 import { guessFromName } from "./subfind";
 
 const API = "https://api.themoviedb.org/3";
@@ -23,7 +25,7 @@ export type TmRef = { id: number; type: TmType; year: number | null; poster: str
 export type TmItem = TmRef & { title: string; overview?: string };
 export type ProfItem = TmRef & { title: string; liked?: number; seen?: number; t: number };
 
-export type TmEnv = { TMDB_API_KEY?: string; TMDB_BASE?: string };
+export type TmEnv = { TMDB_API_KEY?: string; TMDB_BASE?: string; TORRENTIO_BASE?: string };
 
 const json = (data: unknown, status = 200, cache = "") =>
   new Response(JSON.stringify(data), {
@@ -177,6 +179,166 @@ async function info(env: TmEnv, type: TmType, id: number) {
       stream: provList(pr.flatrate), free, rent: provList(pr.rent), buy: provList(pr.buy),
     } : null,
   };
+}
+
+// ---------- Torrent seçenekleri ----------
+// Film kartındaki "Torrent seçenekleri": TMDB'deki IMDb kimliğiyle Torrentio
+// (Stremio eklentisi) sorgulanır; dönen torrentler uygulamadaki mevcut torrent
+// kaynağı akışına uygun magnet linklerine çevrilir. İndirmeyi yine her cihaz
+// kendi tarafında yapar; sunucu yalnızca seçenekleri listeler.
+const TORRENTIO = "https://torrentio.strem.fun";
+const TORRENTIO_TIMEOUT = 12_000;
+const TORRENT_PER_RES = 12;
+const TORRENT_MAX = 40;
+const TORRENT_RES: [RegExp, string][] = [
+  [/2160p|\b4k\b|\buhd\b/i, "2160p"],
+  [/1080p/i, "1080p"],
+  [/720p/i, "720p"],
+  [/480p|576p/i, "480p"],
+];
+const TORRENT_SIZE_UNIT: Record<string, number> = { KB: 1e3, MB: 1e6, GB: 1e9, TB: 1e12 };
+const PUBLIC_TRACKERS = [
+  "udp://tracker.opentrackr.org:1337/announce",
+  "udp://open.stealth.si:80/announce",
+  "udp://tracker.torrent.eu.org:451/announce",
+  "udp://open.demonii.com:1337/announce",
+  "udp://exodus.desync.com:6969/announce",
+  "udp://tracker.openbittorrent.com:6969/announce",
+  "udp://explodie.org:6969/announce",
+];
+
+type TorrentOption = {
+  name: string; file: string; quality: string; res: string;
+  size: number; seeds: number; source: string; magnet: string;
+};
+
+function torrentNum(raw: string): number {
+  const m = String(raw || "").trim().replace(",", ".").match(/^([\d.]+)\s*([km])?$/i);
+  if (!m) return 0;
+  let n = Number(m[1]);
+  if (!Number.isFinite(n)) return 0;
+  if (m[2]) n *= m[2].toLowerCase() === "k" ? 1e3 : 1e6;
+  return Math.round(n);
+}
+
+function torrentRes(quality: string, title: string): string {
+  // Önce Torrentio'nun kalite etiketi (ör. "4k DV | HDR"), sonra sürüm adı.
+  for (const src of [quality, title]) {
+    for (const [re, res] of TORRENT_RES) if (re.test(src)) return res;
+  }
+  return "";
+}
+
+function torrentMagnet(hash: string, dn: string, sources: unknown): string {
+  let out = "magnet:?xt=urn:btih:" + hash;
+  const name = String(dn || "").replace(/\s+/g, " ").trim().slice(0, 90);
+  if (name) out += "&dn=" + encodeURIComponent(name);
+  const trackers: string[] = [];
+  if (Array.isArray(sources)) {
+    for (const raw of sources) {
+      if (trackers.length >= 6) break;
+      if (typeof raw !== "string" || !raw.startsWith("tracker:")) continue;
+      const tr = raw.slice(8).trim();
+      if (!/^(udp|https?|wss?):\/\/[^\s]{1,280}$/i.test(tr) || trackers.includes(tr)) continue;
+      trackers.push(tr);
+    }
+  }
+  for (const tr of PUBLIC_TRACKERS) {
+    if (trackers.length >= 8) break;
+    if (!trackers.includes(tr)) trackers.push(tr);
+  }
+  for (const tr of trackers) out += "&tr=" + encodeURIComponent(tr);
+  return out;
+}
+
+function torrentFromStream(raw: any, title: string, year: number): { hash: string; opt: TorrentOption; score: number } | null {
+  if (!raw || typeof raw !== "object") return null;
+  const hash = String(raw.infoHash || "").toLowerCase();
+  if (!/^[0-9a-f]{40}$/.test(hash)) return null;
+  const text = String(raw.title || "").replace(/\r/g, "").trim();
+  if (!text) return null;
+  const lines = text.split("\n").map((x: string) => x.trim()).filter(Boolean);
+  const stats = lines.find((x: string) => x.includes("👤") || x.includes("💾")) || "";
+  const seedM = stats.match(/👤\s*([\d.,]+[km]?)/i);
+  const sizeM = stats.match(/💾\s*([\d.,]+)\s*(TB|GB|MB|KB)\b/i);
+  const srcM = stats.match(/⚙️\s*([^\n]+)/);
+  let size = 0;
+  if (sizeM) {
+    const n = Number(sizeM[1].replace(",", "."));
+    const unit = TORRENT_SIZE_UNIT[sizeM[2].toUpperCase()] || 0;
+    if (Number.isFinite(n) && unit) size = Math.round(n * unit);
+  }
+  const quality = String(raw.name || "").replace(/^Torrentio\s*/i, "").split("\n")[0].trim().slice(0, 24);
+  const file = String(raw.behaviorHints?.filename || (lines.length > 1 && lines[1] !== stats ? lines[1] : "")).trim().slice(0, 200);
+  const res = torrentRes(quality, lines[0]);
+  const magnet = torrentMagnet(hash, file || lines[0], raw.sources);
+  if (magnet.length > 4000) return null;
+  const opt: TorrentOption = {
+    name: lines[0].slice(0, 180),
+    file: file.slice(0, 180),
+    quality,
+    res,
+    size,
+    seeds: seedM ? torrentNum(seedM[1]) : 0,
+    source: srcM ? srcM[1].trim().slice(0, 24) : "",
+    magnet,
+  };
+  // Aynı torrentin (çok filmli paketlerde) filmimize ait dosyasını öne çıkar.
+  const hay = fold(`${file} ${lines[0]} ${quality}`);
+  let score = 0;
+  if (year && hay.includes(String(year))) score += 2;
+  const wanted = fold(title);
+  if (wanted.length >= 3 && hay.includes(wanted)) score += 1;
+  return { hash, opt, score };
+}
+
+function parseTorrentStreams(streams: unknown, title: string, year: number): TorrentOption[] {
+  const best = new Map<string, { opt: TorrentOption; score: number }>();
+  for (const raw of Array.isArray(streams) ? streams : []) {
+    const cur = torrentFromStream(raw, title, year);
+    if (!cur) continue;
+    const prev = best.get(cur.hash);
+    if (!prev || cur.score > prev.score || (cur.score === prev.score && cur.opt.seeds > prev.opt.seeds)) {
+      best.set(cur.hash, { opt: cur.opt, score: cur.score });
+    }
+  }
+  // Her çözünürlükten en çok tohumu olanlar alınır; 4K sonuçlar 1080p'yi boğmasın.
+  const groups = new Map<string, TorrentOption[]>();
+  for (const { opt } of best.values()) {
+    const k = opt.res || "other";
+    const g = groups.get(k) || [];
+    g.push(opt);
+    groups.set(k, g);
+  }
+  const out: TorrentOption[] = [];
+  for (const k of ["1080p", "2160p", "720p", "480p", "other"]) {
+    const list = (groups.get(k) || []).sort((a, b) => b.seeds - a.seeds || a.size - b.size);
+    out.push(...list.slice(0, k === "other" ? 6 : TORRENT_PER_RES));
+  }
+  return out.slice(0, TORRENT_MAX);
+}
+
+async function torrentOptions(env: TmEnv, type: TmType, id: number, season: number, episode: number) {
+  // Başlık/yıl, çok dosyalı torrentlerde doğru dosyayı öne çıkarmak için kullanılır.
+  const d = await tm(env, `/${type}/${id}`, { language: LANG, append_to_response: "external_ids" }, 24 * 3600);
+  const ext = d?.external_ids || {};
+  const rawImdb = typeof ext.imdb_id === "string" && ext.imdb_id ? ext.imdb_id : d?.imdb_id;
+  const imdb = typeof rawImdb === "string" && /^tt\d{5,10}$/.test(rawImdb) ? rawImdb : "";
+  if (!imdb) return { imdb: "", items: [] as TorrentOption[] };
+  const sid = type === "tv" ? `${imdb}:${season}:${episode}` : imdb;
+  const base = String(env.TORRENTIO_BASE || TORRENTIO).replace(/\/+$/, "");
+  const r = await fetch(`${base}/stream/${type === "tv" ? "series" : "movie"}/${encodeURIComponent(sid)}.json`, {
+    headers: { "user-agent": "SyncWatch/1.0", accept: "application/json" },
+    redirect: "follow",
+    signal: AbortSignal.timeout(TORRENTIO_TIMEOUT),
+    cf: { cacheTtl: 1800, cacheEverything: true },
+  } as RequestInit);
+  if (!r.ok) throw new Error(`torrentio ${r.status}`);
+  const data: any = await r.json().catch(() => null);
+  if (!data || !Array.isArray(data.streams)) throw new Error("torrentio biçimi beklenmedik");
+  const title = String(type === "movie" ? d.title || d.original_title || "" : d.name || d.original_name || "").slice(0, 120);
+  const year = parseInt(String(type === "movie" ? d.release_date || "" : d.first_air_date || "").slice(0, 4), 10) || 0;
+  return { imdb, items: parseTorrentStreams(data.streams, title, year) };
 }
 
 // Telefon kaydı, ekran kaydı gibi adlar film sanılmasın.
@@ -337,6 +499,28 @@ export async function catalogApi(req: Request, url: URL, env: TmEnv, acc: Profil
       if ((type !== "movie" && type !== "tv") || !Number.isInteger(id) || id <= 0) return json({ error: "Film bulunamadı" }, 400);
       const d = await info(env, type, id);
       return d ? json(d, 200, "private, max-age=600") : json({ error: "Film bulunamadı" }, 404);
+    }
+    if (p === "/api/tmdb/torrents") {
+      const type = q.get("type");
+      const id = Number(q.get("id"));
+      if ((type !== "movie" && type !== "tv") || !Number.isInteger(id) || id <= 0 || id > 1e9) {
+        return json({ error: "Film bulunamadı" }, 400);
+      }
+      let season = 1, episode = 1;
+      if (type === "tv") {
+        const sText = q.get("s") ?? "1", eText = q.get("e") ?? "1";
+        season = /^\d{1,3}$/.test(sText) ? Number(sText) : NaN;
+        episode = /^\d{1,4}$/.test(eText) ? Number(eText) : NaN;
+        if (!Number.isInteger(season) || season < 0 || season > 100) return json({ error: "Sezon numarası geçersiz" }, 400);
+        if (!Number.isInteger(episode) || episode < 1 || episode > 2000) return json({ error: "Bölüm numarası geçersiz" }, 400);
+      }
+      try {
+        return json(await torrentOptions(env, type, id, season, episode), 200, "private, max-age=600");
+      } catch (err) {
+        if (err instanceof NoKey) throw err;
+        console.error("torrentio", err);
+        return json({ error: "Torrent seçenekleri şu an alınamadı; biraz sonra tekrar dene." }, 502);
+      }
     }
     if (p === "/api/tmdb/match") {
       const name = (q.get("name") || "").trim().slice(0, 300);

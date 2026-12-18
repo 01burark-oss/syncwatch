@@ -124,7 +124,6 @@ APK, depodaki `mobile/syncwatch.keystore` ile imzalanır (ayar `mobile/src-tauri
 
 ## Ürün kararları (değiştirme)
 
-- Torrent: uygulamalar yalnızca kullanıcının odaya yapıştırdığı linki indirir. Windows uygulaması da böyledir.
 - Her şey Cloudflare'de çalışır (Workers, Durable Objects, R2 kovası `syncwatch-files`). Başka bir sunucu ya da barındırma ekleme.
 - Sesli sohbet odaya girince kendiliğinden bağlanmaz; kullanıcı mikrofon düğmesiyle katılır. Katıldıktan sonra bas-konuş varsayılan olarak açıktır.
 - Odalar yalnızca açıkça oluşturulur; davet linki doğrudan odaya sokar.
