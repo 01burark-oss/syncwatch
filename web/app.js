@@ -396,6 +396,9 @@ function onMessage(m) {
         send({ type: state.playing ? "play" : "pause", position: pos });
         break;
       }
+      // Bizim yüzümüzden beklenirken karşı taraf "devam et" dediyse eşik
+      // bir sonraki gerçek takılmaya kadar aranmaz.
+      if (hold && hold.id === myId && hold.buf && m.text === "play" && m.byId !== myId && typeof bufSkipNow === "function") bufSkipNow();
       state = { playing: !!m.playing, position: m.position || 0, serverTime: m.serverTime };
       hold = m.hold || null;
       if (m.by && (m.byId ? m.byId !== myId : m.by !== myName)) {
@@ -407,6 +410,13 @@ function onMessage(m) {
       stallReset();
       applyState(true);
       if (typeof renderRoomBar === "function") renderRoomBar();
+      break;
+    case "holdEta":
+      if (hold && hold.id === m.id) {
+        hold.buf = true;
+        hold.eta = m.eta;
+        if (typeof renderRoomBar === "function") renderRoomBar();
+      }
       break;
     case "chat":
       if (Number(m.time) > lastChatT) lastChatT = Number(m.time);
@@ -588,7 +598,7 @@ setInterval(() => applyState(false), 500);
 const STALL_MS = 2500;
 let hold = null;            // { id, name }: kimin yüzünden bekleniyor
 let ask = null;             // { id, name, ok }: "hazır mısın" sorusu
-let stallT = 0, stallAt = Date.now(), stallSent = 0, stallOk = 0;
+let stallT = 0, stallAt = Date.now(), stallSent = 0, stallOk = 0, holdEtaAt = 0;
 function stallReset() { stallAt = Date.now(); stallT = video.currentTime; }
 setInterval(() => {
   const now = Date.now();
@@ -598,16 +608,38 @@ setInterval(() => {
   const moved = Math.abs(t - stallT) > 0.05;
   if (!running || (moved && !video.paused && !video.seeking)) { stallAt = now; stallT = t; }
   else if (moved) stallT = t;
-  if (running && !hold && now - stallAt > STALL_MS && now - stallSent > 4000 &&
-      members.some((m) => m.id !== myId && m.file && !m.away)) {
+  // Film inerken izleniyorsa (buffer.js): eşik sorulur. gate null ise yok.
+  const gate = typeof bufGate === "function" ? bufGate() : null;
+  const short = gate && !gate.ok;
+  const others = members.some((m) => m.id !== myId && m.file && !m.away);
+  const stuck = now - stallAt > STALL_MS;
+  // Oynatma yeni başladıysa (ya da sarıldıysa) ve inen kısım sonuna kadar
+  // yetmeyecekse takılmayı beklemeden odayı beklet.
+  const early = short && state && serverNow() - state.serverTime < 4000 && now - bufPassAt > 15000;
+  if (running && !hold && (stuck || early) && now - stallSent > 4000 && others) {
     stallSent = now;
-    send({ type: "stall", on: true, position: t });
+    if (stuck && typeof bufOnStall === "function") bufOnStall();
+    const g = stuck && typeof bufGate === "function" ? bufGate() : gate;
+    const m = { type: "stall", on: true, position: stuck ? t : expectedPosition() };
+    if (g && !g.ok) { m.buf = true; if (g.eta != null) m.eta = g.eta; }
+    send(m);
   }
-  // Bekleme bizim yüzümüzdense: video oynamaya hazır olunca bırak.
+  // Bekleme bizim yüzümüzdense: video oynamaya hazır olunca (ve inen kısım
+  // yetince) bırak.
   if (hold && hold.id === myId) {
-    const ready = video.readyState >= 3 && !video.seeking;
+    const ready = video.readyState >= 3 && !video.seeking && !short;
     stallOk = ready ? stallOk + 1 : 0;
-    if (stallOk >= 2 && now - stallSent > 1500) { stallOk = 0; send({ type: "stall", on: false }); }
+    if (stallOk >= 2 && now - stallSent > 1500) {
+      stallOk = 0;
+      if (gate) bufPassAt = now;
+      send({ type: "stall", on: false });
+    } else if (short && now - holdEtaAt > 5000) {
+      // Tahmini süreyi odaya güncelle.
+      holdEtaAt = now;
+      const m = { type: "stall", on: true, buf: true, position: state ? state.position : t };
+      if (gate.eta != null) m.eta = gate.eta;
+      send(m);
+    }
   } else stallOk = 0;
 }, 500);
 

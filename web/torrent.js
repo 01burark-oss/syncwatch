@@ -116,6 +116,7 @@ function closeStreamView() {
   clearTimeout(s.openTimer);
   video.removeEventListener("error", s.onError);
   if (s.offMeta) s.offMeta();
+  if (s.buf && typeof bufClear === "function") bufClear(s.buf);
   if (typeof linkMode === "undefined" || linkMode !== "stream") return; // başka bir şey açılmış
   leaveLinkMode();
   try { video.pause(); } catch {}
@@ -186,6 +187,9 @@ function openStream(job) {
     send({ type: "file", file: myFile });
     $("readyOverlay").hidden = false;
     checkFiles();
+    // Takılmadan izleme eşiği: inen toplam bayt ve dosya boyutu.
+    s.buf = { size: info.size, sequential: false, have: () => (job.st && job.st.done_bytes) || 0, done: () => !!job.finished || job.phase === "done" };
+    if (typeof bufSet === "function") bufSet(s.buf);
     diag(`torrent akış açıldı ${video.videoWidth}x${video.videoHeight} ${Math.round(video.duration)}sn`);
     renderTorrent();
   };
@@ -227,6 +231,7 @@ function streamStillOurs() {
   clearTimeout(s.openTimer);
   video.removeEventListener("error", s.onError);
   if (s.offMeta) s.offMeta();
+  if (s.buf && typeof bufClear === "function") bufClear(s.buf);
   if (s.job) {
     s.job.streaming = false;
     s.job.noStream = true;
@@ -568,7 +573,8 @@ function renderTorrent() {
 
   if (showMini) {
     $("tMiniFill").style.width = pct.toFixed(1) + "%";
-    $("tMiniText").textContent = job.streaming ? `İnerken izleniyor · ${line || "hazırlanıyor…"}` : `“${title || "torrent"}” ${line || "hazırlanıyor…"}`;
+    const hint = job.streaming && typeof bufHint === "function" ? bufHint() : "";
+    $("tMiniText").textContent = job.streaming ? `İnerken izleniyor · ${hint ? hint + " · " : ""}${line || "hazırlanıyor…"}` : `“${title || "torrent"}” ${line || "hazırlanıyor…"}`;
   }
 }
 

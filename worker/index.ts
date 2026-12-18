@@ -552,7 +552,7 @@ export class Room extends DurableObject<Env> {
   private chat: ChatMsg[] = [];
   private list: ListItem[] = [];
   // Geçici durumlar (kalıcı değil): biri takıldığı için bekleme, "hazır mısın" sorusu.
-  private hold: { id: string; name: string } | null = null;
+  private hold: { id: string; name: string; buf?: boolean; eta?: number } | null = null;
   private ask: { id: string; name: string; ok: string[] } | null = null;
   private roomName = "";
   // Odaya en son ne zaman girdikleri: kimlik -> zaman. Odada olmayan arkadaşa
@@ -728,9 +728,19 @@ export class Room extends DurableObject<Env> {
         if (m.on) {
           const pos = Number(m.position);
           if (!(pos >= 0 && pos <= 24 * 3600)) return;
+          // Film inerken izleniyorsa bekleyen taraf tahmini süreyi de yollar
+          // (eta, saniye); bekleme sürerken aynı mesajla günceller.
+          const eta = Number(m.eta);
+          const etaOk = eta >= 0 && eta < 48 * 3600;
+          if (this.hold && this.hold.id === me.id && m.buf) {
+            this.hold.eta = etaOk ? Math.round(eta) : undefined;
+            this.broadcast({ type: "holdEta", id: me.id, eta: this.hold.eta });
+            return;
+          }
           if (!this.play.playing || now < this.play.serverTime || this.hold) return;
           if (this.openSockets().length < 2) return;
           this.hold = { id: me.id, name: me.name };
+          if (m.buf) { this.hold.buf = true; if (etaOk) this.hold.eta = Math.round(eta); }
           this.play = { playing: false, position: pos, serverTime: now, touched: true };
           await this.ctx.storage.put("play", this.play);
           this.broadcast({ ...this.stateMsg(me.name), byId: me.id, text: "stall" });

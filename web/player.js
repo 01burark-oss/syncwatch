@@ -407,9 +407,17 @@ function renderRoomBar() {
       roomBarFn = () => send({ type: "readyOk" });
     }
   } else if (hold) {
-    if (hold.id === myId) text = "Video takıldı · toparlanınca birlikte devam edecek";
+    const eta = hold.buf && typeof bufEtaText === "function" ? bufEtaText(hold.eta) : "";
+    if (hold.id === myId && hold.buf) {
+      // Film inerken izleniyor ve inen kısım sonuna kadar yetmiyor.
+      text = eta ? `Film iniyor · takılmadan izlemek için ${eta} bekleniyor` : "Film iniyor · takılmadan izlemek için bekleniyor";
+      btn = "Beklemeden devam et";
+      roomBarFn = () => { bufSkipNow(); send({ type: "stall", on: false }); };
+    } else if (hold.id === myId) text = "Video takıldı · toparlanınca birlikte devam edecek";
     else {
-      text = `${hold.name}: video takıldı, bekleniyor…`;
+      text = hold.buf
+        ? (eta ? `${hold.name}: filmi iniyor, ${eta} sonra birlikte devam edecek` : `${hold.name}: filmi iniyor, bekleniyor…`)
+        : `${hold.name}: video takıldı, bekleniyor…`;
       btn = "Devam et";
       roomBarFn = () => send({ type: "play", position: state ? state.position : video.currentTime });
     }
