@@ -88,13 +88,15 @@ async function setProfile(item, change) {
   if (d.error) { toast(d.error); return false; }
   myProfile = d.items || [];
   profLoaded = true;
+  if (typeof roomRecsStale === "function") { roomRecsStale(); roomRecsRefresh(); }
   if (!$("profDlg").hidden && profView.mine) { profView.items = myProfile; renderProfile(); }
+  if (typeof onProfileChanged === "function") onProfileChanged();
   return true;
 }
 
 // ---------- Arama ----------
 // Yazdıkça sonuçlar "box" içinde listelenir; kutu boşalınca gizlenir.
-function bindSearch(input, box, onToggle) {
+function bindSearch(input, box, onToggle, draw) {
   let timer = 0, seq = 0;
   const show = (on) => { box.hidden = !on; if (onToggle) onToggle(on); };
   const run = async () => {
@@ -107,6 +109,7 @@ function bindSearch(input, box, onToggle) {
     if (d.nokey) box.appendChild(catNote("Film kataloğu henüz ayarlanmadı. Adı yazıp Ekle'ye basarak listeye yine ekleyebilirsin."));
     else if (d.error) box.appendChild(catNote(d.error));
     else if (!d.items.length) box.appendChild(catNote("Sonuç bulunamadı."));
+    else if (draw) box.appendChild(draw(d.items));
     else for (const x of d.items) box.appendChild(searchRow(x));
     show(true);
   };
@@ -158,6 +161,7 @@ function filmButtons() {
   $("filmSeen").setAttribute("aria-pressed", String(!!p.seen));
   const add = $("filmAdd");
   add.hidden = !roomId;
+  $("filmShow").hidden = !roomId || !members.some((m) => m.id !== myId);
   const listed = inRoomList(item);
   add.disabled = listed;
   add.textContent = listed ? "Listede" : "Listeye ekle";
@@ -269,7 +273,7 @@ async function renderRecs(box, withNames) {
       : "Beğendiklerine göre seçildi."));
   }
   if (!items.length) { box.appendChild(catNote("Şimdilik önerecek yeni bir şey yok.")); return; }
-  box.appendChild(tileGrid(items, (x) => (x.both ? "İkinize de uygun" : x.because ? `${x.because} gibi` : "")));
+  box.appendChild(tileGrid(items, (x) => (x.both ? "İkinize de uygun" : x.because ? `${x.because} gibi` : "Bu hafta çok izlenen")));
 }
 
 // ---------- Profil penceresi ----------
@@ -316,7 +320,6 @@ const profSearch = bindSearch($("profInput"), $("profSearch"), (on) => {
   $("profTabs").hidden = on;
   $("profBody").hidden = on;
 });
-$("profBtn").addEventListener("click", () => openProfile());
 $("profClose").addEventListener("click", closeProfile);
 $("profDlg").addEventListener("click", (e) => { if (e.target === $("profDlg")) closeProfile(); });
 $("profTabs").addEventListener("click", (e) => {
@@ -386,3 +389,53 @@ function catalogWatched() {
   setProfile(nowTm, { seen: true });
   return tmRef(nowTm);
 }
+
+// ---------- Odada birlikte ----------
+// "Birlikte bak": film kartı karşı tarafta da açılır (film izlenirken yalnızca sohbete düşer).
+$("filmShow").addEventListener("click", () => {
+  if (!filmOpen) return;
+  if (!connected) { toast("Bağlantı yok, gösterilemedi"); return; }
+  send({ type: "filmShow", title: filmOpen.title, tm: tmRef(filmOpen) });
+});
+function onFilmShown(m) {
+  if (!m.tm || !m.title) return;
+  const item = { ...m.tm, title: m.title };
+  const mine = m.fromId === myId;
+  const line = catEl("button", "sys sysFilm", mine ? `${item.title} karşı tarafa gösterildi` : `${m.from} bir film gösteriyor · ${item.title}`);
+  line.type = "button";
+  line.addEventListener("click", () => openFilm(item));
+  if (typeof appendMsg === "function") appendMsg(line);
+  if (mine) { toast("Karşı tarafa gösterildi"); return; }
+  toast(`${m.from} bir film gösteriyor · ${item.title}`);
+  // Film oynamıyorsa kart doğrudan açılır; izlerken araya girmez.
+  if ($("videoWrap").classList.contains("empty") && $("filmDlg").hidden && $("profDlg").hidden) openFilm(item);
+}
+
+// Oda boşken oynatıcının altında ortak öneriler. İkiniz de aynı listeyi görürsünüz.
+let roomRecsKey = null;
+let roomRecsTimer = 0;
+function roomRecsRefresh() {
+  if (!roomId || !connected) return;
+  const names = [...new Set(members.filter((m) => m.id !== myId && m.name !== myName).map((m) => m.name))].sort();
+  const key = roomId + "|" + names.join(",");
+  if (key === roomRecsKey) return;
+  roomRecsKey = key;
+  clearTimeout(roomRecsTimer);
+  roomRecsTimer = setTimeout(() => loadRoomRecs(key, names), 400);
+}
+async function loadRoomRecs(key, names) {
+  const d = await catApi("/api/tmdb/recs" + (names.length ? "?with=" + encodeURIComponent(names.join(",")) : ""));
+  if (key !== roomRecsKey) return;
+  const box = $("roomRecs");
+  if (d.error || !d.items || !d.items.length) { box.hidden = true; if (d.error && !d.nokey) roomRecsKey = null; return; }
+  $("roomRecsSub").textContent = d.basis === "trend"
+    ? "Bu hafta çok izlenenler. Profilinizde film beğendikçe zevkinize göre değişir."
+    : names.length ? `Senin ve ${names.join(", ")} için, beğendiklerinize göre` : "Beğendiklerine göre. Karşı taraf gelince ortak zevkinize göre yenilenir.";
+  const row = $("roomRecsRow");
+  row.textContent = "";
+  row.scrollLeft = 0;
+  for (const x of d.items) row.appendChild(filmTile(x, x.both ? "İkinize de uygun" : x.because ? `${x.because} gibi` : tmLine(x)));
+  box.hidden = false;
+}
+// Profil değişince (beğeni eklendi) bir sonraki açılışta yenilensin.
+function roomRecsStale() { roomRecsKey = null; }

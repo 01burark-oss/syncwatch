@@ -2,6 +2,7 @@
 //  /api/tmdb/search?q=<ad>            -> film/dizi araması
 //  /api/tmdb/info?type=movie|tv&id=   -> ayrıntı + Türkiye'de hangi platformlarda izlenir
 //  /api/tmdb/match?name=<dosya adı>   -> dosya adından filmi bul
+//  /api/tmdb/home                    -> ana sayfa sıraları (çok izlenenler, vizyondakiler...)
 //  /api/tmdb/recs[?with=ad1,ad2]      -> beğenilenlere göre öneriler (odadakilerle ortak)
 //  /api/profile[?user=<arkadaş>]      -> beğendiklerim / izlediklerim
 //  POST /api/profile                  -> { item, liked?, seen? } ekle, güncelle, çıkar
@@ -14,14 +15,15 @@ const API = "https://api.themoviedb.org/3";
 const LANG = "tr-TR";
 const REGION = "TR";
 const MAX_PROFILE = 300;
-const SEEDS_EACH = 6;   // öneri için kişi başına bakılan film sayısı
+const SEEDS_EACH = 8;   // öneri için kişi başına bakılan film sayısı
+const MAX_RECS = 60;
 
 export type TmType = "movie" | "tv";
 export type TmRef = { id: number; type: TmType; year: number | null; poster: string; rating: number };
 export type TmItem = TmRef & { title: string; overview?: string };
 export type ProfItem = TmRef & { title: string; liked?: number; seen?: number; t: number };
 
-type TmEnv = { TMDB_API_KEY?: string; TMDB_BASE?: string };
+export type TmEnv = { TMDB_API_KEY?: string; TMDB_BASE?: string };
 
 const json = (data: unknown, status = 200, cache = "") =>
   new Response(JSON.stringify(data), {
@@ -29,9 +31,9 @@ const json = (data: unknown, status = 200, cache = "") =>
     headers: { "content-type": "application/json", ...(cache ? { "cache-control": cache } : {}) },
   });
 
-class NoKey extends Error {}
+export class NoKey extends Error {}
 
-async function tm(env: TmEnv, path: string, params: Record<string, string | number> = {}, ttl = 3600): Promise<any> {
+export async function tm(env: TmEnv, path: string, params: Record<string, string | number> = {}, ttl = 3600): Promise<any> {
   const key = String(env.TMDB_API_KEY || "").trim();
   if (!key) throw new NoKey();
   const u = new URL((env.TMDB_BASE || API) + path);
@@ -48,7 +50,7 @@ async function tm(env: TmEnv, path: string, params: Record<string, string | numb
 
 const posterOk = (p: unknown): string => (typeof p === "string" && /^\/[\w.-]{4,80}\.(jpg|png|svg)$/.test(p) ? p : "");
 
-function norm(r: any, type?: TmType): TmItem | null {
+export function norm(r: any, type?: TmType): TmItem | null {
   const t = type || r?.media_type;
   if (t !== "movie" && t !== "tv") return null;
   const title = String((t === "movie" ? r.title : r.name) || "").trim();
@@ -217,36 +219,82 @@ async function recs(env: TmEnv, profiles: ProfItem[][]) {
     for (const item of pick) if (!seeds.some((s) => keyOf(s.item) === keyOf(item))) seeds.push({ item, who });
   });
 
-  if (!seeds.length) {
-    const d = await tm(env, "/trending/all/week", { language: LANG }, 6 * 3600);
-    const items: TmItem[] = [];
-    for (const r of d?.results || []) { const x = norm(r); if (x && x.poster) { delete x.overview; items.push(x); } }
-    return { basis: "trend", items: items.slice(0, 18) };
-  }
+  const slim = (r: any, type?: TmType): TmItem | null => {
+    const x = norm(r, type);
+    if (!x || !x.poster || known.has(keyOf(x))) return null;
+    delete x.overview;
+    return x;
+  };
+  // Bu hafta çok izlenenler: beğeni yokken tek kaynak, öneri az kalınca dolgu.
+  const trending = async (skip: Set<string>, max: number): Promise<TmItem[]> => {
+    const pages = await Promise.all([1, 2, 3].map((page) =>
+      tm(env, "/trending/all/week", { language: LANG, page }, 6 * 3600).catch(() => null)));
+    const out: TmItem[] = [];
+    for (const d of pages) for (const r of d?.results || []) {
+      const x = slim(r);
+      if (x && !skip.has(keyOf(x)) && out.length < max) { skip.add(keyOf(x)); out.push(x); }
+    }
+    return out;
+  };
+
+  if (!seeds.length) return { basis: "trend", items: await trending(new Set(), MAX_RECS) };
 
   type Cand = { item: TmItem; score: number; who: Set<number>; because: string; best: number };
   const cands = new Map<string, Cand>();
-  const lists = await Promise.all(seeds.map((s) =>
-    tm(env, `/${s.item.type}/${s.item.id}/recommendations`, { language: LANG }, 24 * 3600).catch(() => null)));
+  // Az film beğenilmişse her birinden daha derin bakılır (ikinci sayfa ve benzerleri),
+  // böylece liste kısa kalmaz. Toplam istek sayısı 32'yi geçmez.
+  const few = seeds.length <= 6;
+  const jobs: { s: (typeof seeds)[number]; path: string; page: number; weight: number }[] = [];
+  for (const s of seeds) {
+    const base = `/${s.item.type}/${s.item.id}`;
+    jobs.push({ s, path: base + "/recommendations", page: 1, weight: 1 });
+    if (seeds.length <= 10) jobs.push({ s, path: base + "/recommendations", page: 2, weight: 0.5 });
+    if (few) jobs.push({ s, path: base + "/similar", page: 1, weight: 0.4 });
+    if (seeds.length <= 3) jobs.push({ s, path: base + "/similar", page: 2, weight: 0.25 });
+  }
+  const lists = await Promise.all(jobs.map((j) =>
+    tm(env, j.path, { language: LANG, page: j.page }, 24 * 3600).catch(() => null)));
   lists.forEach((d, i) => {
-    const s = seeds[i];
+    const { s, weight } = jobs[i];
     (d?.results || []).slice(0, 20).forEach((r: any, rank: number) => {
-      const item = norm(r, s.item.type);
-      if (!item || !item.poster || known.has(keyOf(item))) return;
-      const w = 1 / (rank + 4);
+      const item = slim(r, s.item.type);
+      if (!item) return;
+      const w = weight / (rank + 4);
       let c = cands.get(keyOf(item));
-      if (!c) { delete item.overview; c = { item, score: 0, who: new Set(), because: s.item.title, best: 0 }; cands.set(keyOf(item), c); }
+      if (!c) { c = { item, score: 0, who: new Set(), because: s.item.title, best: 0 }; cands.set(keyOf(item), c); }
       c.score += w;
       c.who.add(s.who);
       if (w > c.best) { c.best = w; c.because = s.item.title; }
     });
   });
-  const items = [...cands.values()]
+  const items: (TmItem & { because?: string; both?: boolean })[] = [...cands.values()]
     .map((c) => ({ ...c.item, because: c.because, both: c.who.size > 1, score: c.score * (1 + 0.6 * (c.who.size - 1)) * (0.7 + c.item.rating / 20) }))
     .sort((a, b) => b.score - a.score)
-    .slice(0, 18)
+    .slice(0, MAX_RECS)
     .map(({ score, ...x }) => x);
+  if (items.length < 30) items.push(...await trending(new Set(items.map(keyOf)), 30 - items.length));
   return { basis: "likes", items };
+}
+
+// ---------- Ana sayfa sıraları ----------
+const HOME_ROWS: { title: string; path: string; type?: TmType; params?: Record<string, string> }[] = [
+  { title: "Bu hafta çok izlenenler", path: "/trending/all/week" },
+  { title: "Vizyondakiler", path: "/movie/now_playing", type: "movie", params: { region: REGION } },
+  { title: "Öne çıkan diziler", path: "/trending/tv/week", type: "tv" },
+  { title: "En sevilen filmler", path: "/movie/top_rated", type: "movie" },
+  { title: "Yakında", path: "/movie/upcoming", type: "movie", params: { region: REGION } },
+];
+async function homeRows(env: TmEnv) {
+  const lists = await Promise.all(HOME_ROWS.map((r) =>
+    tm(env, r.path, { language: LANG, ...(r.params || {}) }, 6 * 3600).catch((e) => { if (e instanceof NoKey) throw e; return null; })));
+  return HOME_ROWS.map((r, i) => {
+    const items: TmItem[] = [];
+    for (const x of lists[i]?.results || []) {
+      const it = norm(x, r.type);
+      if (it && it.poster) { delete it.overview; items.push(it); }
+    }
+    return { title: r.title, items };
+  }).filter((r) => r.items.length >= 4);
 }
 
 // ---------- HTTP ----------
@@ -290,12 +338,15 @@ export async function catalogApi(req: Request, url: URL, env: TmEnv, acc: Profil
       const m = name ? await match(env, name) : null;
       return json(m || { item: null }, 200, "private, max-age=600");
     }
+    if (p === "/api/tmdb/home") return json({ rows: await homeRows(env) }, 200, "private, max-age=900");
     if (p === "/api/tmdb/recs") {
       const ids = [me];
       for (const n of (q.get("with") || "").split(",").slice(0, 5)) {
         const id = n.trim().toLocaleLowerCase("tr");
         if (id && !ids.includes(id)) ids.push(id);
       }
+      // Odadaki herkes aynı listeyi aynı sırayla görsün.
+      ids.sort();
       const profiles = await Promise.all(ids.map((id) => acc.profileGet(id)));
       return json(await recs(env, profiles));
     }
