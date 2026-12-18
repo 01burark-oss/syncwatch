@@ -128,11 +128,11 @@ input:not([type=file]):focus { outline: none; border-color: var(--accent); }
   aspect-ratio: var(--ar, 16 / 9);
   max-height: calc(100dvh - 140px);
 }
-.videoWrap video { width: 100%; height: 100%; display: block; background: transparent; object-fit: contain; }
+.videoWrap > video { width: 100%; height: 100%; display: block; background: transparent; object-fit: contain; }
 /* Videonun oranı çerçeveye uymazsa (ör. dikey video) kenarlar sayfadan ayrılsın,
    kontrol çubuğu boşlukta asılı durmasın. */
 body:not(.immersive) .videoWrap:not(.empty) { background: #141414; box-shadow: inset 0 0 0 1px rgba(255,255,255,.06); }
-.videoWrap.empty video { visibility: hidden; }
+.videoWrap.empty > video { visibility: hidden; }
 
 .dropzone {
   position: absolute; inset: 0;
@@ -273,7 +273,7 @@ a.ghost { text-decoration: none; }
 
 /* Boşken kutu içeriğe göre uzayabilsin (telefonda teklif kartı sığsın). */
 .videoWrap.empty { aspect-ratio: auto; max-height: none; background: transparent; }
-.videoWrap.empty video { display: none; }
+.videoWrap.empty > video { display: none; }
 .videoWrap.empty .dropzone { position: relative; inset: auto; width: 100%; min-height: clamp(300px, 48vw, 506px); }
 .dropzone.busy .pick { display: none; }
 
@@ -471,7 +471,7 @@ body.immersive .videoWrap {
   aspect-ratio: auto; border-radius: 0; background: #000;
 }
 .videoWrap:fullscreen { width: 100vw; height: 100vh; max-height: none; aspect-ratio: auto; border-radius: 0; }
-body.immersive .videoWrap video { width: 100%; height: 100%; object-fit: contain; transition: width .22s ease; }
+body.immersive .videoWrap > video { width: 100%; height: 100%; object-fit: contain; transition: width .22s ease; }
 body.immersive .chatDock {
   display: flex; position: absolute; top: 0; right: 0; bottom: 0; z-index: 6;
   width: min(340px, 40vw);
@@ -923,6 +923,18 @@ body.immersive .dockOpen .camLayer { right: calc(min(340px, 40vw) + 12px); }
 }
 .camTile.self span { display: none; }
 .videoWrap.cHidden .camTile.self { opacity: .55; }
+/* Oda boşken (henüz video yok) kamera pencereleri dosya seçme kartının üstünde kalsın. */
+.videoWrap.empty .camLayer { z-index: 9; }
+/* Pencereler sürüklenip dört köşeden birine bırakılabilir (cam.js). */
+.camTile { touch-action: none; cursor: grab; }
+.camLayer.dragging { transition: none; }
+.camLayer.dragging .camTile { cursor: grabbing; }
+#camLayer.posL { right: auto; left: 12px; align-items: flex-start; }
+body.immersive #camLayer.posL { left: max(12px, env(safe-area-inset-left)); }
+#camLayer.posB { top: auto; bottom: calc(var(--ctrlH, 76px) + 16px); flex-direction: column-reverse; }
+.videoWrap.empty #camLayer.posB { bottom: 12px; }
+/* Sol üstte "Bas konuş" düğmesi varsa altına insin. */
+.videoWrap:has(.pttBtn:not([hidden])) #camLayer.posL:not(.posB) { top: 66px; }
 
 /* ---------- İzleme listesi ---------- */
 .listBtn { position: relative; }
@@ -949,9 +961,11 @@ body.immersive .dockOpen .camLayer { right: calc(min(340px, 40vw) + 12px); }
 .dockOpen .roomBar { right: calc(min(340px, 40vw) + 12px); }
 @media (max-width: 820px) {
   body:not(.immersive) .camLayer { top: 8px; right: 8px; gap: 6px; }
+  body:not(.immersive) #camLayer.posL { left: 8px; }
+  body:not(.immersive) .videoWrap:has(.pttBtn:not([hidden])) #camLayer.posL:not(.posB) { top: 8px; }
   body:not(.immersive) .camLayer .camTile { width: 84px; min-width: 84px; border-radius: 12px; }
   body:not(.immersive) .camLayer .camTile.big { width: 150px; }
-  body:not(.immersive) .camLayer .camTile.self { width: 48px; min-width: 48px; border-radius: 10px; }
+  body:not(.immersive) .camLayer .camTile.self { width: 64px; min-width: 64px; border-radius: 10px; }
   body:not(.immersive) .camLayer .camTile.self.big { width: 84px; }
 }
 /* Çubuk açıkken bildirim ve kamera pencereleri üstüne binmesin. */
