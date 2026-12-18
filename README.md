@@ -12,7 +12,7 @@ Her şey Cloudflare'de çalışır, ayrı bir sunucu yoktur.
 - **Durable Objects:** Her oda bir Durable Object'tir. Oynatma durumunu (`oynuyor mu, konum, sunucu zamanı`), sohbeti ve odadakileri tutar. Durum kalıcıdır; ertesi gün aynı odaya girince kaldığınız yer hatırlanır.
 - **R2:** "Odaya yükle" ile paylaşılan video dosyaları burada durur. Yükleme 5 MB'lık parçalarla, aynı anda 4 koldan yapılır; yarıda kalırsa kalan parçalardan devam eder. İndirme de aynı anda birkaç koldan iner, kesilirse kaldığı yerden sürer. Odaya yeni dosya yüklenince eskisi silinir.
 - **Cihazdan cihaza:** Dosya odaya yüklenmemişse, karşı tarafın açtığı dosya doğrudan onun tarayıcısından (WebRTC) indirilebilir. Hız için aktarım 3-4 paralel bağlantıya bölünür. Sunucu yalnızca bağlantı mesajlarını taşır.
-- **Torrent kaynağı:** Link kutusuna magnet ya da `.torrent` linki yapıştırılınca link odaya eklenir ve herkes görür; herkes dosyayı aynı kaynaktan kendi cihazına indirir. Android uygulamasında indirme uygulamanın içinde yapılır (`mobile/src-tauri/torrent`, librqbit) ve bitince video kendiliğinden açılır. Tarayıcılar torrent ağına bağlanamadığı için orada link kullanıcının kendi torrent programında açılır. Uygulama yalnızca yapıştırılan linki indirir; arama ya da katalog yoktur, indirme bitince paylaşım durur.
+- **Torrent kaynağı:** Link kutusuna magnet ya da `.torrent` linki yapıştırılınca link odaya eklenir ve herkes görür; herkes dosyayı aynı kaynaktan kendi cihazına indirir. Android ve Windows uygulamasında indirme uygulamanın içinde yapılır (`mobile/src-tauri/torrent`, librqbit) ve bitince video kendiliğinden açılır. Tarayıcılar torrent ağına bağlanamadığı için orada link kullanıcının kendi torrent programında açılır. Uygulama yalnızca yapıştırılan linki indirir; arama ya da katalog yoktur, indirme bitince paylaşım durur.
 - **Sesli sohbet:** Üstteki mikrofon butonu. WebRTC ile yalnızca ses; Opus mono, en fazla 24 kbps, sessizken veri göndermez (DTX), paket kaybına dayanıklı (FEC). Yankı ve gürültü engelleme açık. Biri konuşurken video sesi otomatik kısılır, konuşanın avatarı yanar.
 - **Senkron:** İstemciler sunucu saatiyle aradaki farkı ölçer. Her 0,5 saniyede beklenen konumla karşılaştırır:
   - 1 saniyeden büyük fark: direkt o saniyeye atlar.
@@ -126,3 +126,16 @@ güncellenmiş olur, yeniden kurmak gerekmez. İnternet yoksa "Tekrar dene" ekra
   üstüne kurulur. `web/.well-known/assetlinks.json` bu anahtarla eşleşir.
 - Simgeyi değiştirmek için `mobile/assets/icon-only.png`'yi güncelleyip `mobile` içinde
   `npx tauri icon assets/icon-only.png` çalıştır.
+
+## Windows uygulaması
+
+Aynı `mobile/` kabuğu Windows için de derlenir: canlı siteyi bir pencerede açar ve
+Android'deki torrent indiriciyi kullanır, böylece odaya yapıştırılan torrent linki
+bilgisayarda da uygulamanın içinde iner. Tarayıcı sürümünden başka farkı yoktur.
+
+- Windows'a özgü ayarlar (pencere boyutu, kurulum dosyası) `mobile/src-tauri/tauri.windows.conf.json` içindedir.
+- `.github/workflows/windows.yml` kurulum dosyasını derler ve `web/indir/syncwatch-kurulum.exe`
+  olarak işler. Windows tarayıcısında giriş ekranında "Windows uygulamasını indir" bağlantısı çıkar.
+- Kurulum dosyası imzalı değildir; Windows ilk açılışta "Windows kişisel bilgisayarınızı korudu"
+  uyarısı gösterir ("Ek bilgi" → "Yine de çalıştır"). Yönetici izni istemez.
+- Site, Windows uygulamasında olduğunu `window.__TAURI_INTERNALS__` köprüsünden anlar (`desktopApp`, `web/app.js`).

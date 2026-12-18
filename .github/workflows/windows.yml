@@ -1,0 +1,84 @@
+# Windows uygulamasını (mobile/ içindeki aynı Tauri kabuğu) derler. Kurulum dosyası,
+# sitede /indir/syncwatch-kurulum.exe adresinden indirilebilsin diye web/indir/ içine
+# işlenir; ayrıca derleme çıktısı olarak da saklanır.
+name: Windows uygulaması
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "mobile/**"
+      - "!mobile/src-tauri/gen/android/**"
+      - ".github/workflows/windows.yml"
+  pull_request:
+    paths:
+      - "mobile/**"
+      - "!mobile/src-tauri/gen/android/**"
+      - ".github/workflows/windows.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mobile/src-tauri
+
+      # Gömülü torrent indiriciyi Windows'ta da dene.
+      - name: Torrent indiriciyi test et
+        working-directory: mobile/src-tauri
+        run: cargo test -p syncwatch-torrent
+
+      - name: Kurulum dosyasını derle (Tauri, NSIS)
+        working-directory: mobile
+        run: |
+          npm ci
+          npx tauri build --bundles nsis
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe syncwatch-kurulum.exe
+          ls -l syncwatch-kurulum.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: syncwatch-windows
+          path: mobile/syncwatch-kurulum.exe
+
+      - name: Kurulum dosyasını siteye koy
+        if: github.ref == 'refs/heads/main'
+        run: |
+          # Android iş akışındaki gibi: yalnızca dosyayı en güncel main'in üstüne işle.
+          cp mobile/syncwatch-kurulum.exe "$RUNNER_TEMP/syncwatch-kurulum.exe"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for i in 1 2 3 4; do
+            git fetch origin main
+            git reset --hard origin/main
+            git clean -fdq
+            mkdir -p web/indir
+            cp "$RUNNER_TEMP/syncwatch-kurulum.exe" web/indir/syncwatch-kurulum.exe
+            git add web/indir/syncwatch-kurulum.exe
+            git commit -m "Windows uygulaması güncellendi (derleme ${{ github.run_number }})"
+            if git push origin HEAD:main; then exit 0; fi
+            sleep 5
+          done
+          exit 1
