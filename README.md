@@ -68,6 +68,8 @@ ffmpeg -i bolum.mkv -map 0:s:0 bolum.srt
 
 Video zaten H.264 ise yalnızca kapsayıcıyı değiştirmek çok daha hızlıdır: `ffmpeg -i bolum.mkv -c:v copy -c:a aac bolum.mp4`
 
+Sesi AC3 ya da E-AC3 (Dolby Digital / DDP) olan MKV ve MP4'lerde ses uygulamanın kendisi tarafından çözülüp çalınır (`web/sescoz.js`, FFmpeg'in çözücüsünün WASM derlemesi). DTS ve TrueHD hâlâ çalınamaz; o zaman uyarı çıkar.
+
 ## Mesaj protokolü (WebSocket, JSON)
 
 Bağlantı: `/ws?room=<oda>&cid=<sekme kimliği>`

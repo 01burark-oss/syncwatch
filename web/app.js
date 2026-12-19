@@ -986,10 +986,18 @@ function watchAudio(f, ext) {
   if (!/^(mkv|mp4|m4v|mov)$/.test(ext) || IS_SAFARI) return; // Safari AC3'ü çalabiliyor
   badAudioCodec(f).then((codec) => {
     if (!codec || myFileObj !== f) return;
-    const warn = () => {
+    const say = () => {
       if (myFileObj !== f) return;
       openDiag(f, `ses çalınamıyor ${codec}`);
-      setCodecWarn(`Bu videonun sesi ${codec} biçiminde ve bu tarayıcı o sesi çalamıyor: görüntü oynar ama ses gelmez. Sesli izlemek için sesi AAC olan bir sürüm kullan.`);
+      setCodecWarn(`Bu videonun sesi ${codec} biçiminde ve bu tarayıcı o sesi çalamıyor: görüntü oynar ama ses gelmez. Sesli izlemek için sesi AAC olan bir sürüm kullan.`, f);
+    };
+    // AC3 / E-AC3: sesi uygulama kendisi çözüp çalar (sescoz.js); olmazsa uyar.
+    const own = /AC3/.test(codec) && typeof sesCoz === "function";
+    if (own) sesCozHazirla().catch(() => {});
+    const warn = () => {
+      if (myFileObj !== f) return;
+      if (!own) { say(); return; }
+      sesCoz({ file: f }).then((ok) => { if (!ok) say(); });
     };
     if (!("webkitAudioDecodedByteCount" in video)) { warn(); return; }
     // Chrome/Edge: birkaç saniye oynadıktan sonra gerçekten ses çözülüyor mu bak.
@@ -998,7 +1006,7 @@ function watchAudio(f, ext) {
       if (myFileObj !== f) { video.removeEventListener("timeupdate", check); return; }
       if (video.paused) return;
       if (from == null) { from = video.currentTime; return; }
-      if (video.currentTime - from < 2) return;
+      if (video.currentTime - from < (own ? 1 : 2)) return;
       video.removeEventListener("timeupdate", check);
       if (video.webkitAudioDecodedByteCount === 0 && video.webkitVideoDecodedByteCount > 0) warn();
     };
