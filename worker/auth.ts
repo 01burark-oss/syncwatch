@@ -3,6 +3,11 @@
 // Şifreler PBKDF2 ile tuzlanıp özetlenir; oturum anahtarının kendisi değil
 // yalnızca özeti saklanır. Tarayıcı oturumu HttpOnly çerezle taşır; mobil
 // uygulama için aynı anahtar "Authorization: Bearer" ya da ?token= ile de olur.
+//
+// Şifresini unutan için: hesaplarda e-posta yoktur, bu yüzden her hesabın tek
+// kullanımlık bir kurtarma kodu olur (yalnızca özeti saklanır). Kod kayıtta
+// gösterilir, oturumu açık bir cihazda Profil'den yenisi alınabilir. Kodla
+// şifre yenilenince bütün eski oturumlar kapanır ve yeni bir kod verilir.
 import { DurableObject } from "cloudflare:workers";
 import { Social } from "./friends";
 import { Profiles } from "./tmdb";
@@ -14,7 +19,7 @@ const PBKDF2_ITER = 100_000;
 const LOCK_AFTER = 5;           // art arda bu kadar yanlış şifreden sonra
 const LOCK_MS = 5 * 60 * 1000;  // bu süre bekletilir
 
-type User = { name: string; salt: string; hash: string; created: number };
+type User = { name: string; salt: string; hash: string; created: number; rec?: string };
 type Session = { user: string; name: string; exp: number };
 export type AuthUser = { user: string; name: string };
 
@@ -38,6 +43,24 @@ async function hashPassword(password: string, salt: string): Promise<string> {
     { name: "PBKDF2", hash: "SHA-256", salt: enc.encode(salt), iterations: PBKDF2_ITER }, key, 256);
   return hex(bits);
 }
+
+// Kurtarma kodu: karışmayan 31 karakterden 12 tane (yaklaşık 59 bit), XXXX-XXXX-XXXX.
+const REC_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+function newRecoveryCode(): string {
+  let out = "";
+  while (out.length < 12) {
+    const b = new Uint8Array(24);
+    crypto.getRandomValues(b);
+    for (const x of b) if (x < 248 && out.length < 12) out += REC_CHARS[x % 31]; // 248 = 8 * 31, sapma olmasın
+  }
+  return out.slice(0, 4) + "-" + out.slice(4, 8) + "-" + out.slice(8);
+}
+// Yazılan kodu karşılaştırılacak biçime getirir (boşluk, tire, küçük harf önemsiz).
+export function cleanRecoveryCode(v: unknown): string {
+  const s = typeof v === "string" ? v.toLocaleUpperCase("en").replace(/[^A-Z0-9]/g, "") : "";
+  return s.length === 12 ? s : "";
+}
+const recHash = (code: string) => sha256("rec:" + code.replace(/-/g, ""));
 
 function sameText(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
@@ -82,15 +105,16 @@ export class Accounts extends DurableObject {
   // Arkadaşsa görünen adını döndürür.
   async profileFriend(id: string, other: string) { return (await this.prof.isFriend(id, other)) ? this.prof.nameOf(other) : null; }
 
-  async register(name: string, password: string): Promise<{ ok: true; token: string; name: string } | { ok: false; error: string; status: number }> {
+  async register(name: string, password: string): Promise<{ ok: true; token: string; name: string; recovery: string } | { ok: false; error: string; status: number }> {
     const key = userKey(name);
     if (await this.ctx.storage.get(key)) return { ok: false, error: "Bu kullanıcı adı alınmış", status: 409 };
     const count = (await this.ctx.storage.get<number>("count")) ?? 0;
     if (count >= MAX_USERS) return { ok: false, error: "Yeni hesap açılamıyor", status: 403 };
     const salt = randomHex(16);
-    const user: User = { name, salt, hash: await hashPassword(password, salt), created: Date.now() };
+    const recovery = newRecoveryCode();
+    const user: User = { name, salt, hash: await hashPassword(password, salt), created: Date.now(), rec: await recHash(recovery) };
     await this.ctx.storage.put({ [key]: user, count: count + 1 });
-    return { ok: true, token: await this.newSession(key, name), name };
+    return { ok: true, token: await this.newSession(key, name), name, recovery };
   }
 
   async login(name: string, password: string): Promise<{ ok: true; token: string; name: string } | { ok: false; error: string; status: number }> {
@@ -108,6 +132,47 @@ export class Accounts extends DurableObject {
     }
     await this.ctx.storage.delete(failKey);
     return { ok: true, token: await this.newSession(key, user.name), name: user.name };
+  }
+
+  // Oturumu açık kullanıcıya yeni kurtarma kodu verir; eskisi geçersiz olur.
+  async recoveryNew(id: string): Promise<string | null> {
+    const key = "u:" + id;
+    const user = await this.ctx.storage.get<User>(key);
+    if (!user) return null;
+    const recovery = newRecoveryCode();
+    user.rec = await recHash(recovery);
+    await this.ctx.storage.put(key, user);
+    return recovery;
+  }
+
+  // Kurtarma koduyla yeni şifre. Başarılıysa eski oturumların hepsi kapanır
+  // (dropped: Worker'ın belleğindeki kopyalar da silinsin diye) ve yeni kod döner.
+  async reset(name: string, code: string, password: string): Promise<
+    { ok: true; token: string; name: string; recovery: string; dropped: string[] } | { ok: false; error: string; status: number }> {
+    const key = userKey(name);
+    const failKey = "r:" + key;
+    const fail = (await this.ctx.storage.get<{ n: number; until: number }>(failKey)) ?? { n: 0, until: 0 };
+    if (fail.until > Date.now()) return { ok: false, error: "Çok fazla deneme. Birkaç dakika sonra tekrar dene.", status: 429 };
+    const user = await this.ctx.storage.get<User>(key);
+    const given = await recHash(code);
+    if (!user || !user.rec || !sameText(given, user.rec)) {
+      fail.n++;
+      if (fail.n >= LOCK_AFTER) { fail.n = 0; fail.until = Date.now() + LOCK_MS; }
+      await this.ctx.storage.put(failKey, fail);
+      return { ok: false, error: "Kullanıcı adı ya da kurtarma kodu yanlış", status: 401 };
+    }
+    const recovery = newRecoveryCode();
+    user.salt = randomHex(16);
+    user.hash = await hashPassword(password, user.salt);
+    user.rec = await recHash(recovery);
+    const dropped: string[] = [];
+    for (const [k, s] of await this.ctx.storage.list<Session>({ prefix: "s:" })) {
+      if (s.user === key) dropped.push(k);
+    }
+    for (let i = 0; i < dropped.length; i += 128) await this.ctx.storage.delete(dropped.slice(i, i + 128));
+    await this.ctx.storage.put(key, user);
+    await this.ctx.storage.delete([failKey, "f:" + key]);
+    return { ok: true, token: await this.newSession(key, user.name), name: user.name, recovery, dropped: dropped.map((k) => k.slice(2)) };
   }
 
   async check(tokenHash: string): Promise<AuthUser | null> {

@@ -16,7 +16,7 @@ import { subsApi } from "./subfind";
 import { aiRecs } from "./ai";
 import { catalogApi, cleanTm, type ProfileStore, type TmRef } from "./tmdb";
 import { DurableObject } from "cloudflare:workers";
-import { Accounts, AuthUser, cleanUsername, readToken, sessionCookie, sha256 } from "./auth";
+import { Accounts, AuthUser, cleanRecoveryCode, cleanUsername, readToken, sessionCookie, sha256 } from "./auth";
 export { Accounts };
 
 export interface Env {
@@ -222,9 +222,34 @@ async function authApi(req: Request, url: URL, env: Env): Promise<Response> {
     }
     const r = register ? await accounts(env).register(name, password) : await accounts(env).login(name, password);
     if (!r.ok) return json({ error: r.error }, r.status);
-    return new Response(JSON.stringify({ ok: true, name: r.name, token: r.token }), {
+    return new Response(JSON.stringify({ ok: true, name: r.name, token: r.token, recovery: "recovery" in r ? r.recovery : undefined }), {
       headers: { "content-type": "application/json", "set-cookie": sessionCookie(r.token, url) },
     });
+  }
+
+  // Şifremi unuttum: kullanıcı adı + kurtarma kodu + yeni şifre.
+  if (p === "/api/auth/reset" && req.method === "POST") {
+    let body: { name?: unknown; password?: unknown; code?: unknown };
+    try { body = await req.json(); } catch { return json({ error: "Eksik bilgi" }, 400); }
+    const name = cleanUsername(body.name);
+    const code = cleanRecoveryCode(body.code);
+    const password = typeof body.password === "string" ? body.password : "";
+    if (password.length < 6 || password.length > 200) return json({ error: "Yeni şifre en az 6 karakter olmalı" }, 400);
+    if (!name || !code) return json({ error: "Kullanıcı adı ya da kurtarma kodu yanlış" }, 400);
+    const r = await accounts(env).reset(name, code, password);
+    if (!r.ok) return json({ error: r.error }, r.status);
+    for (const h of r.dropped) authCache.delete(h);
+    return new Response(JSON.stringify({ ok: true, name: r.name, token: r.token, recovery: r.recovery }), {
+      headers: { "content-type": "application/json", "set-cookie": sessionCookie(r.token, url) },
+    });
+  }
+
+  // Oturumu açık cihazdan yeni kurtarma kodu al (eskisi geçersiz olur).
+  if (p === "/api/auth/recovery" && req.method === "POST") {
+    const u = await currentUser(req, url, env);
+    if (!u) return json({ error: "Giriş yapman gerekiyor", auth: false }, 401);
+    const recovery = await accounts(env).recoveryNew(u.user);
+    return recovery ? json({ ok: true, recovery }) : json({ error: "Hesap bulunamadı" }, 404);
   }
 
   return json({ error: "Bulunamadı" }, 404);

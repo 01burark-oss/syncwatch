@@ -30,16 +30,24 @@
       <h1>SyncWatch</h1>
       <p id="joinLead" class="lead">Uzaktayken de aynı anda izleyin.</p>
       <form id="authForm" class="authForm" hidden>
-        <div class="authTabs" role="tablist">
+        <div id="authTabs" class="authTabs" role="tablist">
           <button id="tabLogin" class="authTab on" type="button" role="tab" aria-selected="true">Giriş yap</button>
           <button id="tabRegister" class="authTab" type="button" role="tab" aria-selected="false">Kayıt ol</button>
+        </div>
+        <div id="authForgotHead" class="authForgotHead" hidden>
+          <strong>Şifreni yenile</strong>
+          <p>Kullanıcı adını ve kurtarma kodunu yaz, yeni şifreni belirle.</p>
         </div>
         <label class="field">
           <span>Kullanıcı adı</span>
           <input id="authName" maxlength="24" required autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="ör. burak">
         </label>
+        <label id="authRecField" class="field" hidden>
+          <span>Kurtarma kodu</span>
+          <input id="authRec" class="recInput" maxlength="20" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX">
+        </label>
         <label class="field">
-          <span>Şifre</span>
+          <span id="authPassLabel">Şifre</span>
           <input id="authPass" type="password" maxlength="200" required autocomplete="current-password" placeholder="Şifren">
         </label>
         <label id="authCodeField" class="field" hidden>
@@ -48,6 +56,8 @@
         </label>
         <button id="authBtn" class="primary big" type="submit">Giriş yap</button>
         <p id="authErr" class="joinErr" hidden></p>
+        <button id="authForgot" class="linkBtn authLink" type="button">Şifreni mi unuttun?</button>
+        <p id="authForgotHelp" class="authHelp" hidden>Kodun yok mu? Oturumun açık olan bir cihazda Profil sayfasından "Kurtarma kodu" ile yenisini alabilirsin.</p>
       </form>
       <form id="joinForm" autocomplete="off" hidden>
         <p class="who">Merhaba, <strong id="whoName"></strong> · <button id="logoutBtn" class="linkBtn" type="button">Çıkış yap</button></p>
@@ -113,6 +123,7 @@
         <span id="pgAvatar" class="avatar big"></span>
         <div><h2 id="pgName"></h2><small id="pgCount"></small></div>
         <span class="spacer"></span>
+        <button id="pgRecovery" class="ghost small" type="button">Kurtarma kodu</button>
         <button id="pgLogout" class="ghost small" type="button">Çıkış yap</button>
       </header>
       <div id="pgTabs" class="catTabs" role="tablist">
@@ -600,6 +611,7 @@
   <script src="torrent.js"></script>
   <script src="dlstream.js"></script>
   <script src="endask.js"></script>
+  <script src="recover.js"></script>
   <script src="devam.js"></script>
   <script src="filmtorrents.js"></script>
   <script src="friends.js"></script>

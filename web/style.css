@@ -1036,3 +1036,19 @@ body.immersive #camLayer.posL { left: max(12px, env(safe-area-inset-left)); }
   .endAsk { align-items: flex-end; padding: 10px; }
   .endAskCard { max-width: none; }
 }
+
+/* ---------- Şifremi unuttum / kurtarma kodu (recover.js) ---------- */
+.authLink { justify-self: center; font-size: 14px; padding: 6px 10px; }
+.authForgotHead { text-align: left; padding: 0 6px; }
+.authForgotHead strong { font-size: 17px; font-weight: 600; }
+.authForgotHead p { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+.authHelp { margin: 0; font-size: 12px; color: var(--muted); }
+.recInput { text-transform: uppercase; letter-spacing: .08em; }
+.recInput::placeholder { letter-spacing: .08em; }
+.recCode {
+  margin: 14px 0 18px; padding: 14px 18px; border-radius: 18px; background: var(--surface-2); color: var(--accent);
+  font: 600 20px/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .08em;
+  user-select: all; -webkit-user-select: all; white-space: nowrap;
+}
+.recGap { margin: 0 0 18px; }
+.profHead { flex-wrap: wrap; row-gap: 10px; }

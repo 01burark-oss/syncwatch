@@ -23,7 +23,7 @@ Proje sahibi Türkçe yazar. Arayüz metinleri, kod yorumları, commit ve PR ba�
 ### worker/
 
 - `index.ts`: HTTP yönlendirme (`/api/...`, `/ws`), R2 yükleme/indirme uçları, `Env` tipi ve her odanın durumunu tutan `Room` Durable Object'i (oynatma, sohbet, odadakiler, izleme listesi, sinyal mesajları).
-- `auth.ts`: `Accounts` Durable Object'i (tek nesne): hesaplar, oturumlar, çerez.
+- `auth.ts`: `Accounts` Durable Object'i (tek nesne): hesaplar, oturumlar, çerez. Şifremi unuttum, tek kullanımlık kurtarma koduyla çalışır (e-posta yok): `/api/auth/reset` ve `/api/auth/recovery`.
 - `friends.ts`: arkadaşlık, oda daveti, kim hangi odada. Veri `Accounts` içinde durur.
 - `push.ts`: Web Push (saf WebCrypto, VAPID). `fcm.ts`: Android uygulamasına Firebase üzerinden bildirim.
 - `tmdb.ts`: film kataloğu, profil listeleri, öneriler. `ai.ts`: "Ne izlesek?" (Workers AI, sonuçlar TMDB ile doğrulanır).
@@ -38,6 +38,7 @@ Proje sahibi Türkçe yazar. Arayüz metinleri, kod yorumları, commit ve PR ba�
 - `voice.js`, `cam.js`: sesli sohbet ve kamera. `web/vendor/rnnoise/`: gürültü engelleme (dışarıdan alınmış, dokunma).
 - `player.js`, `subs.js`: oynatıcı düğmeleri, altyazı.
 - `list.js`, `catalog.js`, `home.js`, `ai.js`: izleme listesi, katalog, ana sayfa, yapay zekâ önerisi.
+- `recover.js`: kurtarma kodu penceresi (kayıttan ve şifre yenilemeden sonra kodu gösterir, Profil'deki "Kurtarma kodu" düğmesi). "Şifreni mi unuttun?" formu `app.js` içindeki `showAuth`'tadır.
 - `endask.js`: film bitince uygulamanın indirdiği kopyanın silinip silinmeyeceğini sorar (kullanıcının kendi seçtiği dosyaya dokunmaz).
 - `devam.js`: izlemeye devam et. Dosya katalogla eşleşmişse kaldığın yer hesaba yazılır (`/api/continue`, `Accounts` içinde `cont:<kimlik>`; dizide yapım başına tek kayıt). Ana sayfadaki "İzlemeye devam et" sırası, film kartındaki "Kaldığın bölüm", odada "Kaldığın yerden devam et" önerisi ve bölüm bitince sıradaki bölüme geçiş buradadır. Sıradaki bölüm yalnızca eldeki kaynaktan açılır: birlikte seçilmiş dosyalar ya da odadaki torrentin içindeki başka bir dosya (`torrent.js` içinde `startTorrent({ name, pick, onNone })`). Yoksa bölüm yalnızca gösterilir.
 - `buffer.js`: takılmadan izleme eşiği. Film inerken izleniyorsa (torrent ya da odadan indirme) ölçülen ortalama hız, dosya boyutu ve film süresine göre "şimdi başlarsak sonuna kadar yeter mi" hesabını yapar; yetmiyorsa `app.js` içindeki takılma döngüsü odayı bekletir ve tahmini süreyi gösterir.

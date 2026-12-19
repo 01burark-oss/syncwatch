@@ -65,7 +65,7 @@ function normalizeCode(v) {
 
 function showAuth(needCode) {
   const form = $("authForm");
-  let register = false;
+  let mode = "login"; // "login" | "register" | "forgot" (şifremi unuttum)
   form.hidden = false;
   $("joinLead").textContent = new URLSearchParams(location.search).get("oda")
     ? "Odaya girmek için önce giriş yap." : "Uzaktayken de aynı anda izleyin.";
@@ -73,38 +73,59 @@ function showAuth(needCode) {
   $("authName").value = last;
   (last ? $("authPass") : $("authName")).focus();
   const err = (t) => { $("authErr").textContent = t; $("authErr").hidden = !t; };
-  const setMode = (reg) => {
-    register = reg;
+  const setMode = (m) => {
+    mode = m;
+    const reg = m === "register", forgot = m === "forgot";
     $("tabLogin").classList.toggle("on", !reg);
     $("tabRegister").classList.toggle("on", reg);
     $("tabLogin").setAttribute("aria-selected", String(!reg));
     $("tabRegister").setAttribute("aria-selected", String(reg));
-    $("authBtn").textContent = reg ? "Hesap oluştur" : "Giriş yap";
-    $("authPass").autocomplete = reg ? "new-password" : "current-password";
-    $("authPass").placeholder = reg ? "En az 6 karakter" : "Şifren";
+    $("authTabs").hidden = forgot;
+    $("authForgotHead").hidden = !forgot;
+    $("authRecField").hidden = !forgot;
+    $("authRec").required = forgot;
+    $("authForgotHelp").hidden = !forgot;
+    $("authForgot").hidden = reg;
+    $("authForgot").textContent = forgot ? "Girişe dön" : "Şifreni mi unuttun?";
+    $("authPassLabel").textContent = forgot ? "Yeni şifre" : "Şifre";
+    $("authBtn").textContent = forgot ? "Şifreyi yenile" : reg ? "Hesap oluştur" : "Giriş yap";
+    $("authPass").autocomplete = reg || forgot ? "new-password" : "current-password";
+    $("authPass").placeholder = reg || forgot ? "En az 6 karakter" : "Şifren";
     $("authCodeField").hidden = !(reg && needCode);
     $("authCode").required = !!(reg && needCode);
     err("");
   };
-  $("tabLogin").addEventListener("click", () => setMode(false));
-  $("tabRegister").addEventListener("click", () => setMode(true));
+  $("tabLogin").addEventListener("click", () => setMode("login"));
+  $("tabRegister").addEventListener("click", () => setMode("register"));
+  $("authForgot").addEventListener("click", () => {
+    setMode(mode === "forgot" ? "login" : "forgot");
+    $("authPass").value = "";
+    (mode === "forgot" ? ($("authName").value ? $("authRec") : $("authName")) : $("authPass")).focus();
+  });
   form.addEventListener("input", () => err(""));
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const btn = $("authBtn");
     btn.disabled = true;
     try {
-      const r = await fetch(register ? "/api/auth/register" : "/api/auth/login", {
+      const forgot = mode === "forgot";
+      const r = await fetch("/api/auth/" + (forgot ? "reset" : mode), {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name: $("authName").value.trim(), password: $("authPass").value, code: $("authCode").value.trim() }),
+        body: JSON.stringify({
+          name: $("authName").value.trim(), password: $("authPass").value,
+          code: (forgot ? $("authRec") : $("authCode")).value.trim(),
+        }),
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.ok) { err(d.error || "Bir sorun oldu, tekrar dene."); return; }
       safeSet("sw-user", d.name);
       form.hidden = true;
       $("authPass").value = "";
+      $("authRec").value = "";
       startJoin(d.name);
+      // Yeni hesap ya da yenilenen şifre: kurtarma kodunu bir kez göster (recover.js).
+      if (d.recovery && typeof showRecoveryCode === "function") showRecoveryCode(d.recovery, forgot ? "reset" : "new");
     } catch {
       err("Sunucuya ulaşılamadı. İnternetini kontrol et.");
     } finally {
