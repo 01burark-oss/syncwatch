@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use base64::Engine as _;
-use syncwatch_torrent::{Engine, Source, Status, StreamError, Want};
+use syncwatch_torrent::{Engine, Saved, Source, Status, StreamError, Want};
 use tauri::{AppHandle, Manager, State, Url};
 use tauri_plugin_deep_link::DeepLinkExt;
 
@@ -70,6 +70,17 @@ fn torrent_status(engine: Torrent<'_>) -> Status {
 async fn torrent_cancel(engine: Torrent<'_>, delete: bool) -> Result<(), String> {
     engine.cancel(delete).await;
     Ok(())
+}
+
+/// Ayarlar > İndirilenler: cihazda duran torrent indirmeleri.
+#[tauri::command]
+fn torrent_saved(engine: Torrent<'_>) -> Vec<Saved> {
+    engine.saved()
+}
+
+#[tauri::command]
+async fn torrent_delete_saved(engine: Torrent<'_>, id: String) -> Result<(), String> {
+    engine.delete_saved(&id).await.map_err(|e| e.to_string())
 }
 
 /// İnmiş dosyanın bir parçası (base64).
@@ -184,7 +195,9 @@ pub fn run() {
             torrent_choose,
             torrent_status,
             torrent_cancel,
-            torrent_read
+            torrent_read,
+            torrent_saved,
+            torrent_delete_saved
         ])
         .setup(|app| {
             let handle = app.handle().clone();

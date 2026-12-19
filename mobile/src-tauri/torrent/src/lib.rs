@@ -22,6 +22,8 @@ use serde::Serialize;
 type ManagedTorrentHandle = Arc<ManagedTorrent>;
 
 const VIDEO_EXT: &[&str] = &["mp4", "mkv", "webm", "mov", "m4v", "avi", "ts", "m2ts", "wmv", "flv", "mpg", "mpeg"];
+/// İndirme klasöründe, inen videonun adını tutan dosya.
+const NAME_FILE: &str = ".syncwatch-ad";
 /// Magnet linkinde dosya listesi eşlerden gelir; kimse yoksa sonsuza dek beklemesin.
 const META_TIMEOUT: Duration = Duration::from_secs(150);
 
@@ -65,6 +67,19 @@ pub struct Status {
     /// Hata kodu: meta_timeout | no_video | bad_link | failed
     pub error: Option<String>,
     pub detail: Option<String>,
+}
+
+/// Cihazda duran bir torrent indirmesi (Ayarlar > İndirilenler).
+#[derive(Clone, Debug, Serialize)]
+pub struct Saved {
+    /// Klasör adı (torrentin özeti); silerken bu verilir.
+    pub id: String,
+    /// İçindeki en büyük dosyanın adı.
+    pub name: String,
+    /// Klasörün diskte kapladığı toplam boyut.
+    pub size: u64,
+    /// Şu an inen ya da açık olan indirme mi.
+    pub active: bool,
 }
 
 /// İnerken izleme için dosyadan okunan bir parça.
@@ -404,6 +419,9 @@ impl Engine {
         // Başka torrentlerden kalan yarım dosyalar yer tutmasın.
         self.clean_except(Some(&out));
         std::fs::create_dir_all(&out)?;
+        // Ayarlar > İndirilenler hangi videonun indiğini buradan bilir (torrent
+        // seçilmeyen dosyaları da yer açmak için boş ya da yarım oluşturabiliyor).
+        let _ = std::fs::write(out.join(NAME_FILE), &file.name);
         let opts = AddTorrentOptions {
             only_files: Some(vec![index]),
             // Yarım kalan indirme kaldığı yerden sürsün.
@@ -469,6 +487,60 @@ impl Engine {
         if delete_files {
             self.clean_except(None);
         }
+    }
+
+    /// Şu anki indirmenin klasörü (varsa).
+    fn current_dir(&self) -> Option<PathBuf> {
+        let g = self.inner.lock().unwrap();
+        match g.phase {
+            Phase::Downloading | Phase::Done => g.pending.as_ref().map(|p| self.dir.join(&p.hash)),
+            _ => None,
+        }
+    }
+
+    /// Cihazda duran torrent indirmeleri.
+    pub fn saved(&self) -> Vec<Saved> {
+        let current = self.current_dir();
+        let Ok(rd) = std::fs::read_dir(&self.dir) else { return Vec::new() };
+        let mut out = Vec::new();
+        for e in rd.flatten() {
+            let p = e.path();
+            let id = e.file_name().to_string_lossy().into_owned();
+            if p.is_dir() {
+                let (size, biggest) = dir_summary(&p);
+                if size == 0 {
+                    continue;
+                }
+                let name = std::fs::read_to_string(p.join(NAME_FILE))
+                    .ok()
+                    .map(|n| n.trim().to_string())
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or(biggest);
+                out.push(Saved { active: current.as_deref() == Some(p.as_path()), id, name, size });
+            } else if let Ok(m) = e.metadata() {
+                out.push(Saved { id: id.clone(), name: id, size: m.len(), active: false });
+            }
+        }
+        out.sort_by(|a, b| b.size.cmp(&a.size));
+        out
+    }
+
+    /// Cihazdaki bir torrent indirmesini siler (`id`: `saved` listesindeki).
+    /// O indirme şu an sürüyorsa önce durdurulur.
+    pub async fn delete_saved(&self, id: &str) -> anyhow::Result<()> {
+        if id.is_empty() || id == "." || id == ".." || id.contains(['/', '\\']) {
+            anyhow::bail!("geçersiz ad");
+        }
+        let p = self.dir.join(id);
+        if self.current_dir().as_deref() == Some(p.as_path()) {
+            self.cancel(false).await;
+        }
+        if p.is_dir() {
+            std::fs::remove_dir_all(&p)?;
+        } else if p.exists() {
+            std::fs::remove_file(&p)?;
+        }
+        Ok(())
     }
 
     fn clean_except(&self, keep: Option<&Path>) {
@@ -577,6 +649,30 @@ impl Engine {
         buf.truncate(n);
         Ok(buf)
     }
+}
+
+/// Klasördeki dosyaların toplam boyutu ve en büyük dosyanın adı.
+fn dir_summary(root: &Path) -> (u64, String) {
+    let mut total = 0u64;
+    let mut best = (0u64, String::new());
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if e.file_name() == NAME_FILE {
+                continue;
+            } else if let Ok(m) = e.metadata() {
+                total += m.len();
+                if m.len() >= best.0 {
+                    best = (m.len(), e.file_name().to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+    (total, best.1)
 }
 
 fn find_file(root: &Path, file: &FileEntry) -> Option<PathBuf> {

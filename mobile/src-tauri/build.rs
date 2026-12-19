@@ -7,6 +7,8 @@ fn main() {
             "torrent_status",
             "torrent_cancel",
             "torrent_read",
+            "torrent_saved",
+            "torrent_delete_saved",
         ]),
     ))
     .expect("tauri build");
