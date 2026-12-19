@@ -1,7 +1,7 @@
 // Altyazı: odaya paylaşılır, herkeste aynı anda görünür.
 // - .srt / .vtt okunur (Türkçe karakterler için UTF-8 değilse Windows-1254).
 // - Kaydırma (±0,5 sn) odadaki herkese uygulanır.
-// - Otomatik eşitleme: videonun kısa bir ses parçası tarayıcıda çıkarılır,
+// - Otomatik eşitleme: videonun (dosya ya da inerken izlenen akış) kısa bir ses parçası tarayıcıda çıkarılır,
 //   sunucuda Whisper ile konuşma zamanları bulunur, altyazı satırlarıyla
 //   hizalanır. Dil fark etmez (İngilizce ses + Türkçe altyazı da olur), çünkü
 //   kelimelere değil konuşmanın ne zaman olduğuna bakılır.
@@ -374,15 +374,31 @@ const BIN = 0.1;          // sn
 
 function syncStatus(text) { $("smAutoSub").textContent = text; }
 
+// Sesin okunacağı kaynak: cihazdaki dosya ya da inerken izlenen akış
+// (uygulamadaki torrent: swstream adresi; odadan indirme: /akis/v).
+// Akışta File nesnesi yoktur, ses aynı adresten ikinci bir oynatıcıyla okunur.
+function syncSource() {
+  if (myFileObj) return myFileObj;
+  if (typeof linkMode === "undefined" || linkMode !== "stream") return null;
+  const cur = video.currentSrc || video.src || "";
+  if (!/^https?:/.test(cur)) return null;
+  try {
+    const u = new URL(cur);
+    u.searchParams.set("n", `s${Date.now()}`);
+    return { url: u.href, cors: u.origin !== location.origin };
+  } catch { return null; }
+}
+
 async function autoSync() {
   if (syncBusy || !subCues.length) return;
-  if (!myFileObj) { toast(typeof linkMode !== "undefined" && linkMode ? "Otomatik eşitleme yalnızca cihazındaki dosyalarda çalışır, ±0,5 ile ayarlayabilirsin" : "Önce video dosyasını seç"); return; }
+  const source = syncSource();
+  if (!source) { toast(typeof linkMode !== "undefined" && linkMode ? "Otomatik eşitleme linkten izlerken çalışmaz, ±0,5 ile ayarlayabilirsin" : "Önce video dosyasını seç"); return; }
   syncBusy = true;
   renderSubMenu();
   try {
     const start = pickWindow();
     syncStatus("Ses dinleniyor… (izlemeye devam edebilirsin)");
-    const { wav, t0 } = await captureAudio(myFileObj, start, SYNC_WINDOW, (s) => syncStatus(`Ses dinleniyor… ${Math.round(s)}/${SYNC_WINDOW} sn`));
+    const { wav, t0 } = await captureAudio(source, start, SYNC_WINDOW, (s) => syncStatus(`Ses dinleniyor… ${Math.round(s)}/${SYNC_WINDOW} sn`));
     syncStatus("Yapay zekâ konuşmayı çözümlüyor…");
     const res = await fetch(`/api/subsync?room=${encodeURIComponent(roomId)}`, { method: "POST", body: wav, headers: { "content-type": "audio/wav" } });
     const data = await res.json().catch(() => ({}));
@@ -471,7 +487,10 @@ function captureAudio(file, start, dur, onProgress) {
     if (!AC) { reject(new Error("Bu tarayıcı ses işlemeyi desteklemiyor")); return; }
     const ctx = new AC();
     const v = document.createElement("video");
-    const url = URL.createObjectURL(file);
+    const isFile = typeof file.url !== "string";
+    const url = isFile ? URL.createObjectURL(file) : file.url;
+    // Başka adresten gelen akışın sesi ancak CORS ile okunabilir (yoksa sessizlik gelir).
+    if (!isFile && file.cors) v.crossOrigin = "anonymous";
     v.src = url;
     v.preload = "auto";
     v.playsInline = true;
@@ -479,12 +498,13 @@ function captureAudio(file, start, dur, onProgress) {
     let t0 = null;
     let done = false;
     let proc = null;
+    let loud = false; // sıfırdan farklı örnek geldi mi
     const cleanup = () => {
       done = true;
       try { v.pause(); } catch {}
       try { proc && proc.disconnect(); } catch {}
       v.removeAttribute("src"); v.load();
-      URL.revokeObjectURL(url);
+      if (isFile) URL.revokeObjectURL(url);
       ctx.close().catch(() => {});
     };
     const fail = (msg) => { if (!done) { cleanup(); reject(new Error(msg)); } };
@@ -508,7 +528,7 @@ function captureAudio(file, start, dur, onProgress) {
           const a = ib.getChannelData(0);
           const b = ib.numberOfChannels > 1 ? ib.getChannelData(1) : a;
           const mono = new Float32Array(a.length);
-          for (let i = 0; i < a.length; i++) mono[i] = (a[i] + b[i]) / 2;
+          for (let i = 0; i < a.length; i++) { mono[i] = (a[i] + b[i]) / 2; if (mono[i]) loud = true; }
           chunks.push(mono);
           const got = chunks.length * 4096 / ctx.sampleRate;
           onProgress && onProgress(got);
@@ -529,6 +549,8 @@ function captureAudio(file, start, dur, onProgress) {
       const startT = t0 == null ? start : t0;
       cleanup();
       if (!chunks.length) { reject(new Error("Ses alınamadı")); return; }
+      // Akışta ses tümüyle sıfırsa tarayıcı sesi okutmuyordur; yapay zekâya boşuna sorma.
+      if (!isFile && !loud) { reject(new Error("Bu akışın sesi okunamadı; indirme bitince tekrar dene ya da ±0,5 ile ayarla")); return; }
       resolve({ wav: toWav16k(chunks, rate), t0: startT });
     }
   });
