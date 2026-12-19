@@ -67,6 +67,19 @@ pub struct Status {
     pub detail: Option<String>,
 }
 
+/// Cihazda duran bir torrent indirmesi (Ayarlar > İndirilenler).
+#[derive(Clone, Debug, Serialize)]
+pub struct Saved {
+    /// Klasör adı (torrentin özeti); silerken bu verilir.
+    pub id: String,
+    /// İçindeki en büyük dosyanın adı.
+    pub name: String,
+    /// Klasörün diskte kapladığı toplam boyut.
+    pub size: u64,
+    /// Şu an inen ya da açık olan indirme mi.
+    pub active: bool,
+}
+
 /// İnerken izleme için dosyadan okunan bir parça.
 pub struct StreamChunk {
     pub data: Vec<u8>,
@@ -471,6 +484,55 @@ impl Engine {
         }
     }
 
+    /// Şu anki indirmenin klasörü (varsa).
+    fn current_dir(&self) -> Option<PathBuf> {
+        let g = self.inner.lock().unwrap();
+        match g.phase {
+            Phase::Downloading | Phase::Done => g.pending.as_ref().map(|p| self.dir.join(&p.hash)),
+            _ => None,
+        }
+    }
+
+    /// Cihazda duran torrent indirmeleri.
+    pub fn saved(&self) -> Vec<Saved> {
+        let current = self.current_dir();
+        let Ok(rd) = std::fs::read_dir(&self.dir) else { return Vec::new() };
+        let mut out = Vec::new();
+        for e in rd.flatten() {
+            let p = e.path();
+            let id = e.file_name().to_string_lossy().into_owned();
+            if p.is_dir() {
+                let (size, name) = dir_summary(&p);
+                if size == 0 {
+                    continue;
+                }
+                out.push(Saved { active: current.as_deref() == Some(p.as_path()), id, name, size });
+            } else if let Ok(m) = e.metadata() {
+                out.push(Saved { id: id.clone(), name: id, size: m.len(), active: false });
+            }
+        }
+        out.sort_by(|a, b| b.size.cmp(&a.size));
+        out
+    }
+
+    /// Cihazdaki bir torrent indirmesini siler (`id`: `saved` listesindeki).
+    /// O indirme şu an sürüyorsa önce durdurulur.
+    pub async fn delete_saved(&self, id: &str) -> anyhow::Result<()> {
+        if id.is_empty() || id == "." || id == ".." || id.contains(['/', '\\']) {
+            anyhow::bail!("geçersiz ad");
+        }
+        let p = self.dir.join(id);
+        if self.current_dir().as_deref() == Some(p.as_path()) {
+            self.cancel(false).await;
+        }
+        if p.is_dir() {
+            std::fs::remove_dir_all(&p)?;
+        } else if p.exists() {
+            std::fs::remove_file(&p)?;
+        }
+        Ok(())
+    }
+
     fn clean_except(&self, keep: Option<&Path>) {
         let Ok(rd) = std::fs::read_dir(&self.dir) else { return };
         for e in rd.flatten() {
@@ -577,6 +639,28 @@ impl Engine {
         buf.truncate(n);
         Ok(buf)
     }
+}
+
+/// Klasördeki dosyaların toplam boyutu ve en büyük dosyanın adı.
+fn dir_summary(root: &Path) -> (u64, String) {
+    let mut total = 0u64;
+    let mut best = (0u64, String::new());
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if let Ok(m) = e.metadata() {
+                total += m.len();
+                if m.len() >= best.0 {
+                    best = (m.len(), e.file_name().to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+    (total, best.1)
 }
 
 fn find_file(root: &Path, file: &FileEntry) -> Option<PathBuf> {

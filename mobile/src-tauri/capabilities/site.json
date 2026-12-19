@@ -9,6 +9,8 @@
     "allow-torrent-choose",
     "allow-torrent-status",
     "allow-torrent-cancel",
-    "allow-torrent-read"
+    "allow-torrent-read",
+    "allow-torrent-saved",
+    "allow-torrent-delete-saved"
   ]
 }
