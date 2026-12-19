@@ -374,12 +374,19 @@ function torrentFromStream(raw: any, title: string, year: number, season = 0, ep
     const yearHit = !!year && hay.includes(String(year));
     // Başlık eşleşmesi dosya adının / başlık satırındaki ad parçalarının başında
     // aranır: "Persona (2018)..." tutar, "Crimen en primera persona" tutmaz.
+    // Adın hemen ardından yıl, kalite, bölüm ya da "US" gibi bir ek gelmeli;
+    // aynı ön eki paylaşan başka yapım ("Muhteşem Yüzyıl: Kösem") elenir.
+    const titleNext = /^(?:(?:19|20)\d{2}|2160p|1080p|720p|480p|576p|4k|uhd|hdr\d*|sdr|bluray|blu ray|bdrip|brrip|bdremux|remux|web|webrip|web dl|webdl|hdtv|dvdrip|hdrip|x264|x265|h 264|h 265|hevc|avc|av1|10bit|8bit|aac|ac3|dts|ddp|atmos|complete|season|sezon|series?|s\d{1,2}e\d{1,4}|s\d{1,2}|e\d{1,4}|episode|ep|b[oö]l[uü]m|bolum|turkish|t[uü]rk[cç]e|dublaj|dubbed|dual|multi|film|movie|mkv|mp4|avi|mov|webm|m4v|hd|full|unrated|extended|proper|repack|cam|turkseed|us|uk|au|ca|tr|\d{1,4})(?:\s|$)/;
     const heads = [file, ...titleText.split(/[\/|·•]/)].map((x) => fold(x)).filter(Boolean);
     const aliasHit = aliases.length === 0 || aliases.some((a) => heads.some((h) => {
       const s = h.replace(/^[^a-z0-9]+/, "").replace(/^(?:\d{1,4}[\s._-]+)+/, "");
-      return s.startsWith(a);
+      if (!s.startsWith(a)) return false;
+      const rest = s.slice(a.length).trim();
+      return !rest || titleNext.test(rest);
     }));
-    const titleOk = aliasHit || yearHit;
+    // Yıl tek başına yetmez: aynı yıl çıkmış başka bir yapımın dosyası da
+    // yılı içerebilir. Gerçek ad eşleşmesi aranır; yıl yalnızca sıralamada öne alır.
+    const titleOk = aliasHit;
     opt.match = level;
     return { hash, opt, score: level * 4 + (titleOk ? 2 : 0) + (yearHit ? 1 : 0), level, titleOk, yearHit };
   }
