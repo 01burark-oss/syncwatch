@@ -1,9 +1,13 @@
 package dev.syncwatch.app
 
+import android.app.UiModeManager
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
@@ -22,6 +26,14 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 
 class MainActivity : TauriActivity() {
+  /** Televizyonda mı (Android TV / Google TV): kumandayla gezinme ve Geri tuşu buna göre. */
+  private val isTv: Boolean by lazy {
+    val ui = getSystemService(UI_MODE_SERVICE) as? UiModeManager
+    ui?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+      packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+  }
+  private var web: WebView? = null
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
@@ -30,7 +42,8 @@ class MainActivity : TauriActivity() {
 
   override fun onWebViewCreate(webView: WebView) {
     // Site, uygulamanın içinde açıldığını bu ekten anlar.
-    webView.settings.userAgentString = webView.settings.userAgentString + " SyncWatchApp"
+    webView.settings.userAgentString = webView.settings.userAgentString + " SyncWatchApp" + (if (isTv) " SyncWatchTV" else "")
+    web = webView
     webView.settings.mediaPlaybackRequiresUserGesture = false
     webView.setBackgroundColor(android.graphics.Color.BLACK)
     // İndirilen videoyu telefona kaydetmek için (WebView blob linkini indiremiyor).
@@ -125,6 +138,27 @@ class MainActivity : TauriActivity() {
   override fun onDestroy() {
     TransferService.stop(applicationContext)
     super.onDestroy()
+  }
+
+  /**
+   * Televizyonda kumandanın Geri tuşu önce sayfaya sorulur (web/tv.js, swTvBack): açık pencereyi,
+   * menüyü ya da odayı kapatır. Sayfanın yapacağı bir şey kalmadıysa uygulama arka plana geçer
+   * (kapanmaz; süren indirme ve torrent devam eder).
+   */
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    if (isTv && event.keyCode == KeyEvent.KEYCODE_BACK) {
+      if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) tvBack()
+      return true
+    }
+    return super.dispatchKeyEvent(event)
+  }
+
+  private fun tvBack() {
+    if (fullscreenView != null) { exitFullscreen(); return }
+    val w = web ?: run { moveTaskToBack(true); return }
+    w.evaluateJavascript("(function(){try{return window.swTvBack&&window.swTvBack()?1:0}catch(e){return 0}})()") { r ->
+      if (r != "1") moveTaskToBack(true)
+    }
   }
 
   @Deprecated("Deprecated in Java")
