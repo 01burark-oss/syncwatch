@@ -1,0 +1,35 @@
+/* Televizyon (html.tv, tv.js açar): kumandayla gezerken nerede olduğun uzaktan görünsün. */
+html.tv { cursor: none; }
+html.tv *::-webkit-scrollbar { display: none; }
+html.tv * { scrollbar-width: none; }
+
+/* Odak halkası: kalın yeşil, yumuşak parıltı */
+html.tv :focus { outline: none; }
+html.tv :focus-visible,
+html.tv .frProf:focus {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 7px rgba(79, 207, 127, .22);
+  border-radius: max(12px, var(--focus-r, 0px));
+}
+html.tv button:focus-visible { border-radius: 999px; }
+html.tv .tile:focus-visible, html.tv .catOpen:focus-visible, html.tv .cwTile:focus-visible { border-radius: 16px; }
+
+/* Afişler odaklanınca biraz büyür */
+html.tv .tile, html.tv .cwTile { transition: transform .15s ease; }
+html.tv .tile:focus-visible, html.tv .cwTile:focus-visible { transform: scale(1.04); z-index: 2; position: relative; }
+html.tv .homeRow .recsRow, html.tv .recsRow { padding-top: 14px; padding-bottom: 16px; scroll-padding: 0 44px; scroll-snap-type: none; }
+html.tv .homeRow .recsRow .tile { width: 132px; }
+
+/* Fareyle üstüne gelince çıkan şeyler odakla da görünsün */
+html.tv .cwTile:focus-within .cwDel { opacity: 1; }
+html.tv .rowArrow { display: none; }
+
+/* Oynatıcı: kontroller odaktayken gizlenmesin, düğmeler kumandayla seçilebilecek kadar iri */
+html.tv #videoWrap:focus-within:not(.cHidden) .cBottom { opacity: 1; }
+html.tv .cBtn, html.tv .cRound { min-width: 44px; min-height: 44px; }
+
+/* Ekran kenarı payı (bazı televizyonlar kenarı biraz keser) */
+html.tv body { padding: 0 12px; box-sizing: border-box; }
+html.tv body.immersive { padding: 0; }
+html.tv .cVolRange { display: none !important; }

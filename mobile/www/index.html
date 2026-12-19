@@ -9,6 +9,7 @@
   h1{margin:0;font-size:22px}
   p{margin:0;color:#9a9a9a;line-height:1.5}
   button{margin-top:8px;border:0;border-radius:999px;padding:14px 28px;background:#4fcf7f;color:#04170b;font-weight:600;font-size:16px}
+  button:focus{outline:3px solid #4fcf7f;outline-offset:4px}
   [hidden]{display:none}
 </style></head>
 <body><main>
@@ -29,6 +30,7 @@
       location.replace(SITE);
     } catch {
       document.getElementById("off").hidden = false;
+      document.getElementById("retry").focus(); // televizyonda kumandayla basılabilsin
     }
   }
   document.getElementById("retry").onclick = go;
