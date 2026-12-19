@@ -66,6 +66,13 @@ function tInvoke(cmd, args) {
   return T.invoke(cmd, args || {});
 }
 
+// İptal bitmeden yeni indirme başlatılmaz: geç kalan iptal yeni işi de durdururdu.
+let tCancelP = Promise.resolve();
+function tCancel(deleteFiles) {
+  tCancelP = tCancelP.then(() => tInvoke("torrent_cancel", { delete: !!deleteFiles })).catch(() => {});
+  return tCancelP;
+}
+
 // Uygulamada torrent indirici var mı? (Eski APK'da yok.) Köprü sayfadan biraz
 // sonra hazır olabildiği için birkaç kez denenir.
 async function probeNative() {
@@ -75,11 +82,17 @@ async function probeNative() {
       const st = await tInvoke("torrent_status");
       tNative = true;
       probeStream();
-      // Sayfa yenilendiyse ama uygulama indirmeyi sürdürüyorsa kaldığı yerden göster.
+      // Sayfa yenilendiyse ama uygulamada bir indirme duruyorsa: yalnızca oda
+      // hâlâ aynı torrenti gösteriyorsa kaldığı yerden sürer (bkz. adoptLeft).
+      // Kendiliğinden sahiplenilmez; yoksa odadan çıkıp başka film açınca eski
+      // film açılırdı.
       if (st && st.phase !== "idle" && !tJob) {
         const url = safeGet("sw-torrent-job");
-        if (url) { tJob = { url, phase: st.phase, st }; startPoll(); }
-        else tInvoke("torrent_cancel", { delete: false }).catch(() => {});
+        if (url) {
+          tLeft = { url, st };
+          adoptLeft();
+          setTimeout(dropLeft, 20000);
+        } else tCancel(false);
       }
       renderTorrent();
       return;
@@ -91,9 +104,28 @@ async function probeNative() {
   renderTorrent();
 }
 
+// Önceki sayfadan kalan indirme: { url, st }.
+let tLeft = null;
+function adoptLeft() {
+  const l = tLeft;
+  if (!l || tJob || !roomTorrent || roomTorrent.url !== l.url) return;
+  tLeft = null;
+  tJob = { url: l.url, phase: l.st.phase, st: l.st };
+  startPoll();
+}
+// Oda o torrenti göstermiyorsa (odadan çıkıldı, başka film seçildi) bırakılır.
+// Dosya silinmez; sonraki indirme başlarken uygulama eskisini temizler.
+function dropLeft() {
+  if (!tLeft) return;
+  tLeft = null;
+  try { localStorage.removeItem("sw-torrent-job"); } catch {}
+  if (!tJob) tCancel(false);
+}
+
 // ---------- İnerken izleme ----------
 // Android ve Windows'ta uygulamanın özel protokolü bu adresten sunulur.
 const STREAM_BASE = window.SW_STREAM_BASE || "http://swstream.localhost/";
+let tLastName = "";          // bu sayfada en son açılan akışın dosya adı
 let tStream = null;          // açık akış: { job, url, name, size, retries, retryTimer }
 
 async function probeStream() {
@@ -136,6 +168,7 @@ function closeStreamView() {
 // İnmekte olan dosyayı oynatıcıda aç. Açılamazsa eski yola (bitince aç) dönülür.
 function openStream(job) {
   const info = job.st.file;
+  const prevName = myFile ? myFile.name : tLastName;
   if (tStream) closeStreamView();
   // Önceki kaynağı bırak (yerel dosya ya da link).
   if (myFileObj && typeof savePos === "function") savePos(myFileObj, video.currentTime);
@@ -182,6 +215,13 @@ function openStream(job) {
     // Boyut 0 gider: bu cihaz dosyayı başkasına gönderemez (henüz tam değil).
     // Aynı dosya olduğu süreden anlaşılır.
     myFile = { name: info.name, size: 0, duration: video.duration || 0 };
+    tLastName = info.name;
+    // Başka bir filmden geçildiyse oda hâlâ eski filmin konumunda: bu filmi
+    // odada izleyen yoksa başa al (loadFile da aynısını yapar).
+    if (prevName && prevName !== info.name && !members.some((m) => m.id !== myId && m.file && sameFile(m.file, myFile))
+      && typeof state !== "undefined" && state && (state.playing || state.position > 5)) {
+      send({ type: "pause", position: 0 });
+    }
     $("cTitle").textContent = info.name;
     if (typeof renderOffer === "function") { renderOffer(); renderUploadUi(); }
     send({ type: "file", file: myFile });
@@ -300,12 +340,15 @@ async function startTorrent(next) {
     tLastSent = "";
   } else if (tJob && !["error", "idle"].includes(tJob.phase)) return;
   const url = roomTorrent.url;
+  tLeft = null; // yeni indirme başlarken uygulama eskisini kendisi durdurur
   const job = tJob = { url, phase: "meta", st: null, pick, onNone: pick ? next.onNone : null };
   renderTorrent();
   try {
     const want = pick ? { name: String(next.name || ""), size: 0 } : wantedFile();
     // Bu dosya daha önce indiyse yeniden indirme.
-    if (want && want.size > 0 && typeof opfsCopy === "function") {
+    // Yalnızca bu torrentin kayıtlı dosyası için: karşı tarafın o an açık olan
+    // (belki eski filme ait) dosyası yüzünden eski film açılmasın.
+    if (want && want.size > 0 && roomTorrent.file && want === roomTorrent.file && typeof opfsCopy === "function") {
       const f = await opfsCopy(want).catch(() => null);
       if (f && tJob === job) { tJob = null; f._src = "indirme"; toast("Film bu cihazda zaten var, açılıyor"); loadFile(f); renderTorrent(); return; }
     }
@@ -317,6 +360,7 @@ async function startTorrent(next) {
       if (!res.ok) throw new Error("bad_link");
       args.data = b64(await res.arrayBuffer());
     } else args.link = url;
+    await tCancelP;
     if (tJob !== job) return;
     await tInvoke("torrent_start", args);
     safeSet("sw-torrent-job", url);
@@ -401,7 +445,7 @@ function pickNone(job) {
   clearInterval(tPoll);
   if (tJob === job) tJob = null;
   try { localStorage.removeItem("sw-torrent-job"); } catch {}
-  tInvoke("torrent_cancel", { delete: false }).catch(() => {});
+  tCancel(false);
   sendProgress(0, "idle");
   bgTorrent();
   renderTorrent();
@@ -447,7 +491,7 @@ async function copyToStore(job) {
     if (tJob !== job) return;
     tJob = null;
     try { localStorage.removeItem("sw-torrent-job"); } catch {}
-    tInvoke("torrent_cancel", { delete: true }).catch(() => {});
+    tCancel(true);
     sendProgress(100, "done");
     bgTorrent();
     renderTorrent();
@@ -474,7 +518,7 @@ function stopJob(deleteFiles) {
   if (tJob) {
     tJob = null;
     try { localStorage.removeItem("sw-torrent-job"); } catch {}
-    tInvoke("torrent_cancel", { delete: !!deleteFiles }).catch(() => {});
+    tCancel(!!deleteFiles);
     sendProgress(0, "idle");
   }
   bgTorrent();
@@ -636,12 +680,14 @@ function onTorrentMessage(m) {
     tPeers.clear();
     // Başka bir torrent iniyorsa bırak.
     if (tJob && tJob.url !== m.url) stopJob(true);
+    if (tLeft && tLeft.url !== m.url) dropLeft();
     if (!m.quiet && m.by !== myName && fileLoaded) {
       showNotice(`${m.by} odaya bir torrent kaynağı ekledi.`, tNative
         ? { label: "İndir", onClick: startTorrent }
         : { label: "Linki kopyala", onClick: copyTorrentLink });
     }
   }
+  adoptLeft();
   renderTorrent();
 }
 
