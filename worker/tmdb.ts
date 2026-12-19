@@ -329,10 +329,9 @@ async function torrentOptions(env: TmEnv, type: TmType, id: number, season: numb
   const sid = type === "tv" ? `${imdb}:${season}:${episode}` : imdb;
   const base = String(env.TORRENTIO_BASE || TORRENTIO).replace(/\/+$/, "");
   const r = await fetch(`${base}/stream/${type === "tv" ? "series" : "movie"}/${encodeURIComponent(sid)}.json`, {
-    headers: { "user-agent": "SyncWatch/1.0", accept: "application/json" },
+    headers: { accept: "application/json, */*" },
     redirect: "follow",
     signal: AbortSignal.timeout(TORRENTIO_TIMEOUT),
-    cf: { cacheTtl: 1800, cacheEverything: true },
   } as RequestInit);
   if (!r.ok) throw new Error(`torrentio ${r.status}`);
   const data: any = await r.json().catch(() => null);
@@ -532,7 +531,8 @@ export async function catalogApi(req: Request, url: URL, env: TmEnv, acc: Profil
       } catch (err) {
         if (err instanceof NoKey) throw err;
         console.error("torrentio", err);
-        return json({ error: "Torrent seçenekleri şu an alınamadı; biraz sonra tekrar dene." }, 502);
+        const detail = err instanceof Error ? err.message.slice(0, 200) : "";
+        return json({ error: "Torrent seçenekleri şu an alınamadı; biraz sonra tekrar dene.", detail }, 502);
       }
     }
     if (p === "/api/tmdb/season") {
