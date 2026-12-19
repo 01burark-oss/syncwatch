@@ -11,13 +11,16 @@ async fn lists_and_deletes_saved_downloads() {
     std::fs::write(a.join("kapak.jpg"), vec![1u8; 100]).unwrap();
     std::fs::create_dir_all(dir.join("bbbb")).unwrap();
     std::fs::write(dir.join("bbbb").join("film.mp4"), vec![1u8; 300]).unwrap();
+    // Torrent seçilmeyen komşu dosyayı da oluşturabilir; ad, kayıtlı dosyadan gelir.
+    std::fs::write(dir.join("bbbb").join("ornek.mp4"), vec![0u8; 400]).unwrap();
+    std::fs::write(dir.join("bbbb").join(".syncwatch-ad"), "film.mp4").unwrap();
     std::fs::create_dir_all(dir.join("bos")).unwrap();
 
     let e = Engine::with_options(dir.clone(), false, vec![]);
     let s = e.saved();
     assert_eq!(s.len(), 2, "boş klasör listelenmez: {s:?}");
     assert_eq!((s[0].id.as_str(), s[0].name.as_str(), s[0].size, s[0].active), ("aaaa", "bolum1.mkv", 5100, false));
-    assert_eq!((s[1].id.as_str(), s[1].name.as_str(), s[1].size), ("bbbb", "film.mp4", 300));
+    assert_eq!((s[1].id.as_str(), s[1].name.as_str(), s[1].size), ("bbbb", "film.mp4", 700));
 
     // Klasör dışına çıkan adlar reddedilir.
     assert!(e.delete_saved("..").await.is_err());

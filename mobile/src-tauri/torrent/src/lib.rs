@@ -22,6 +22,8 @@ use serde::Serialize;
 type ManagedTorrentHandle = Arc<ManagedTorrent>;
 
 const VIDEO_EXT: &[&str] = &["mp4", "mkv", "webm", "mov", "m4v", "avi", "ts", "m2ts", "wmv", "flv", "mpg", "mpeg"];
+/// İndirme klasöründe, inen videonun adını tutan dosya.
+const NAME_FILE: &str = ".syncwatch-ad";
 /// Magnet linkinde dosya listesi eşlerden gelir; kimse yoksa sonsuza dek beklemesin.
 const META_TIMEOUT: Duration = Duration::from_secs(150);
 
@@ -417,6 +419,9 @@ impl Engine {
         // Başka torrentlerden kalan yarım dosyalar yer tutmasın.
         self.clean_except(Some(&out));
         std::fs::create_dir_all(&out)?;
+        // Ayarlar > İndirilenler hangi videonun indiğini buradan bilir (torrent
+        // seçilmeyen dosyaları da yer açmak için boş ya da yarım oluşturabiliyor).
+        let _ = std::fs::write(out.join(NAME_FILE), &file.name);
         let opts = AddTorrentOptions {
             only_files: Some(vec![index]),
             // Yarım kalan indirme kaldığı yerden sürsün.
@@ -502,10 +507,15 @@ impl Engine {
             let p = e.path();
             let id = e.file_name().to_string_lossy().into_owned();
             if p.is_dir() {
-                let (size, name) = dir_summary(&p);
+                let (size, biggest) = dir_summary(&p);
                 if size == 0 {
                     continue;
                 }
+                let name = std::fs::read_to_string(p.join(NAME_FILE))
+                    .ok()
+                    .map(|n| n.trim().to_string())
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or(biggest);
                 out.push(Saved { active: current.as_deref() == Some(p.as_path()), id, name, size });
             } else if let Ok(m) = e.metadata() {
                 out.push(Saved { id: id.clone(), name: id, size: m.len(), active: false });
@@ -652,6 +662,8 @@ fn dir_summary(root: &Path) -> (u64, String) {
             let p = e.path();
             if p.is_dir() {
                 stack.push(p);
+            } else if e.file_name() == NAME_FILE {
+                continue;
             } else if let Ok(m) = e.metadata() {
                 total += m.len();
                 if m.len() >= best.0 {
