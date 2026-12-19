@@ -12,8 +12,21 @@
   } catch {}
   let stored = false;
   try { stored = localStorage.getItem("sw-tv") === "1"; } catch {}
-  if (!/ SyncWatchTV/.test(navigator.userAgent) && !stored) return;
+  const UA = navigator.userAgent;
+  if (/ SyncWatchTV/.test(UA) || stored) { tvStart(); return; }
+  // Kendini TV olarak tanıtmayan Android kutuları: uygulamada ilk yön tuşuyla TV kipi açılır.
+  if (!/ SyncWatchApp/.test(UA) || !/Android/i.test(UA)) return;
+  const wake = (e) => {
+    if (!/^Arrow/.test(e.key) || (e.target.closest && e.target.closest("input, textarea"))) return;
+    window.removeEventListener("keydown", wake, true);
+    try { localStorage.setItem("sw-tv", "1"); } catch {}
+    tvStart();
+    e.preventDefault(); e.stopPropagation();
+    (document.activeElement || document.body).dispatchEvent(new KeyboardEvent("keydown", { key: e.key, bubbles: true }));
+  };
+  window.addEventListener("keydown", wake, true);
 
+  function tvStart() {
   const root = document.documentElement;
   root.classList.add("tv");
 
@@ -109,7 +122,8 @@
   window.addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const act = document.activeElement;
-    const k = e.key;
+    // Bazı kumandaların Tamam tuşu sayfaya adsız gelir (Android DPAD_CENTER = 23).
+    const k = (e.key === "Unidentified" || !e.key) && (e.keyCode === 23 || e.keyCode === 13) ? "Enter" : e.key;
 
     // Kumandanın medya tuşları
     if (/^Media(PlayPause|Play|Pause)$/.test(k) && playing()) {
@@ -129,7 +143,7 @@
       return;
     }
 
-    if (k === "Enter" && act && act !== document.body && !act.matches("button, a, input, select, textarea, summary")) {
+    if (k === "Enter" && act && act !== document.body && (e.key !== "Enter" ? !act.matches("input, textarea") : !act.matches("button, a, input, select, textarea, summary"))) {
       act.click(); e.preventDefault(); return;
     }
     if (!dir) return;
@@ -219,4 +233,5 @@
       refocus();
     }
   }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["hidden", "class"], childList: true });
+  }
 })();
