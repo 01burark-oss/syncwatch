@@ -228,7 +228,11 @@ async function openFilm(item) {
 
   const d = await catApi(`/api/tmdb/info?type=${item.type}&id=${item.id}`);
   if (tmKey(filmOpen) !== key || $("filmDlg").hidden) return;
-  if (d.error) { if (!item.overview) $("filmOverview").textContent = d.error; return; }
+  if (d.error) {
+    if (!item.overview) $("filmOverview").textContent = d.error;
+    if (typeof filmTorrentsInfo === "function") filmTorrentsInfo(item, d);
+    return;
+  }
   const meta = [d.year, d.type === "tv" ? (d.seasons ? `${d.seasons} sezon` : "Dizi") : "Film"];
   if (d.runtime) meta.push(d.runtime >= 60 ? `${Math.floor(d.runtime / 60)} sa ${d.runtime % 60} dk` : `${d.runtime} dk`);
   if (d.genres.length) meta.push(d.genres.slice(0, 3).join(", "));

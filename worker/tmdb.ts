@@ -52,6 +52,7 @@ export async function tm(env: TmEnv, path: string, params: Record<string, string
 }
 
 const posterOk = (p: unknown): string => (typeof p === "string" && /^\/[\w.-]{4,80}\.(jpg|png|svg)$/.test(p) ? p : "");
+const cleanImdb = (v: unknown): string => (typeof v === "string" && /^tt\d{5,10}$/.test(v) ? v : "");
 
 export function norm(r: any, type?: TmType): TmItem | null {
   const t = type || r?.media_type;
@@ -152,7 +153,7 @@ function provList(v: any): { name: string; logo: string }[] {
 }
 
 async function info(env: TmEnv, type: TmType, id: number) {
-  const d = await tm(env, `/${type}/${id}`, { language: LANG, append_to_response: "watch/providers,credits" }, 6 * 3600);
+  const d = await tm(env, `/${type}/${id}`, { language: LANG, append_to_response: "watch/providers,credits,external_ids" }, 6 * 3600);
   const item = norm(d, type);
   if (!item) return null;
   if (!item.overview) {
@@ -173,6 +174,7 @@ async function info(env: TmEnv, type: TmType, id: number) {
     genres: (d.genres || []).map((g: any) => String(g?.name || "")).filter(Boolean).slice(0, 4),
     runtime: Number(type === "movie" ? d.runtime : d.episode_run_time?.[0]) || 0,
     seasons: type === "tv" ? Number(d.number_of_seasons) || 0 : 0,
+    imdb: cleanImdb(d?.external_ids?.imdb_id || d?.imdb_id),
     by: by.filter(Boolean).slice(0, 2),
     cast: (d?.credits?.cast || []).map((c: any) => String(c?.name || "")).filter(Boolean).slice(0, 5),
     providers: pr ? {
@@ -210,7 +212,7 @@ const PUBLIC_TRACKERS = [
 
 type TorrentOption = {
   name: string; file: string; quality: string; res: string;
-  size: number; seeds: number; source: string; magnet: string;
+  size: number; seeds: number; source: string; magnet: string; match: number;
 };
 
 function torrentNum(raw: string): number {
@@ -252,7 +254,83 @@ function torrentMagnet(hash: string, dn: string, sources: unknown): string {
   return out;
 }
 
-function torrentFromStream(raw: any, title: string, year: number): { hash: string; opt: TorrentOption; score: number } | null {
+type TorrentCandidate = {
+  hash: string; opt: TorrentOption; score: number;
+  level: number; titleOk: boolean; yearHit: boolean;
+};
+
+// S01E01, 1x01, "1. sezon 2. bölüm", "01.sez.01.ser", "Season 1 Episode 1",
+// "EZEL 01 (1 season)" gibi yaygın bölüm etiketlerini çıkarır.
+function torrentEpisodeFlags(text: string): { pairs: { season: number; episodes: number[] }[]; episodes: number[] } {
+  const t = String(text || "");
+  const pairs: { season: number; episodes: number[] }[] = [];
+  let m: RegExpExecArray | null;
+  const reSE = /\bS(\d{1,2})[\s._-]*E(?:P(?:ISODE)?)?[\s._-]*(\d{1,4})\b/gi;
+  while ((m = reSE.exec(t))) {
+    const season = Number(m[1]);
+    const ep = Number(m[2]);
+    const eps = new Set<number>([ep]);
+    const cont = t.slice(reSE.lastIndex).match(/^\s*(?:[-–]\s*(?:E|EP)?|[\s._-]*E)\s*(\d{1,4})\b/i);
+    if (cont) {
+      const e2 = Number(cont[1]);
+      if (e2 > ep && e2 - ep <= 10) for (let k = ep; k <= e2; k++) eps.add(k);
+    }
+    pairs.push({ season, episodes: [...eps] });
+  }
+  const reX = /(?<![a-z0-9])(\d{1,2})\s*[x×]\s*(\d{1,4})(?![a-z0-9])/gi;
+  while ((m = reX.exec(t))) pairs.push({ season: Number(m[1]), episodes: [Number(m[2])] });
+  const reTR = /(?:\b(\d{1,2})\s*[.)]?\s*sezon\b[^\d]{0,12}?(\d{1,4})\s*[.)]?\s*b[oö]l[uü]m\b)|(?:\bsezon\b[^\d]{0,6}?(\d{1,2})[^\d]{0,12}?\bb[oö]l[uü]m\b[^\d]{0,6}?(\d{1,4}))/gi;
+  while ((m = reTR.exec(t))) {
+    const season = Number.isFinite(Number(m[1])) ? Number(m[1]) : Number(m[3]);
+    const ep = Number.isFinite(Number(m[2])) ? Number(m[2]) : Number(m[4]);
+    pairs.push({ season, episodes: [ep] });
+  }
+  const reRU = /(?:\b(\d{1,2})\s*[._-]?\s*sez(?:on)?\b[^\d]{0,6}?(\d{1,4})\s*[._-]?\s*ser(?:i(?:ya)?)?\b)|(?:\bsez(?:on)?\b[^\d]{0,6}?(\d{1,2})[^\d]{0,10}?\bser(?:i(?:ya)?)?\b[^\d]{0,6}?(\d{1,4}))/gi;
+  while ((m = reRU.exec(t))) {
+    const season = Number.isFinite(Number(m[1])) ? Number(m[1]) : Number(m[3]);
+    const ep = Number.isFinite(Number(m[2])) ? Number(m[2]) : Number(m[4]);
+    pairs.push({ season, episodes: [ep] });
+  }
+  // "01.ser.01.sez" (bölüm önce, sezon sonra)
+  const reRU2 = /\b0*(\d{1,4})\s*[._-]?\s*ser(?:i(?:ya)?)?\b[^\d]{0,6}?0*(\d{1,2})\s*[._-]?\s*sez(?:on)?\b/gi;
+  while ((m = reRU2.exec(t))) pairs.push({ season: Number(m[2]), episodes: [Number(m[1])] });
+  // "EZEL 01 (1 season)" — bölüm önce, sezon parantez içinde
+  const reEpSeason = /\b0*(\d{1,4})\s*\(?\s*0*(\d{1,2})\s*(?:season|sezon)\b/gi;
+  while ((m = reEpSeason.exec(t))) pairs.push({ season: Number(m[2]), episodes: [Number(m[1])] });
+  const reEng = /\bseason[\s._-]*(\d{1,2})\b[^\n]{0,30}?\b(?:episode|ep)[\s._-]*(\d{1,4})\b/gi;
+  while ((m = reEng.exec(t))) pairs.push({ season: Number(m[1]), episodes: [Number(m[2])] });
+  const reEng2 = /\b(?:episode|ep)[\s._-]*(\d{1,4})\b[^\n]{0,20}?\bseason[\s._-]*(\d{1,2})\b/gi;
+  while ((m = reEng2.exec(t))) pairs.push({ season: Number(m[2]), episodes: [Number(m[1])] });
+  const lead = t.match(/^\s*(?:\[[^\]]*\]\s*)?0*(\d{1,2})[\s._-]+0*(\d{1,4})(?=[\s._-]|$)/);
+  if (lead && Number(lead[1]) > 0) pairs.push({ season: Number(lead[1]), episodes: [Number(lead[2])] });
+  if (pairs.length) return { pairs, episodes: [] };
+
+  const eps: number[] = [];
+  const reEpTr = /\b(?:b[oö]l[uü]m|bolum|b[oö]l|episode|ep)[\s.:_-]*0*(\d{1,4})\b/gi;
+  while ((m = reEpTr.exec(t))) eps.push(Number(m[1]));
+  const reEpTr2 = /\b0*(\d{1,4})[\s.)_-]*(?:b[oö]l[uü]m|bolum|episode)\b/gi;
+  while ((m = reEpTr2.exec(t))) eps.push(Number(m[1]));
+  const reEpRu = /\b0*(\d{1,4})[\s._-]*ser(?:i(?:ya)?)?\b/gi;
+  while ((m = reEpRu.exec(t))) eps.push(Number(m[1]));
+  const leadEp = t.match(/^\s*(?:\[[^\]]*\]\s*)?0*(\d{1,4})[\s._-]+(?=[^\d\s])/);
+  if (leadEp) eps.push(Number(leadEp[1]));
+  const reTrail = /[\s._-]+[-–]\s*0*(\d{1,4})(?:v\d+)?(?=$|[\s._-])/gi;
+  while ((m = reTrail.exec(t))) eps.push(Number(m[1]));
+  const reE = /(?<![a-z0-9])E0*(\d{1,4})(?![a-z0-9])/gi;
+  while ((m = reE.exec(t))) eps.push(Number(m[1]));
+  return { pairs: [], episodes: [...new Set(eps.filter((n) => n > 0))] };
+}
+
+// 2: sezon+bölüm açıkça eşleşiyor, 1: yalnızca bölüm numarası eşleşiyor,
+// 0: etiket yok, -1: etiket var ama seçilen bölüm değil.
+function torrentEpisodeLevel(text: string, season: number, episode: number): number {
+  const f = torrentEpisodeFlags(text);
+  if (f.pairs.length) return f.pairs.some((p) => p.season === season && p.episodes.includes(episode)) ? 2 : -1;
+  if (f.episodes.length) return f.episodes.includes(episode) ? 1 : -1;
+  return 0;
+}
+
+function torrentFromStream(raw: any, title: string, year: number, season = 0, episode = 0, aliases: string[] = []): TorrentCandidate | null {
   if (!raw || typeof raw !== "object") return null;
   const hash = String(raw.infoHash || "").toLowerCase();
   if (!/^[0-9a-f]{40}$/.test(hash)) return null;
@@ -283,25 +361,57 @@ function torrentFromStream(raw: any, title: string, year: number): { hash: strin
     seeds: seedM ? torrentNum(seedM[1]) : 0,
     source: srcM ? srcM[1].trim().slice(0, 24) : "",
     magnet,
+    match: 0,
   };
+  if (season > 0) {
+    // Dizi: seçilen sezon/bölümle açıkça çelişen sonuçları at. Aynı torrentin
+    // sezon paketi içindeki birden çok dosyadan doğru bölümü seç.
+    const titleText = lines.filter((x) => x !== stats).join(" ");
+    let level = file ? torrentEpisodeLevel(file, season, episode) : 0;
+    if (level === 0) level = torrentEpisodeLevel(titleText, season, episode);
+    if (level < 0) return null;
+    const hay = fold(`${file} ${titleText} ${quality}`);
+    const yearHit = !!year && hay.includes(String(year));
+    // Başlık eşleşmesi dosya adının / başlık satırındaki ad parçalarının başında
+    // aranır: "Persona (2018)..." tutar, "Crimen en primera persona" tutmaz.
+    const heads = [file, ...titleText.split(/[\/|·•]/)].map((x) => fold(x)).filter(Boolean);
+    const aliasHit = aliases.length === 0 || aliases.some((a) => heads.some((h) => {
+      const s = h.replace(/^[^a-z0-9]+/, "").replace(/^(?:\d{1,4}[\s._-]+)+/, "");
+      return s.startsWith(a);
+    }));
+    const titleOk = aliasHit || yearHit;
+    opt.match = level;
+    return { hash, opt, score: level * 4 + (titleOk ? 2 : 0) + (yearHit ? 1 : 0), level, titleOk, yearHit };
+  }
   // Aynı torrentin (çok filmli paketlerde) filmimize ait dosyasını öne çıkar.
   const hay = fold(`${file} ${lines[0]} ${quality}`);
   let score = 0;
   if (year && hay.includes(String(year))) score += 2;
   const wanted = fold(title);
   if (wanted.length >= 3 && hay.includes(wanted)) score += 1;
-  return { hash, opt, score };
+  return { hash, opt, score, level: 0, titleOk: true, yearHit: false };
 }
 
-function parseTorrentStreams(streams: unknown, title: string, year: number): TorrentOption[] {
-  const best = new Map<string, { opt: TorrentOption; score: number }>();
+function parseTorrentStreams(streams: unknown, title: string, year: number, season = 0, episode = 0, aliases: string[] = []): TorrentOption[] {
+  const cands: TorrentCandidate[] = [];
   for (const raw of Array.isArray(streams) ? streams : []) {
-    const cur = torrentFromStream(raw, title, year);
-    if (!cur) continue;
-    const prev = best.get(cur.hash);
-    if (!prev || cur.score > prev.score || (cur.score === prev.score && cur.opt.seeds > prev.opt.seeds)) {
-      best.set(cur.hash, { opt: cur.opt, score: cur.score });
-    }
+    const cur = torrentFromStream(raw, title, year, season, episode, aliases);
+    if (cur) cands.push(cur);
+  }
+  // Dizide sırasıyla: bölümü kesin eşleşen + başlığı tutan, bölümü eşleşen,
+  // başlığı tutan, en son çare olarak işaretsiz kalan sonuçlar.
+  let pool = cands;
+  if (season > 0) {
+    const exact = cands.filter((c) => c.level > 0 && c.titleOk);
+    const byEpisode = cands.filter((c) => c.level > 0);
+    const byTitle = cands.filter((c) => c.titleOk);
+    pool = exact.length ? exact : byEpisode.length ? byEpisode : byTitle.length ? byTitle : cands;
+  }
+  const rank = (c: TorrentCandidate) => c.level * 4 + (c.titleOk ? 2 : 0) + (c.yearHit ? 1 : 0);
+  const best = new Map<string, TorrentCandidate>();
+  for (const c of pool) {
+    const prev = best.get(c.hash);
+    if (!prev || rank(c) > rank(prev) || (rank(c) === rank(prev) && c.opt.seeds > prev.opt.seeds)) best.set(c.hash, c);
   }
   // Her çözünürlükten en çok tohumu olanlar alınır; 4K sonuçlar 1080p'yi boğmasın.
   const groups = new Map<string, TorrentOption[]>();
@@ -313,19 +423,38 @@ function parseTorrentStreams(streams: unknown, title: string, year: number): Tor
   }
   const out: TorrentOption[] = [];
   for (const k of ["1080p", "2160p", "720p", "480p", "other"]) {
-    const list = (groups.get(k) || []).sort((a, b) => b.seeds - a.seeds || a.size - b.size);
+    const list = (groups.get(k) || []).sort((a, b) => season > 0
+      ? ((b.match - a.match) || b.seeds - a.seeds || a.size - b.size)
+      : (b.seeds - a.seeds || a.size - b.size));
     out.push(...list.slice(0, k === "other" ? 6 : TORRENT_PER_RES));
   }
   return out.slice(0, TORRENT_MAX);
 }
 
-async function torrentOptions(env: TmEnv, type: TmType, id: number, season: number, episode: number) {
-  // Başlık/yıl, çok dosyalı torrentlerde doğru dosyayı öne çıkarmak için kullanılır.
-  const d = await tm(env, `/${type}/${id}`, { language: LANG, append_to_response: "external_ids" }, 24 * 3600);
+async function torrentMeta(env: TmEnv, type: TmType, id: number) {
+  const append = type === "tv" ? "external_ids,alternative_titles,translations" : "external_ids";
+  const d = await tm(env, `/${type}/${id}`, { language: LANG, append_to_response: append }, 24 * 3600);
   const ext = d?.external_ids || {};
   const rawImdb = typeof ext.imdb_id === "string" && ext.imdb_id ? ext.imdb_id : d?.imdb_id;
-  const imdb = typeof rawImdb === "string" && /^tt\d{5,10}$/.test(rawImdb) ? rawImdb : "";
-  if (!imdb) return { imdb: "", items: [] as TorrentOption[] };
+  const imdb = cleanImdb(rawImdb);
+  const title = String(type === "movie" ? d?.title || d?.original_title || "" : d?.name || d?.original_name || "").slice(0, 120);
+  const year = parseInt(String(type === "movie" ? d?.release_date || "" : d?.first_air_date || "").slice(0, 4), 10) || 0;
+  const raw: unknown[] = [];
+  if (type === "tv") {
+    raw.push(d?.name, d?.original_name, d?.original_title);
+    for (const x of (d?.alternative_titles?.results || []) as any[]) raw.push(x?.title, x?.name);
+    for (const x of (d?.translations?.translations || []) as any[]) raw.push(x?.data?.name, x?.data?.title);
+  } else {
+    raw.push(d?.title, d?.original_title);
+  }
+  const aliases = [...new Set(raw.filter((s): s is string => typeof s === "string").map((s) => fold(s)).filter((s) => s.length >= 4))];
+  return { imdb, title, year, aliases };
+}
+
+async function torrentOptions(env: TmEnv, type: TmType, id: number, season: number, episode: number) {
+  const meta = await torrentMeta(env, type, id);
+  if (!meta.imdb) return { imdb: "", items: [] as TorrentOption[] };
+  const imdb = meta.imdb;
   const sid = type === "tv" ? `${imdb}:${season}:${episode}` : imdb;
   const base = String(env.TORRENTIO_BASE || TORRENTIO).replace(/\/+$/, "");
   const r = await fetch(`${base}/stream/${type === "tv" ? "series" : "movie"}/${encodeURIComponent(sid)}.json`, {
@@ -336,9 +465,47 @@ async function torrentOptions(env: TmEnv, type: TmType, id: number, season: numb
   if (!r.ok) throw new Error(`torrentio ${r.status}`);
   const data: any = await r.json().catch(() => null);
   if (!data || !Array.isArray(data.streams)) throw new Error("torrentio biçimi beklenmedik");
-  const title = String(type === "movie" ? d.title || d.original_title || "" : d.name || d.original_name || "").slice(0, 120);
-  const year = parseInt(String(type === "movie" ? d.release_date || "" : d.first_air_date || "").slice(0, 4), 10) || 0;
-  return { imdb, items: parseTorrentStreams(data.streams, title, year) };
+  return {
+    imdb,
+    items: parseTorrentStreams(data.streams, meta.title, meta.year, type === "tv" ? season : 0, type === "tv" ? episode : 0, meta.aliases),
+  };
+}
+
+type TorrentTarget = { type: TmType; id: number; season: number; episode: number };
+
+function readTorrentTarget(q: URLSearchParams): TorrentTarget | { error: string } {
+  const type = q.get("type");
+  const id = Number(q.get("id"));
+  if ((type !== "movie" && type !== "tv") || !Number.isInteger(id) || id <= 0 || id > 1e9) {
+    return { error: "Film bulunamadı" };
+  }
+  let season = 1, episode = 1;
+  if (type === "tv") {
+    const sText = q.get("s") ?? "1", eText = q.get("e") ?? "1";
+    season = /^\d{1,3}$/.test(sText) ? Number(sText) : NaN;
+    episode = /^\d{1,4}$/.test(eText) ? Number(eText) : NaN;
+    if (!Number.isInteger(season) || season < 0 || season > 100) return { error: "Sezon numarası geçersiz" };
+    if (!Number.isInteger(episode) || episode < 1 || episode > 2000) return { error: "Bölüm numarası geçersiz" };
+  }
+  return { type, id, season, episode };
+}
+
+// İstemci Torrentio'yu doğrudan (kendi IP'siyle) çeker; ham akış listesi burada
+// TMDB başlık/yıl/bölüm bilgisiyle süzülüp magnet linklerine çevrilir. Worker'ın
+// Torrentio istekleri paylaşımlı çıkış IP'sinden sık sık 429 aldığı için asıl yol budur.
+async function parsePostedTorrents(req: Request, env: TmEnv, t: TorrentTarget): Promise<Response> {
+  const text = await req.text();
+  if (text.length > 4_000_000) return json({ error: "Torrent listesi çok büyük" }, 413);
+  let body: any;
+  try { body = JSON.parse(text); } catch { return json({ error: "Torrent listesi okunamadı" }, 400); }
+  const streams = Array.isArray(body?.streams) ? body.streams.slice(0, 3000) : null;
+  if (!streams) return json({ error: "Torrent listesi okunamadı" }, 400);
+  const meta = await torrentMeta(env, t.type, t.id);
+  if (!meta.imdb) return json({ imdb: "", items: [] as TorrentOption[] });
+  return json({
+    imdb: meta.imdb,
+    items: parseTorrentStreams(streams, meta.title, meta.year, t.type === "tv" ? t.season : 0, t.type === "tv" ? t.episode : 0, meta.aliases),
+  }, 200, "private, max-age=600");
 }
 
 // Dizi bölüm seçimi: sezonun bölüm numaraları ve adları (film kartındaki açılır liste).
@@ -498,6 +665,18 @@ export async function catalogApi(req: Request, url: URL, env: TmEnv, acc: Profil
       }
       return json({ error: "Bulunamadı" }, 404);
     }
+    if (p === "/api/tmdb/torrents/parse") {
+      if (req.method !== "POST") return json({ error: "Bulunamadı" }, 404);
+      const t = readTorrentTarget(q);
+      if ("error" in t) return json({ error: t.error }, 400);
+      try {
+        return await parsePostedTorrents(req, env, t);
+      } catch (err) {
+        if (err instanceof NoKey) throw err;
+        console.error("torrent parse", err);
+        return json({ error: "Torrent seçenekleri şu an alınamadı; biraz sonra tekrar dene." }, 502);
+      }
+    }
     if (req.method !== "GET") return json({ error: "Bulunamadı" }, 404);
 
     if (p === "/api/tmdb/search") {
@@ -513,21 +692,10 @@ export async function catalogApi(req: Request, url: URL, env: TmEnv, acc: Profil
       return d ? json(d, 200, "private, max-age=600") : json({ error: "Film bulunamadı" }, 404);
     }
     if (p === "/api/tmdb/torrents") {
-      const type = q.get("type");
-      const id = Number(q.get("id"));
-      if ((type !== "movie" && type !== "tv") || !Number.isInteger(id) || id <= 0 || id > 1e9) {
-        return json({ error: "Film bulunamadı" }, 400);
-      }
-      let season = 1, episode = 1;
-      if (type === "tv") {
-        const sText = q.get("s") ?? "1", eText = q.get("e") ?? "1";
-        season = /^\d{1,3}$/.test(sText) ? Number(sText) : NaN;
-        episode = /^\d{1,4}$/.test(eText) ? Number(eText) : NaN;
-        if (!Number.isInteger(season) || season < 0 || season > 100) return json({ error: "Sezon numarası geçersiz" }, 400);
-        if (!Number.isInteger(episode) || episode < 1 || episode > 2000) return json({ error: "Bölüm numarası geçersiz" }, 400);
-      }
+      const t = readTorrentTarget(q);
+      if ("error" in t) return json({ error: t.error }, 400);
       try {
-        return json(await torrentOptions(env, type, id, season, episode), 200, "private, max-age=600");
+        return json(await torrentOptions(env, t.type, t.id, t.season, t.episode), 200, "private, max-age=600");
       } catch (err) {
         if (err instanceof NoKey) throw err;
         console.error("torrentio", err);

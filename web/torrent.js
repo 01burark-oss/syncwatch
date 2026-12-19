@@ -268,6 +268,9 @@ const T_ERRORS = {
 // Karşı taraf hangi dosyayı izliyor? Aynısı inisin.
 function wantedFile() {
   if (roomTorrent && roomTorrent.file) return roomTorrent.file;
+  // Film kartından seçilen dosya (çok bölümlü torrentte doğru bölüm) ipucu.
+  // Boyutu bilinmiyor; indirici dosyayı adıyla eşleştirir.
+  if (roomTorrent && roomTorrent.hint) return { name: roomTorrent.hint, size: 0 };
   const m = members.find((x) => x.id !== myId && x.file && x.file.size > 0);
   return m ? { name: m.file.name, size: m.file.size } : null;
 }
@@ -294,7 +297,7 @@ async function startTorrent() {
   try {
     const want = wantedFile();
     // Bu dosya daha önce indiyse yeniden indirme.
-    if (want && typeof opfsCopy === "function") {
+    if (want && want.size > 0 && typeof opfsCopy === "function") {
       const f = await opfsCopy(want).catch(() => null);
       if (f && tJob === job) { tJob = null; f._src = "indirme"; toast("Film bu cihazda zaten var, açılıyor"); loadFile(f); renderTorrent(); return; }
     }
@@ -350,7 +353,12 @@ async function pollTorrent() {
   } else if (st.phase === "choose") {
     // Biz beklerken karşı taraf dosyayı seçtiyse sormadan onu indir.
     const want = wantedFile();
-    const f = want && (st.files.find((x) => x.size === want.size && x.name === want.name) || st.files.find((x) => x.size === want.size));
+    const f = want && (
+      st.files.find((x) => x.size === want.size && x.name === want.name)
+      || (want.size > 0 ? st.files.find((x) => x.size === want.size) : null)
+      || st.files.find((x) => x.name === want.name)
+      || st.files.find((x) => x.name.toLocaleLowerCase("tr") === want.name.toLocaleLowerCase("tr"))
+    );
     if (f) { chooseFile(f); return; }
   } else if (st.phase === "downloading") {
     if (st.file && roomTorrent && !roomTorrent.file) send({ type: "torrentFile", name: st.file.name, size: st.file.size });

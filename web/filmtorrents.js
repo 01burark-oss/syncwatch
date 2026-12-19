@@ -1,6 +1,8 @@
 // Film kartındaki "Torrent seçenekleri" bölümü.
-// TMDB'deki filmin IMDb kimliğiyle (worker/tmdb.ts) Torrentio'dan bulunan
-// seçenekler listelenir. Bir seçenek odaya magnet linki olarak eklenir; indirme
+// TMDB'deki filmin IMDb kimliğiyle Torrentio'dan bulunan seçenekler listelenir.
+// Torrentio yanıtı cihazdan doğrudan alınır (Worker'ın paylaşımlı IP'si sık sık
+// 429 alıyor); seçeneklere çevirme/süzme sunucuda yapılır (/api/tmdb/torrents/parse).
+// Bir seçenek odaya magnet linki olarak eklenir; indirme
 // her cihazda kendi tarafında yapılır (bkz. torrent.js). Oda dışındayken
 // tarayıcıda bağlantı torrent programında açılır, magnet kopyalanabilir.
 // Uygulamada (Android/Windows) ana ekrandan seçilince yeni bir oda açılır;
@@ -16,6 +18,7 @@ let ftEpsSeq = 0;
 let ftState = null;
 
 const FT_RES_ORDER = ["1080p", "720p", "2160p", "480p", "other"];
+const FT_TORRENTIO = "https://torrentio.strem.fun";
 const FT_COPY_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="12" rx="2.5"/><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v9A2.5 2.5 0 0 0 6.5 18H8"/></svg>';
 
 function ftResKey(x) { return (x && x.res) || "other"; }
@@ -32,14 +35,61 @@ function ftDefaultFilter(items, current) {
 async function ftLoad(seq) {
   const st = ftState;
   if (!st || seq !== ftSeq) return;
+  const tv = st.item.type === "tv";
+  const query = `type=${encodeURIComponent(st.item.type)}&id=${encodeURIComponent(st.item.id)}`
+    + (tv ? `&s=${st.season}&e=${st.episode}` : "");
+  if (!st.imdb) {
+    // Film bilgisi (IMDb kimliği) henüz gelmediyse bekle; bilgi hatası olduysa
+    // eski sunucu ucunu tekrar denemek için aşağıdaki yola düşer.
+    if (!st.metaChecked) { ftRender(); return; }
+    st.loading = true;
+    st.error = "";
+    st.data = null;
+    ftRender();
+    const d = await catApi("/api/tmdb/torrents?" + query);
+    if (seq !== ftSeq || ftState !== st || $("filmDlg").hidden) return;
+    st.loading = false;
+    if (d.error) { st.error = d.error; ftRender(); return; }
+    st.data = d;
+    st.filter = ftDefaultFilter(Array.isArray(d.items) ? d.items : [], st.filter);
+    ftRender();
+    return;
+  }
   st.loading = true;
   st.error = "";
   st.data = null;
   ftRender();
-  const tv = st.item.type === "tv";
-  const query = `type=${encodeURIComponent(st.item.type)}&id=${encodeURIComponent(st.item.id)}`
-    + (tv ? `&s=${st.season}&e=${st.episode}` : "");
-  const d = await catApi("/api/tmdb/torrents?" + query);
+  const sid = tv ? `${st.imdb}:${st.season}:${st.episode}` : st.imdb;
+  const src = `${FT_TORRENTIO}/stream/${tv ? "series" : "movie"}/${encodeURIComponent(sid)}.json`;
+  let streams = null;
+  try {
+    const r = await fetch(src);
+    if (!r.ok) throw new Error(`Torrentio ${r.status}`);
+    const j = await r.json();
+    if (!j || !Array.isArray(j.streams)) throw new Error("Torrentio yanıtı okunamadı");
+    streams = j.streams.slice(0, 1500).map((s) => {
+      const x = s && typeof s === "object" ? s : {};
+      return {
+        name: x.name,
+        title: x.title,
+        infoHash: x.infoHash,
+        behaviorHints: x.behaviorHints && typeof x.behaviorHints === "object" ? { filename: x.behaviorHints.filename } : undefined,
+        sources: Array.isArray(x.sources) ? x.sources.slice(0, 12) : undefined,
+      };
+    });
+  } catch {
+    streams = null;
+  }
+  if (seq !== ftSeq || ftState !== st || $("filmDlg").hidden) return;
+  let d;
+  if (streams) {
+    d = streams.length
+      ? await catApi("/api/tmdb/torrents/parse?" + query, { streams })
+      : { imdb: st.imdb, items: [] };
+  } else {
+    // Doğrudan istek olmadıysa sunucu ucunu dene (önbelleğe düşmüş olabilir).
+    d = await catApi("/api/tmdb/torrents?" + query);
+  }
   if (seq !== ftSeq || ftState !== st || $("filmDlg").hidden) return;
   st.loading = false;
   if (d.error) { st.error = d.error; ftRender(); return; }
@@ -203,7 +253,11 @@ function ftAutoStart(magnet) {
 }
 
 // Odaya bağlanmayı bekleyip torrenti gönderir; yankı gelince indirmeyi başlatır.
-function ftQueueInRoom(magnet) {
+// Seçilen dosya adı da ipucu olarak verilir; çok bölümlü torrentte indirici
+// doğru bölüm dosyasını kendiliğinden seçsin.
+function ftQueueInRoom(opt) {
+  const magnet = opt.magnet;
+  const hint = opt.file || "";
   let sent = false, n = 0;
   const tick = () => {
     if (roomId && connected) {
@@ -215,6 +269,7 @@ function ftQueueInRoom(magnet) {
         sent = true;
       }
       if (sent && roomTorrent && roomTorrent.url === magnet) {
+        if (hint) roomTorrent.hint = hint;
         ftAutoStart(magnet);
         return;
       }
@@ -234,7 +289,7 @@ function ftStartInApp(opt) {
     enterRoom(newRoomCode(), true);
     toast("Yeni oda açıldı; torrent hazırlanıyor…");
   }
-  ftQueueInRoom(magnet);
+  ftQueueInRoom(opt);
 }
 
 function ftOptionRow(opt) {
@@ -243,8 +298,9 @@ function ftOptionRow(opt) {
   const inApp = ftInApp();
   const canOpen = !inApp;
   const main = catEl("span", "ftMain");
-  const name = catEl("span", "ftName", opt.name || opt.file || "Torrent");
-  if (opt.file) name.title = opt.file;
+  const showFile = !!(ftState && ftState.item.type === "tv" && opt.file);
+  const name = catEl("span", "ftName", showFile ? opt.file : (opt.name || opt.file || "Torrent"));
+  name.title = showFile ? (opt.name || opt.file) : (opt.file || opt.name || "");
   const meta = catEl("span", "ftMeta");
   meta.appendChild(catEl("span", "ftBadge", ftResLabel(opt.res)));
   const bits = [];
@@ -335,7 +391,7 @@ function ftRender() {
     box.appendChild(chips);
   }
   let shown = items.filter((x) => st.filter === "all" || ftResKey(x) === st.filter);
-  if (st.filter === "all") shown = [...shown].sort((a, b) => b.seeds - a.seeds).slice(0, 12);
+  if (st.filter === "all") shown = [...shown].sort((a, b) => ((Number(b.match) || 0) - (Number(a.match) || 0)) || b.seeds - a.seeds).slice(0, 12);
   const list = catEl("div", "ftList");
   for (const x of shown) list.appendChild(ftOptionRow(x));
   box.appendChild(list);
@@ -355,21 +411,39 @@ function filmTorrentsOpen(item) {
   ftState = {
     key: tmKey(item), item, season: 1, episode: 1, seasons: 0,
     episodes: null, epsLoading: item.type === "tv", epsError: "",
+    imdb: "", metaChecked: false,
     loading: true, error: "", data: null, filter: "",
   };
   if (item.type === "tv") void ftLoadEpisodes(ftState, 1);
-  void ftLoad(ftSeq);
+  ftRender();
 }
 
-// TMDB'den ayrıntı gelince dizi için sezon sayısı bilinir; sezon listesi tazelenir.
+// TMDB'den ayrıntı gelince dizi için sezon sayısı ve IMDb kimliği bilinir;
+// torrent araması ancak ondan sonra başlar.
 function filmTorrentsInfo(item, d) {
   const st = ftState;
-  if (!st || st.key !== tmKey(item) || st.item.type !== "tv") return;
-  const seasons = Number(d && d.seasons) || 0;
-  if (seasons > 0 && seasons !== st.seasons) {
-    st.seasons = Math.min(100, Math.floor(seasons));
-    ftRender();
+  if (!st || st.key !== tmKey(item)) return;
+  if (st.item.type === "tv") {
+    const seasons = Number(d && d.seasons) || 0;
+    if (seasons > 0 && seasons !== st.seasons) st.seasons = Math.min(100, Math.floor(seasons));
   }
+  st.metaChecked = true;
+  if (d && d.error) {
+    st.loading = false;
+    st.error = d.error;
+    ftRender();
+    return;
+  }
+  st.imdb = d && typeof d.imdb === "string" && /^tt\d{5,10}$/.test(d.imdb) ? d.imdb : "";
+  if (!st.imdb) {
+    st.loading = false;
+    st.error = "";
+    st.data = { imdb: "", items: [] };
+    ftRender();
+    return;
+  }
+  ftSeq++;
+  void ftLoad(ftSeq);
 }
 
 function filmTorrentsCancel() {
