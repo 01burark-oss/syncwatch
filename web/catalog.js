@@ -10,6 +10,7 @@ const TM_IMG = "https://image.tmdb.org/t/p/";
 let myProfile = [];        // [{ id, type, title, year, poster, rating, liked?, seen? }]
 let profLoaded = false;
 let nowTm = null;          // şu an açık dosyanın eşleştiği film
+let nowEp = null;          // dizi bölümüyse { season, episode }
 let filmOpen = null;       // film kartında gösterilen
 let profView = { user: "", items: [], mine: true, tab: "liked" };
 
@@ -223,6 +224,7 @@ async function openFilm(item) {
   $("filmPoster").replaceWith(poster);
   filmButtons();
   $("filmDlg").hidden = false;
+  if (typeof cwFilmOpen === "function") cwFilmOpen();
   if (typeof filmTorrentsOpen === "function") filmTorrentsOpen(item);
   if (!profLoaded) loadProfile().then(() => { if (tmKey(filmOpen) === key) filmButtons(); });
 
@@ -377,17 +379,20 @@ let matchSeq = 0;
 async function catalogMatch(name) {
   const my = ++matchSeq;
   nowTm = null;
+  nowEp = null;
   $("nowTm").hidden = true;
   if (!name) return;
   const d = await catApi("/api/tmdb/match?name=" + encodeURIComponent(name));
   if (my !== matchSeq || !d.item) return;
   nowTm = d.item;
+  nowEp = Number.isInteger(d.season) && Number.isInteger(d.episode) ? { season: d.season, episode: d.episode } : null;
   const b = $("nowTm");
   b.textContent = "";
   let label = d.item.title + (d.item.year ? ` (${d.item.year})` : "");
   if (d.season != null && d.episode != null) label += ` · ${d.season}. sezon ${d.episode}. bölüm`;
   b.append(posterEl(d.item, "thumb", "w92"), catEl("span", "", label));
   b.hidden = false;
+  if (typeof cwMatched === "function") cwMatched();
 }
 $("nowTm").addEventListener("click", () => { if (nowTm) openFilm(nowTm); });
 

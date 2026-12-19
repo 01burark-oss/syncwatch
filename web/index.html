@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="friends.css">
   <link rel="stylesheet" href="catalog.css">
   <link rel="stylesheet" href="ai.css">
+  <link rel="stylesheet" href="devam.css">
   <link rel="stylesheet" href="polish.css">
 </head>
 <body>
@@ -83,6 +84,8 @@
       <div id="frInvites"></div>
       <!-- Yapay zekâ önerisi kutusu (ai.js doldurur) -->
       <div id="aiBox"></div>
+      <!-- İzlemeye devam et (devam.js doldurur) -->
+      <div id="homeCont" class="homeRows" hidden></div>
       <div id="homeRows" class="homeRows"></div>
       <p class="catCredit">Film bilgileri TMDB'den alınır. SyncWatch, TMDB tarafından onaylanmış ya da sertifikalandırılmış değildir.</p>
     </div>
@@ -548,6 +551,7 @@
           </div>
         </div>
       </div>
+      <div id="filmCont" class="filmCont" hidden></div>
       <p id="filmOverview" class="filmOverview"></p>
       <p id="filmCast" class="filmCast" hidden></p>
       <div id="filmWhere" class="filmWhere"></div>
@@ -608,6 +612,7 @@
   <script src="dlstream.js"></script>
   <script src="endask.js"></script>
   <script src="recover.js"></script>
+  <script src="devam.js"></script>
   <script src="filmtorrents.js"></script>
   <script src="friends.js"></script>
   <script src="ai.js"></script>

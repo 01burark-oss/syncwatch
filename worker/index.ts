@@ -139,7 +139,7 @@ export default {
       return aiRecs(req, env, accounts(env) as unknown as ProfileStore, who!.user);
     }
 
-    if (url.pathname.startsWith("/api/tmdb/") || url.pathname === "/api/profile") {
+    if (url.pathname.startsWith("/api/tmdb/") || url.pathname === "/api/profile" || url.pathname === "/api/continue") {
       return catalogApi(req, url, env, accounts(env) as unknown as ProfileStore, who!.user);
     }
 

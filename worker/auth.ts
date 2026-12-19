@@ -100,6 +100,8 @@ export class Accounts extends DurableObject {
   private prof = new Profiles(this.ctx.storage);
   profileGet(id: string) { return this.prof.get(id); }
   profileSet(id: string, item: unknown, liked?: boolean, seen?: boolean) { return this.prof.set(id, item, liked, seen); }
+  contGet(id: string) { return this.prof.contGet(id); }
+  contPut(id: string, item: unknown, entry: Parameters<Profiles["contPut"]>[2]) { return this.prof.contPut(id, item, entry); }
   // Arkadaşsa görünen adını döndürür.
   async profileFriend(id: string, other: string) { return (await this.prof.isFriend(id, other)) ? this.prof.nameOf(other) : null; }
 
