@@ -23,7 +23,7 @@ Proje sahibi Türkçe yazar. Arayüz metinleri, kod yorumları, commit ve PR ba�
 ### worker/
 
 - `index.ts`: HTTP yönlendirme (`/api/...`, `/ws`), R2 yükleme/indirme uçları, `Env` tipi ve her odanın durumunu tutan `Room` Durable Object'i (oynatma, sohbet, odadakiler, izleme listesi, sinyal mesajları).
-- `auth.ts`: `Accounts` Durable Object'i (tek nesne): hesaplar, oturumlar, çerez.
+- `auth.ts`: `Accounts` Durable Object'i (tek nesne): hesaplar, oturumlar, çerez. Şifremi unuttum, tek kullanımlık kurtarma koduyla çalışır (e-posta yok): `/api/auth/reset` ve `/api/auth/recovery`.
 - `friends.ts`: arkadaşlık, oda daveti, kim hangi odada. Veri `Accounts` içinde durur.
 - `push.ts`: Web Push (saf WebCrypto, VAPID). `fcm.ts`: Android uygulamasına Firebase üzerinden bildirim.
 - `tmdb.ts`: film kataloğu, profil listeleri, öneriler. `ai.ts`: "Ne izlesek?" (Workers AI, sonuçlar TMDB ile doğrulanır).
@@ -38,6 +38,7 @@ Proje sahibi Türkçe yazar. Arayüz metinleri, kod yorumları, commit ve PR ba�
 - `voice.js`, `cam.js`: sesli sohbet ve kamera. `web/vendor/rnnoise/`: gürültü engelleme (dışarıdan alınmış, dokunma).
 - `player.js`, `subs.js`: oynatıcı düğmeleri, altyazı.
 - `list.js`, `catalog.js`, `home.js`, `ai.js`: izleme listesi, katalog, ana sayfa, yapay zekâ önerisi.
+- `recover.js`: kurtarma kodu penceresi (kayıttan ve şifre yenilemeden sonra kodu gösterir, Profil'deki "Kurtarma kodu" düğmesi). "Şifreni mi unuttun?" formu `app.js` içindeki `showAuth`'tadır.
 - `endask.js`: film bitince uygulamanın indirdiği kopyanın silinip silinmeyeceğini sorar (kullanıcının kendi seçtiği dosyaya dokunmaz).
 - `buffer.js`: takılmadan izleme eşiği. Film inerken izleniyorsa (torrent ya da odadan indirme) ölçülen ortalama hız, dosya boyutu ve film süresine göre "şimdi başlarsak sonuna kadar yeter mi" hesabını yapar; yetmiyorsa `app.js` içindeki takılma döngüsü odayı bekletir ve tahmini süreyi gösterir.
 - `dlstream.js`, `akis-depo.js`: odadaki dosya (buluttan ya da karşı cihazdan) inerken izleme. İnen veri OPFS'e okunabilir biçimde yazılır (`akis-depo.js` işçisi, `transfer.js` içinde `akisSink`; masaüstünde seçilen dosyanın yanında geçici kopya, `teeSink`). Video `/akis/v` adresinden okur; `sw.js` her isteği sayfaya sorar. İndirme bitince oynatma kaldığı yerden asıl dosyaya geçer. Service worker sayfayı yönetmiyorsa ya da video açılamazsa eski yol: bitince açılır.
