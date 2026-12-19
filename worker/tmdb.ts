@@ -8,6 +8,10 @@
 //  /api/tmdb/season?id=&s=              -> dizinin bir sezonundaki bölümler
 //  /api/profile[?user=<arkadaş>]      -> beğendiklerim / izlediklerim
 //  POST /api/profile                  -> { item, liked?, seen? } ekle, güncelle, çıkar
+//  /api/continue                      -> yarım kalanlar ("İzlemeye devam et")
+//  POST /api/continue                 -> { item, season?, episode?, pos, dur } kaldığın yeri yaz;
+//                                        { ..., done: true } bitti (dizide sıradaki bölüme geçer);
+//                                        { item, remove: true } listeden çıkar
 // Anahtar Cloudflare panelinde TMDB_API_KEY adıyla gizli değişken olarak durur
 // (v3 "API Key" ya da v4 "Read Access Token", ikisi de olur).
 // Katalog bilgi gösterir; torrent seçenekleri yalnızca film kartında istenince
@@ -25,6 +29,10 @@ export type TmType = "movie" | "tv";
 export type TmRef = { id: number; type: TmType; year: number | null; poster: string; rating: number };
 export type TmItem = TmRef & { title: string; overview?: string };
 export type ProfItem = TmRef & { title: string; liked?: number; seen?: number; t: number };
+// Yarım kalan film ya da dizi. Dizide yapım başına tek kayıt tutulur: en son izlenen bölüm.
+// up: bölüm bitti, sıradaki bölüm henüz başlamadı (pos 0).
+export type ContItem = TmRef & { title: string; season?: number; episode?: number; epName?: string; pos: number; dur: number; up?: boolean; t: number };
+const MAX_CONT = 30;
 
 export type TmEnv = { TMDB_API_KEY?: string; TMDB_BASE?: string; TORRENTIO_BASE?: string };
 
@@ -120,6 +128,23 @@ export class Profiles {
     return items;
   }
 
+  // ---------- Yarım kalanlar ("cont:<kimlik>") ----------
+  async contGet(id: string): Promise<ContItem[]> {
+    return (await this.st.get<ContItem[]>("cont:" + id)) ?? [];
+  }
+
+  // entry null ise kayıt silinir. En son dokunulan başa gelir.
+  async contPut(id: string, raw: any, entry: Omit<ContItem, keyof TmRef | "title" | "t"> | null): Promise<ContItem[] | null> {
+    const ref = cleanTm(raw);
+    const title = typeof raw?.title === "string" ? raw.title.trim().slice(0, 120) : "";
+    if (!ref || (!title && entry)) return null;
+    let items = (await this.contGet(id)).filter((x) => keyOf(x) !== keyOf(ref));
+    if (entry) items.unshift({ ...ref, title, ...entry, t: Date.now() });
+    items = items.slice(0, MAX_CONT);
+    await this.st.put("cont:" + id, items);
+    return items;
+  }
+
   async isFriend(id: string, other: string): Promise<boolean> {
     const r = await this.st.get<{ friends: string[] }>("fr:" + id);
     return !!r?.friends?.includes(other);
@@ -135,6 +160,8 @@ export type ProfileStore = {
   profileGet(id: string): Promise<ProfItem[]>;
   profileSet(id: string, item: unknown, liked?: boolean, seen?: boolean): Promise<ProfItem[] | null>;
   profileFriend(id: string, other: string): Promise<string | null>;
+  contGet(id: string): Promise<ContItem[]>;
+  contPut(id: string, item: unknown, entry: Omit<ContItem, keyof TmRef | "title" | "t"> | null): Promise<ContItem[] | null>;
 };
 
 // ---------- Arama, ayrıntı, eşleştirme ----------
@@ -527,6 +554,48 @@ async function seasonEpisodes(env: TmEnv, id: number, season: number) {
   return { episodes };
 }
 
+// Bir bölümden sonra gelen bölüm: aynı sezonda sıradaki, yoksa sonraki sezonun ilki.
+// Henüz yayınlanmamış bölümler sayılmaz. Yoksa (dizi bitti) null.
+async function nextEpisode(env: TmEnv, id: number, season: number, episode: number): Promise<{ season: number; episode: number; name: string } | null> {
+  const today = new Date().toISOString().slice(0, 10);
+  const aired = (e: { date: string }) => !e.date || e.date <= today;
+  const cur = await seasonEpisodes(env, id, season).catch((err) => { if (err instanceof NoKey) throw err; return null; });
+  const a = cur?.episodes.filter((e: any) => e.n > episode && aired(e)).sort((x: any, y: any) => x.n - y.n)[0];
+  if (a) return { season, episode: a.n, name: a.name };
+  // Bölüm listesi alınamadıysa sıradaki numara varsayılır.
+  if (!cur) return { season, episode: episode + 1, name: "" };
+  if (!cur.episodes.some((e: any) => e.n === episode)) return null;
+  const nx = await seasonEpisodes(env, id, season + 1).catch(() => null);
+  const b = nx?.episodes.filter(aired).sort((x: any, y: any) => x.n - y.n)[0];
+  return b ? { season: season + 1, episode: b.n, name: b.name } : null;
+}
+
+async function continueApi(req: Request, env: TmEnv, acc: ProfileStore, me: string): Promise<Response> {
+  if (req.method === "GET") return json({ items: await acc.contGet(me) });
+  if (req.method !== "POST") return json({ error: "Bulunamadı" }, 404);
+  let b: any;
+  try { b = await req.json(); } catch { b = {}; }
+  const ref = cleanTm(b?.item);
+  if (!ref) return json({ error: "Film bilgisi eksik" }, 400);
+  if (b.remove === true) return json({ ok: true, items: (await acc.contPut(me, b.item, null)) ?? [] });
+  const int = (v: unknown, min: number, max: number) => (Number.isInteger(v) && (v as number) >= min && (v as number) <= max ? (v as number) : null);
+  const season = ref.type === "tv" ? int(b.season, 0, 100) : null;
+  const episode = ref.type === "tv" ? int(b.episode, 1, 2000) : null;
+  const dur = Number(b.dur), pos = Number(b.pos);
+  if (!(dur > 0 && dur <= 24 * 3600) || !(pos >= 0 && pos <= dur)) return json({ error: "Süre bilgisi eksik" }, 400);
+  if (b.done === true) {
+    // Film bitti: listeden çıkar. Dizi bölümü bitti: sıradaki bölüm bekler.
+    let next: Awaited<ReturnType<typeof nextEpisode>> = null;
+    if (season != null && episode != null) next = await nextEpisode(env, ref.id, season, episode);
+    const items = await acc.contPut(me, b.item, next ? { season: next.season, episode: next.episode, epName: next.name, pos: 0, dur: 0, up: true } : null);
+    return json({ ok: true, next, items: items ?? [] });
+  }
+  const entry: Omit<ContItem, keyof TmRef | "title" | "t"> = { pos: Math.floor(pos), dur: Math.floor(dur) };
+  if (season != null && episode != null) { entry.season = season; entry.episode = episode; }
+  const items = await acc.contPut(me, b.item, entry);
+  return items ? json({ ok: true, items }) : json({ error: "Film bilgisi eksik" }, 400);
+}
+
 // Telefon kaydı, ekran kaydı gibi adlar film sanılmasın.
 const NOT_A_FILM = /^(img|vid|video|pxl|mov|mvi|dsc|dscn|gopr|screen\w*|ekran\w*|whatsapp|kay[ıi]t|record\w*|untitled|adsiz|yeni|new)\b[\s_-]*[\d(]/i;
 
@@ -655,6 +724,7 @@ export async function catalogApi(req: Request, url: URL, env: TmEnv, acc: Profil
   const p = url.pathname;
   const q = url.searchParams;
   try {
+    if (p === "/api/continue") return await continueApi(req, env, acc, me);
     if (p === "/api/profile") {
       if (req.method === "GET") {
         const other = (q.get("user") || "").trim().toLocaleLowerCase("tr");

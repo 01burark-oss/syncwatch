@@ -89,6 +89,8 @@ function showEndAsk(f, kind) {
 video.addEventListener("ended", () => {
   const f = myFileObj;
   if (!f || !fileLoaded) return;
+  // Sıradaki bölüme geçiliyorsa araya girme (devam.js).
+  if (typeof cwAdvancing === "function" && cwAdvancing()) return;
   const kind = deletableCopy(f);
   if (!kind) return;
   // Süresi yazmayan dosyalarda gerçek süreyi bulmak için sona atlanıyor: o sayılmaz.

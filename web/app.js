@@ -990,6 +990,8 @@ function openFiles(list, src) {
   const files = [...(list || [])];
   const isSub = (x) => /\.(srt|vtt)$/i.test(x.name);
   const vid = files.find((x) => !isSub(x));
+  // Birkaç bölüm birlikte seçildiyse diğerleri sıradaki bölüm için akılda tutulur.
+  if (typeof cwQueueFiles === "function") cwQueueFiles(files.filter((x) => !isSub(x)));
   const sub = files.find(isSub);
   if (vid) { vid._src = vid._src || src; loadFile(vid); }
   if (sub) loadSubtitle(sub);
