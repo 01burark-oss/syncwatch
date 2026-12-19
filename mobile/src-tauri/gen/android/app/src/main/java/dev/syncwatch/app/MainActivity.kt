@@ -41,6 +41,8 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(PushBridge(this), "SyncWatchPush")
     // Yatay video oynarken ekranı yan çevirir, bitince telefonun kendi ayarına bırakır.
     webView.addJavascriptInterface(ScreenBridge(this), "SyncWatchScreen")
+    // Uygulama içinden güncelleme: yeni APK'yı indirip kurulum ekranını açar.
+    webView.addJavascriptInterface(UpdateBridge(this), "SyncWatchUpdate")
     PushService.refreshToken(applicationContext)
     // Uygulama arka plandayken sayfanın işlemi düşük öncelikli sayılıp kapatılmasın.
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
