@@ -79,7 +79,7 @@ function showTab(tab) {
   joinEl.dataset.tab = tab;
   for (const b of $("homeNav").children) b.classList.toggle("on", b.dataset.tab === tab);
   window.scrollTo(0, 0);
-  if (tab === "home") loadHome();
+  if (tab === "home") { loadHome(); if (typeof cwLoad === "function") cwLoad(); }
   if (tab === "profile") { drawProfilePage(); loadProfile().then(drawProfilePage); }
   if (tab === "search") {
     if (!$("exIdle").children.length) fillSearchIdle();

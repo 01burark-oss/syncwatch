@@ -288,14 +288,22 @@ function unb64(s) {
   return u;
 }
 
-async function startTorrent() {
+// next verilirse (devam.js, sıradaki bölüm) aynı torrentteki başka bir dosyaya
+// geçilir: { name: tahmini dosya adı, pick: dosya seçici, onNone: torrentte yoksa }.
+async function startTorrent(next) {
   if (!roomTorrent || !tNative) return;
-  if (tJob && !["error", "idle"].includes(tJob.phase)) return;
+  const pick = next && typeof next.pick === "function" ? next.pick : null;
+  if (pick) {
+    // Önceki iş bırakılır; uygulama yeni indirmeye başlarken eskisini kendisi durdurur.
+    clearInterval(tPoll);
+    closeStreamView();
+    tLastSent = "";
+  } else if (tJob && !["error", "idle"].includes(tJob.phase)) return;
   const url = roomTorrent.url;
-  const job = tJob = { url, phase: "meta", st: null };
+  const job = tJob = { url, phase: "meta", st: null, pick, onNone: pick ? next.onNone : null };
   renderTorrent();
   try {
-    const want = wantedFile();
+    const want = pick ? { name: String(next.name || ""), size: 0 } : wantedFile();
     // Bu dosya daha önce indiyse yeniden indirme.
     if (want && want.size > 0 && typeof opfsCopy === "function") {
       const f = await opfsCopy(want).catch(() => null);
@@ -345,6 +353,12 @@ async function pollTorrent() {
   job.st = st;
   job.phase = st.phase;
   if (st.phase === "idle") { stopJob(); return; }
+  // Sıradaki bölüm isteniyordu ama uygulama başka dosyayı seçti (torrentte tek
+  // video var): bu torrentte sıradaki bölüm yok.
+  if (job.pick && !job.picked && st.file && (st.phase === "downloading" || st.phase === "done")) {
+    if (!job.pick(st.file)) { pickNone(job); return; }
+    job.picked = true;
+  }
   if (st.phase === "error") {
     clearInterval(tPoll);
     job.error = T_ERRORS[st.error] || T_ERRORS.failed;
@@ -352,6 +366,11 @@ async function pollTorrent() {
     sendProgress(0, "error");
   } else if (st.phase === "choose") {
     // Biz beklerken karşı taraf dosyayı seçtiyse sormadan onu indir.
+    if (job.pick) {
+      const nx = st.files.find(job.pick);
+      if (nx) { job.picked = true; chooseFile(nx); } else pickNone(job);
+      return;
+    }
     const want = wantedFile();
     const f = want && (
       st.files.find((x) => x.size === want.size && x.name === want.name)
@@ -361,7 +380,7 @@ async function pollTorrent() {
     );
     if (f) { chooseFile(f); return; }
   } else if (st.phase === "downloading") {
-    if (st.file && roomTorrent && !roomTorrent.file) send({ type: "torrentFile", name: st.file.name, size: st.file.size });
+    if (st.file && roomTorrent && (!roomTorrent.file || (job.picked && roomTorrent.file.name !== st.file.name))) send({ type: "torrentFile", name: st.file.name, size: st.file.size });
     sendProgress(st.total_bytes ? (st.done_bytes / st.total_bytes) * 100 : 0, "downloading");
     // İlk veriler gelince filmi inerken aç.
     if (job.streaming) streamStillOurs();
@@ -375,6 +394,18 @@ async function pollTorrent() {
   }
   bgTorrent();
   renderTorrent();
+}
+
+// İstenen dosya torrentte yok: işi bırak, soranı haberdar et.
+function pickNone(job) {
+  clearInterval(tPoll);
+  if (tJob === job) tJob = null;
+  try { localStorage.removeItem("sw-torrent-job"); } catch {}
+  tInvoke("torrent_cancel", { delete: false }).catch(() => {});
+  sendProgress(0, "idle");
+  bgTorrent();
+  renderTorrent();
+  if (job.onNone) job.onNone();
 }
 
 function chooseFile(f) {
