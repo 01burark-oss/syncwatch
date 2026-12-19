@@ -30,7 +30,8 @@ class MainActivity : TauriActivity() {
   private val isTv: Boolean by lazy {
     val ui = getSystemService(UI_MODE_SERVICE) as? UiModeManager
     ui?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
-      packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+      packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+      !packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
   }
   private var web: WebView? = null
 
@@ -44,6 +45,10 @@ class MainActivity : TauriActivity() {
     // Site, uygulamanın içinde açıldığını bu ekten anlar.
     webView.settings.userAgentString = webView.settings.userAgentString + " SyncWatchApp" + (if (isTv) " SyncWatchTV" else "")
     web = webView
+    // Kumandanın tuşları yalnızca odaktaki görünüme gider; WebView odakta değilse sayfa hiç duymaz.
+    webView.isFocusable = true
+    webView.isFocusableInTouchMode = true
+    webView.post { webView.requestFocus() }
     webView.settings.mediaPlaybackRequiresUserGesture = false
     webView.setBackgroundColor(android.graphics.Color.BLACK)
     // İndirilen videoyu telefona kaydetmek için (WebView blob linkini indiremiyor).
@@ -150,7 +155,27 @@ class MainActivity : TauriActivity() {
       if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) tvBack()
       return true
     }
+    // Yön / Tamam / medya tuşları: odak WebView'da değilse (Tauri'nin kabı, tam ekran görünümü)
+    // önce odağı ona verip tuşu doğrudan sayfaya iletir.
+    val w = web
+    if (isTv && w != null && fullscreenView == null && !w.hasFocus() && forwardKey(event.keyCode)) {
+      w.requestFocus()
+      if (!w.hasFocus()) return w.dispatchKeyEvent(event)
+    }
     return super.dispatchKeyEvent(event)
+  }
+
+  private fun forwardKey(code: Int): Boolean = when (code) {
+    KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
+    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE,
+    KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_REWIND -> true
+    else -> false
+  }
+
+  override fun onResume() {
+    super.onResume()
+    if (isTv) web?.let { w -> w.post { w.requestFocus() } }
   }
 
   private fun tvBack() {
