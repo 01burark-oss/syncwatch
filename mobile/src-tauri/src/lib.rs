@@ -160,6 +160,65 @@ async fn stream_response(engine: Arc<Engine>, request: tauri::http::Request<Vec<
     }
 }
 
+// ---------- Güncelleme ----------
+// CI her derlemeye kendi numarasını gömer (SYNCWATCH_BUILD). Site bunu
+// /indir/windows.json ile karşılaştırıp "Yeni sürüm var" der (bkz. web/guncelle.js).
+// Android sürüm numarasını Kotlin köprüsünden (SyncWatchUpdate) alır.
+const BUILD: Option<&str> = option_env!("SYNCWATCH_BUILD");
+
+#[tauri::command]
+fn app_build() -> u64 {
+    BUILD.and_then(|b| b.trim().parse().ok()).unwrap_or(0)
+}
+
+/// Windows: sayfa yeni kurulum dosyasını sitedeki adresinden indirip parça parça
+/// buraya verir (uygulamada TLS'li bir HTTP istemcisi yok), sonra kurulum çalışır.
+struct Update(std::sync::Mutex<Option<std::fs::File>>);
+
+fn update_path() -> std::path::PathBuf {
+    std::env::temp_dir().join("syncwatch-guncelleme.exe")
+}
+
+#[tauri::command]
+fn update_begin(update: State<'_, Update>) -> Result<(), String> {
+    let file = std::fs::File::create(update_path()).map_err(|e| e.to_string())?;
+    *update.0.lock().unwrap() = Some(file);
+    Ok(())
+}
+
+#[tauri::command]
+fn update_write(update: State<'_, Update>, data: String) -> Result<(), String> {
+    use std::io::Write;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let mut guard = update.0.lock().unwrap();
+    let file = guard.as_mut().ok_or("update_begin çağrılmadı")?;
+    file.write_all(&bytes).map_err(|e| e.to_string())
+}
+
+/// Kurulumu sessiz (yalnızca ilerleme çubuğu) çalıştırır; kurulum bitince
+/// uygulamayı kendisi yeniden açar (/R). Eskisini silmeye gerek yok.
+#[tauri::command]
+fn update_run(app: AppHandle, update: State<'_, Update>) -> Result<(), String> {
+    let file = update.0.lock().unwrap().take().ok_or("update_begin çağrılmadı")?;
+    file.sync_all().map_err(|e| e.to_string())?;
+    drop(file);
+    if !cfg!(windows) {
+        return Err("yalnızca Windows".into());
+    }
+    std::process::Command::new(update_path())
+        .args(["/UPDATE", "/P", "/R"])
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    // Kurulum dosyaları değiştirebilsin diye uygulama kapanır.
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        app.exit(0);
+    });
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -184,13 +243,18 @@ pub fn run() {
             torrent_choose,
             torrent_status,
             torrent_cancel,
-            torrent_read
+            torrent_read,
+            app_build,
+            update_begin,
+            update_write,
+            update_run
         ])
         .setup(|app| {
             let handle = app.handle().clone();
             // İnen dosyalar uygulamanın kendi alanında durur; izin gerekmez.
             let dir = app.path().app_data_dir()?.join("torrent");
             app.manage(Engine::new(dir));
+            app.manage(Update(std::sync::Mutex::new(None)));
             // Uygulama bir davet linkiyle açıldıysa
             if let Ok(Some(urls)) = app.deep_link().get_current() {
                 open_invite(&handle, &urls);

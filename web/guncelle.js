@@ -1,0 +1,216 @@
+// Uygulama içi güncelleme uyarısı (Android ve Windows uygulaması).
+// Uygulama arayüzü siteden yüklediği için web değişiklikleri kendiliğinden gelir;
+// bu uyarı yalnızca uygulamanın kendisi (APK / kurulum dosyası) yenilenince çıkar.
+// CI her derlemede /indir/android.json ve /indir/windows.json içine derleme
+// numarasını yazar; uygulama kendi numarasını köprüden söyler. Eski uygulamada
+// köprü yoksa numara 0 sayılır, yani "eski".
+(function () {
+  if (typeof nativeApp === "undefined" || !(nativeApp || desktopApp)) return;
+  const plat = nativeApp ? "android" : "windows";
+  const FILE = nativeApp ? "/indir/syncwatch.apk" : "/indir/syncwatch-kurulum.exe";
+  const UP = window.SyncWatchUpdate; // Android köprüsü (yeni APK'larda var)
+  const KEY = "sw-guncelle-sonra";
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // Windows: Tauri köprüsü sayfadan biraz sonra hazır olabilir.
+  async function tauriReady() {
+    for (let i = 0; i < 20; i++) {
+      const T = window.__TAURI_INTERNALS__;
+      if (T && typeof T.invoke === "function") return T;
+      await sleep(150);
+    }
+    return null;
+  }
+
+  // Bu uygulamanın derleme numarası; bilinmiyorsa null (uyarı gösterilmez).
+  let canSelfUpdate = false;
+  async function currentBuild() {
+    if (nativeApp) {
+      if (!UP || typeof UP.build !== "function") return 0;
+      canSelfUpdate = true;
+      try { return Number(UP.build()) || 0; } catch { return 0; }
+    }
+    const T = await tauriReady();
+    if (!T) return null;
+    try {
+      const b = await T.invoke("app_build");
+      canSelfUpdate = true;
+      return Number(b) || 0;
+    } catch {
+      return 0; // komut yok: bu özellikten önceki sürüm
+    }
+  }
+
+  async function latestBuild() {
+    try {
+      const r = await fetch(`/indir/${plat}.json`, { cache: "no-store" });
+      if (!r.ok) return null;
+      const j = await r.json();
+      return Number(j.build) || null;
+    } catch { return null; }
+  }
+
+  // ---------- Kart ----------
+  let card, msg, btn, later, bar;
+  function build(latest) {
+    card = document.createElement("div");
+    card.id = "updCard";
+    card.className = "updCard";
+    card.setAttribute("role", "status");
+    card.innerHTML = `
+      <div class="updText">
+        <b>Yeni sürüm hazır</b>
+        <span class="updMsg"></span>
+        <div class="updBar" hidden><i></i></div>
+      </div>
+      <div class="updBtns">
+        <button type="button" class="updLater">Sonra</button>
+        <button type="button" class="updGo">Güncelle</button>
+      </div>`;
+    msg = card.querySelector(".updMsg");
+    btn = card.querySelector(".updGo");
+    later = card.querySelector(".updLater");
+    bar = card.querySelector(".updBar");
+    msg.textContent = "Eskisini silmene gerek yok, üstüne kurulur. Hesabın ve indirdiklerin yerinde kalır.";
+    later.addEventListener("click", () => {
+      try { sessionStorage.setItem(KEY, String(latest)); } catch {}
+      card.remove();
+    });
+    btn.addEventListener("click", () => { go().catch(() => fail()); });
+    document.body.appendChild(card);
+  }
+
+  function setProgress(done, total) {
+    bar.hidden = false;
+    const p = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+    bar.firstElementChild.style.width = p + "%";
+    btn.textContent = total > 0 ? `İndiriliyor %${p}` : "İndiriliyor…";
+  }
+
+  function fail(text) {
+    busy = false;
+    btn.disabled = false;
+    btn.textContent = "Tekrar dene";
+    bar.hidden = true;
+    msg.textContent = text || "Güncelleme indirilemedi. İnternetini kontrol edip tekrar dene.";
+  }
+
+  let busy = false;
+  async function go() {
+    if (busy) return;
+    if (!canSelfUpdate) return oldApp();
+    busy = true;
+    btn.disabled = true;
+    later.hidden = true;
+    if (nativeApp) return androidUpdate();
+    return windowsUpdate();
+  }
+
+  // Bu özellikten önceki uygulama kendini güncelleyemez: dosyayı tarayıcıdan indirmesi gerekir.
+  function oldApp() {
+    const link = location.origin + FILE;
+    if (desktopApp) {
+      // Windows uygulaması indirmeyi kendisi yapar (İndirilenler klasörüne).
+      const a = document.createElement("a");
+      a.href = FILE;
+      a.download = "syncwatch-kurulum.exe";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      msg.textContent = "Kurulum dosyası İndirilenler klasörüne iniyor. Bitince açıp kur; eskisini silmene gerek yok. Bundan sonraki güncellemeler tek tuşla olacak.";
+      btn.textContent = "Tekrar indir";
+      return;
+    }
+    navigator.clipboard && navigator.clipboard.writeText(link).catch(() => {});
+    msg.textContent = `Bu sürüm kendini güncelleyemiyor. Chrome'da ${link.replace(/^https:\/\//, "")} adresini açıp indir ve kur (link kopyalandı). Eskisini silmene gerek yok; bundan sonraki güncellemeler tek tuşla olacak.`;
+    btn.textContent = "Linki kopyala";
+  }
+
+  // ---------- Android ----------
+  let waitPerm = false;
+  async function androidUpdate() {
+    if (!UP.start(location.origin + FILE)) return fail();
+    for (;;) {
+      let p;
+      try { p = JSON.parse(UP.progress()); } catch { return fail(); }
+      if (p.state === "error") return fail();
+      if (p.state === "ready") break;
+      setProgress(p.done, p.total);
+      await sleep(400);
+    }
+    setProgress(1, 1);
+    androidInstall();
+  }
+
+  function androidInstall() {
+    const r = UP.install();
+    busy = false;
+    btn.disabled = false;
+    if (r === "izin") {
+      waitPerm = true;
+      msg.textContent = "Android, SyncWatch'ın güncelleme kurmasına izin istiyor. Açılan ekranda izni ver ve geri dön; kurulum kendiliğinden açılacak.";
+      btn.textContent = "Kur";
+    } else if (r === "ok") {
+      msg.textContent = "Kurulum ekranında \"Güncelle\"ye bas. Uygulama kapanıp yeni sürümle açılır.";
+      btn.textContent = "Kur";
+    } else {
+      fail();
+    }
+  }
+
+  // İzin ekranından dönünce kurulumu kendiliğinden aç.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && waitPerm && card && card.isConnected) {
+      waitPerm = false;
+      androidInstall();
+    }
+  });
+
+  // ---------- Windows ----------
+  async function windowsUpdate() {
+    const T = window.__TAURI_INTERNALS__;
+    const res = await fetch(FILE, { cache: "no-store" });
+    if (!res.ok || !res.body) return fail();
+    const total = Number(res.headers.get("content-length")) || 0;
+    await T.invoke("update_begin");
+    const reader = res.body.getReader();
+    let done = 0;
+    let pend = [];
+    let pendLen = 0;
+    const flush = async () => {
+      if (!pendLen) return;
+      const buf = new Uint8Array(pendLen);
+      let o = 0;
+      for (const c of pend) { buf.set(c, o); o += c.length; }
+      pend = []; pendLen = 0;
+      let s = "";
+      for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+      await T.invoke("update_write", { data: btoa(s) });
+    };
+    for (;;) {
+      const { value, done: end } = await reader.read();
+      if (end) break;
+      pend.push(value);
+      pendLen += value.length;
+      done += value.length;
+      setProgress(done, total);
+      if (pendLen >= 512 * 1024) await flush();
+    }
+    await flush();
+    if (total && done !== total) return fail();
+    msg.textContent = "Kuruluyor… Uygulama birkaç saniye kapanıp yeni sürümle açılacak.";
+    btn.textContent = "Kuruluyor…";
+    await T.invoke("update_run");
+  }
+
+  // ---------- Başlat ----------
+  (async () => {
+    const [cur, latest] = await Promise.all([currentBuild(), latestBuild()]);
+    if (cur === null || !latest || cur >= latest) return;
+    // Yerel (CI dışı) derlemede numara 0'dır ama köprü vardır: uyarma.
+    if (cur === 0 && canSelfUpdate) return;
+    try { if (sessionStorage.getItem(KEY) === String(latest)) return; } catch {}
+    build(latest);
+  })();
+})();
