@@ -63,7 +63,7 @@ renderPlayState();
 // ---------- Kontrolleri göster / gizle ----------
 let hideTimer = 0;
 let dragging = false;
-function menusOpen() { return !$("subMenu").hidden || !$("reactPick").hidden; }
+function menusOpen() { return !$("subMenu").hidden || !$("reactPick").hidden || !$("setMenu").hidden; }
 function showCtrls() {
   pWrap.classList.remove("cHidden");
   scheduleHide();
@@ -262,7 +262,7 @@ $("cMute").addEventListener("click", (e) => {
 });
 
 // ---------- Menüler ----------
-function closePlayerMenus() { $("subMenu").hidden = true; $("reactPick").hidden = true; pWrap.classList.remove("menuOpen"); }
+function closePlayerMenus() { $("subMenu").hidden = true; $("reactPick").hidden = true; $("setMenu").hidden = true; pWrap.classList.remove("menuOpen"); }
 $("cSubs").addEventListener("click", (e) => {
   e.stopPropagation();
   const open = $("subMenu").hidden;
@@ -276,7 +276,7 @@ $("cReact").addEventListener("click", (e) => {
   if (open) { $("reactPick").hidden = false; showCtrls(); }
 });
 document.addEventListener("click", (e) => {
-  if (!e.target.closest("#subMenu, #reactPick, #cSubs, #cReact")) closePlayerMenus();
+  if (!e.target.closest("#subMenu, #reactPick, #setMenu, #cSubs, #cReact, #cSet")) closePlayerMenus();
 });
 
 // ---------- Emoji tepkileri ----------
