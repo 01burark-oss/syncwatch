@@ -37,6 +37,7 @@ Proje sahibi Türkçe yazar. Arayüz metinleri, kod yorumları, commit ve PR ba�
 - `transfer.js`: R2'ye yükleme/indirme ve cihazdan cihaza (WebRTC) aktarım.
 - `voice.js`, `cam.js`: sesli sohbet ve kamera. `web/vendor/rnnoise/`: gürültü engelleme (dışarıdan alınmış, dokunma).
 - `player.js`, `subs.js`: oynatıcı düğmeleri, altyazı.
+- `ambi.js`, `ambi.css`: ambiyans ışığı. Video küçük bir tuvale (32×18) saniyede birkaç kez çizilir, CSS ile bulanıklaştırılıp çerçevedeki siyah bantlara (`#ambiIn`) ve bilgisayarda tam ekran değilken oynatıcının çevresine (`#ambiOut`) yansıtılır. Bant yoksa çizmez. Aç/kapa oynatıcıdaki Görüntü menüsündedir (`#cSet`, `#setMenu`), tercih `sw-ambi` anahtarında. Yalnızca `.ambiIn`'in büyütmesini değiştirirsen `ambi.js` içindeki `SCALE`'i de değiştir.
 - `list.js`, `catalog.js`, `home.js`, `ai.js`: izleme listesi, katalog, ana sayfa, yapay zekâ önerisi.
 - `recover.js`: kurtarma kodu penceresi (kayıttan ve şifre yenilemeden sonra kodu gösterir, Profil'deki "Kurtarma kodu" düğmesi). "Şifreni mi unuttun?" formu `app.js` içindeki `showAuth`'tadır.
 - `endask.js`: film bitince uygulamanın indirdiği kopyanın silinip silinmeyeceğini sorar (kullanıcının kendi seçtiği dosyaya dokunmaz).

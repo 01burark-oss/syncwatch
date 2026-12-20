@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="catalog.css">
   <link rel="stylesheet" href="ai.css">
   <link rel="stylesheet" href="devam.css">
+  <link rel="stylesheet" href="ambi.css">
   <link rel="stylesheet" href="polish.css">
   <link rel="stylesheet" href="tv.css">
 </head>
@@ -210,7 +211,9 @@
 
     <div class="stage">
       <section class="playerCol">
+        <canvas id="ambiOut" class="ambiOut" width="32" height="18" aria-hidden="true"></canvas>
         <div id="videoWrap" class="videoWrap empty">
+          <canvas id="ambiIn" class="ambiIn" width="32" height="18" aria-hidden="true"></canvas>
           <video id="video" playsinline preload="auto"></video>
           <div id="ytBox" class="ytBox" hidden></div>
           <div id="subLayer" class="subLayer" hidden></div>
@@ -272,6 +275,9 @@
                 <button id="chatToggle" class="cBtn" type="button" aria-label="Sohbet" title="Sohbet" hidden>
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4V5Z"/></svg>
                   <span id="chatBadge" class="badge" hidden></span>
+                </button>
+                <button id="cSet" class="cBtn" type="button" aria-label="Görüntü ayarları" title="Görüntü">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></svg>
                 </button>
                 <button id="fsBtn" class="cBtn" type="button" aria-label="Tam ekran" title="Tam ekran">
                   <svg class="fsIn" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
@@ -335,6 +341,13 @@
                 <div id="sfList"></div>
                 <button id="sfBack" class="vmRow" type="button"><span><strong>‹ Geri</strong></span></button>
               </div>
+            </div>
+            <div id="setMenu" class="voiceMenu subMenu setMenu" hidden>
+              <p class="menuHead">Görüntü</p>
+              <button id="smAmbi" class="vmRow" type="button" role="menuitemcheckbox" aria-checked="true">
+                <span><strong>Ambiyans ışığı</strong><small>Videonun renkleri kenarlara yumuşakça yansır</small></span>
+                <span class="switch" aria-hidden="true"></span>
+              </button>
             </div>
           </div>
           <div id="chatDock" class="chatDock"></div>
@@ -607,6 +620,7 @@
   <script src="home.js"></script>
   <script src="subs.js"></script>
   <script src="player.js"></script>
+  <script src="ambi.js"></script>
   <script src="link.js"></script>
   <script src="buffer.js"></script>
   <script src="torrent.js"></script>
