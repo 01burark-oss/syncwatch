@@ -4,11 +4,13 @@
 //         kataloğundaki altyazılar listelenir (Stremio'nun herkese açık
 //         OpenSubtitles eklentisi; hesap ya da anahtar gerekmez) ve
 //         turkcealtyazi.org arşivindekiler (bkz. subta.ts) birlikte listelenir.
+//         Anahtarı eklenmişse SubDL ve SubSource da sorulur (bkz. subextra.ts).
 //  /api/subs/get?u=<altyazı adresi>
 //      -> seçilen altyazı dosyası getirilir (yalnızca izinli sunuculardan).
 // Altyazıyı odaya paylaşma işi tarayıcıda, mevcut altyazı akışıyla yapılır.
 
 import { taSearch, taUrl, taDownload, parseTaUrl, type TaSub } from "./subta";
+import { subdlSearch, subsourceSearch, isExtraUrl, extraDownload, type ExtraKeys, type ExtraSub } from "./subextra";
 
 const CINEMETA = "https://v3-cinemeta.strem.io";
 const SUBS = "https://opensubtitles-v3.strem.io";
@@ -81,13 +83,13 @@ function pickMeta(list: Meta[], g: Guess): Meta | null {
   return best;
 }
 
-export async function subsApi(req: Request, url: URL): Promise<Response> {
-  if (url.pathname === "/api/subs/search") return search(url);
-  if (url.pathname === "/api/subs/get") return getFile(url);
+export async function subsApi(req: Request, url: URL, keys: ExtraKeys = {}): Promise<Response> {
+  if (url.pathname === "/api/subs/search") return search(url, keys);
+  if (url.pathname === "/api/subs/get") return getFile(url, keys);
   return json({ error: "Bulunamadı" }, 404);
 }
 
-async function search(url: URL): Promise<Response> {
+async function search(url: URL, keys: ExtraKeys): Promise<Response> {
   const name = (url.searchParams.get("name") || "").slice(0, 300);
   const q = (url.searchParams.get("q") || "").trim().slice(0, 120);
   const lang = /^[a-z]{3}$/.test(url.searchParams.get("lang") || "") ? url.searchParams.get("lang")! : "tur";
@@ -120,18 +122,23 @@ async function search(url: URL): Promise<Response> {
   const id = meta.type === "series" ? `${meta.id}:${g.season ?? 1}:${g.episode ?? 1}` : meta.id;
   const extra = hash && size ? `/videoHash=${hash}&videoSize=${size}` : "";
   const base = `${SUBS}/subtitles/${meta.type}/${encodeURIComponent(id)}`;
-  // İki kaynak aynı anda sorulur; biri yanıt vermezse diğeriyle devam edilir.
-  const [os, ta] = await Promise.allSettled([
+  // Kaynaklar aynı anda sorulur; biri yanıt vermezse diğerleriyle devam edilir.
+  const sSeason = meta.type === "series" ? g.season ?? 1 : null, sEpisode = meta.type === "series" ? g.episode ?? 1 : null;
+  const [os, ta, sdl, ss] = await Promise.allSettled([
     (async (): Promise<any[]> => {
       // Dosya özetiyle sorgu sonuç vermezse (ya da hata verirse) özetsiz dene.
       const data = extra ? await getJson(`${base}${extra}.json`).catch(() => null) : null;
       return data?.subtitles?.length ? data.subtitles : (await getJson(`${base}.json`))?.subtitles || [];
     })(),
-    taSearch(meta.id, lang, meta.type === "series" ? g.season ?? 1 : null, meta.type === "series" ? g.episode ?? 1 : null),
+    taSearch(meta.id, lang, sSeason, sEpisode),
+    keys.subdl ? subdlSearch(keys.subdl, meta.id, lang, sSeason, sEpisode) : Promise.resolve([] as ExtraSub[]),
+    keys.subsource ? subsourceSearch(keys.subsource, meta.id, lang, sSeason, sEpisode) : Promise.resolve([] as ExtraSub[]),
   ]);
   if (os.status === "rejected") console.error("opensubtitles", os.reason);
   if (ta.status === "rejected") console.error("turkcealtyazi", ta.reason);
-  if (os.status === "rejected" && ta.status === "rejected") return json({ error: "Altyazı servisine ulaşılamadı" }, 502);
+  if (sdl.status === "rejected") console.error("subdl", sdl.reason);
+  if (ss.status === "rejected") console.error("subsource", ss.reason);
+  if ([os, ta, sdl, ss].every((r) => r.status === "rejected")) return json({ error: "Altyazı servisine ulaşılamadı" }, 502);
   const subs: any[] = os.status === "fulfilled" ? os.value : [];
   const taSubs: TaSub[] = ta.status === "fulfilled" ? ta.value : [];
 
@@ -183,6 +190,35 @@ async function search(url: URL): Promise<Response> {
     });
   }
 
+  // SubDL ve SubSource: sürüm adı dosya adıyla ne kadar örtüşüyor.
+  const extraSubs: ExtraSub[] = [
+    ...(sdl.status === "fulfilled" ? sdl.value : []),
+    ...(ss.status === "fulfilled" ? ss.value : []),
+  ];
+  const seen = new Set(rows.map((r) => norm(r.release)));
+  for (const x of extraSubs) {
+    const rel = norm(x.release);
+    // Aynı sürüm başka kaynakta zaten varsa tekrar gösterme.
+    if (rel && seen.has(rel)) continue;
+    if (rel) seen.add(rel);
+    let score = 4 + Math.min(8, Math.log10(1 + x.downloads) * 2);
+    if (rel && nameNorm && (rel === nameNorm || nameNorm.includes(rel) || rel.includes(nameNorm))) score += 75;
+    else if (rel && nameNorm) score += overlap(rel, nameNorm) * 30;
+    if (!camFile && CAM.test(rel)) score -= 40;
+    if (x.hi) score -= 3;
+    if (x.pack) score -= 2;
+    const src = x.source === "subdl" ? "SubDL" : "SubSource";
+    const ep = meta.type === "series" ? ` S${String(sSeason).padStart(2, "0")}E${String(sEpisode).padStart(2, "0")}` : "";
+    rows.push({
+      url: x.url,
+      release: (x.pack ? `${sSeason}. sezon paketi · ` : "") + x.release,
+      hashMatch: false,
+      note: src + (x.downloads ? ` · ${x.downloads.toLocaleString("tr-TR")} indirme` : ""),
+      name: (x.pack ? `${meta.name}${ep}` : x.release).replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120) + ".srt",
+      score,
+    });
+  }
+
   const results = rows
     .sort((a, b) => b.score - a.score)
     .slice(0, 30)
@@ -195,7 +231,10 @@ async function search(url: URL): Promise<Response> {
     lang,
     results,
     // Hangi kaynak yanıt verdi (sorun ayıklamak için).
-    sources: { opensubtitles: os.status === "fulfilled", turkcealtyazi: ta.status === "fulfilled" },
+    sources: {
+      opensubtitles: os.status === "fulfilled", turkcealtyazi: ta.status === "fulfilled",
+      subdl: keys.subdl ? sdl.status === "fulfilled" : null, subsource: keys.subsource ? ss.status === "fulfilled" : null,
+    },
   });
 }
 
@@ -217,11 +256,11 @@ function okSubUrl(u: string): boolean {
   } catch { return false; }
 }
 
-async function getFile(url: URL): Promise<Response> {
+async function getFile(url: URL, keys: ExtraKeys): Promise<Response> {
   const u = url.searchParams.get("u") || "";
-  if (parseTaUrl(u)) {
+  if (parseTaUrl(u) || isExtraUrl(u)) {
     try {
-      const data = await taDownload(u);
+      const data = isExtraUrl(u) ? await extraDownload(u, keys) : await taDownload(u);
       if (!data.byteLength) throw new Error("boş dosya");
       return new Response(data, { headers: { "content-type": "application/octet-stream", "cache-control": "private, max-age=3600" } });
     } catch (err: any) {

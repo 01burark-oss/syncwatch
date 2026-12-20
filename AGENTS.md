@@ -27,7 +27,7 @@ Proje sahibi Türkçe yazar. Arayüz metinleri, kod yorumları, commit ve PR ba�
 - `friends.ts`: arkadaşlık, oda daveti, kim hangi odada. Veri `Accounts` içinde durur.
 - `push.ts`: Web Push (saf WebCrypto, VAPID). `fcm.ts`: Android uygulamasına Firebase üzerinden bildirim.
 - `tmdb.ts`: film kataloğu, profil listeleri, öneriler. `ai.ts`: "Ne izlesek?" (Workers AI, sonuçlar TMDB ile doğrulanır).
-- `subfind.ts` ve `subta.ts`: "Altyazı bul" (OpenSubtitles eklentisi ve turkcealtyazi.org).
+- `subfind.ts`, `subta.ts`, `subextra.ts`: "Altyazı bul" (OpenSubtitles eklentisi, turkcealtyazi.org; anahtar eklenmişse SubDL ve SubSource).
 
 ### web/
 
@@ -36,7 +36,7 @@ Proje sahibi Türkçe yazar. Arayüz metinleri, kod yorumları, commit ve PR ba�
 - `app.js`: giriş, oda, senkron mantığı, sohbet.
 - `transfer.js`: R2'ye yükleme/indirme ve cihazdan cihaza (WebRTC) aktarım.
 - `voice.js`, `cam.js`: sesli sohbet ve kamera. `web/vendor/rnnoise/`: gürültü engelleme (dışarıdan alınmış, dokunma).
-- `player.js`, `subs.js`: oynatıcı düğmeleri, altyazı.
+- `player.js`, `subs.js`: oynatıcı düğmeleri, altyazı. Otomatik Türkçe altyazı `subs.js` sonundadır: video açılınca arama yapılır, odaya `subAuto` (film: `tt…` ya da `tt…:sezon:bölüm`) sorulur; sunucu bu filmin altyazısı yoksa ve başkası aramıyorsa yalnızca soran kişiye `ok: true` döner. O kişi altyazıyı `film` alanıyla paylaşır ve ses dinleyerek eşitler. Elle eklenmiş (filmi bilinmeyen) altyazıya dokunulmaz. Aç/kapa menüde, tercih `sw-sub-auto`.
 - `ambi.js`, `ambi.css`: ambiyans ışığı. Video küçük bir tuvale (32×18) saniyede birkaç kez çizilir, CSS ile bulanıklaştırılıp çerçevedeki siyah bantlara (`#ambiIn`) ve bilgisayarda tam ekran değilken oynatıcının çevresine (`#ambiOut`) yansıtılır. Bant yoksa çizmez. Aç/kapa oynatıcıdaki Görüntü menüsündedir (`#cSet`, `#setMenu`), tercih `sw-ambi` anahtarında. Yalnızca `.ambiIn`'in büyütmesini değiştirirsen `ambi.js` içindeki `SCALE`'i de değiştir.
 - `list.js`, `catalog.js`, `home.js`, `ai.js`: izleme listesi, katalog, ana sayfa, yapay zekâ önerisi.
 - `recover.js`: kurtarma kodu penceresi (kayıttan ve şifre yenilemeden sonra kodu gösterir, Profil'deki "Kurtarma kodu" düğmesi). "Şifreni mi unuttun?" formu `app.js` içindeki `showAuth`'tadır.
@@ -115,6 +115,8 @@ Depoya anahtar, parola ya da belirteç yazma; sohbet çıktısına da dökme. He
 |---|---|---|
 | `TURN_KEY_ID`, `TURN_KEY_API_TOKEN` | Cloudflare TURN (ses, kamera, cihazdan cihaza aktarım) | Yalnızca doğrudan bağlantı denenir |
 | `TMDB_API_KEY` | Film kataloğu ve öneriler | Katalog uçları hata döner |
+| `SUBDL_API_KEY` | SubDL altyazı kaynağı (subdl.com hesabı, ücretsiz) | Bu kaynak atlanır |
+| `SUBSOURCE_API_KEY` | SubSource altyazı kaynağı (subsource.net hesabı, ücretsiz) | Bu kaynak atlanır |
 | `FCM_SERVICE_ACCOUNT` | Android uygulamasına bildirim | Android bildirimi gitmez |
 | `SIGNUP_CODE` | İsteğe bağlı kayıt kodu | Kayıt herkese açık olur |
 
