@@ -5,6 +5,9 @@
 //   sunucuda Whisper ile konuşma zamanları bulunur, altyazı satırlarıyla
 //   hizalanır. Dil fark etmez (İngilizce ses + Türkçe altyazı da olur), çünkü
 //   kelimelere değil konuşmanın ne zaman olduğuna bakılır.
+// - Otomatik Türkçe altyazı: film/dizi açılınca (dosya, torrent ya da odadan
+//   indirme) arka planda aranır, en uygunu odaya eklenir ve oynatma başlamadan
+//   eşitlenir. Odada iki kişi aynı anda açarsa sunucu yalnızca birine izin verir.
 //
 // app.js'teki genel değişken/fonksiyonları kullanır:
 //   $, video, send, toast, roomId, myName, myFileObj, fmtTime
@@ -16,6 +19,12 @@ let subOffset = 0;       // sn; artı = altyazı daha geç görünür
 let subOn = true;        // bu cihazda göster/gizle
 let aiAvailable = false; // sunucu söyler (welcome)
 let syncBusy = false;
+// Otomatik Türkçe altyazı (aşağıda)
+let subAutoOn = localStorage.getItem("sw-sub-auto") !== "0";
+let subFilm = "";        // açık videonun yapım kimliği: tt0133093 ya da tt0944947:1:3
+let subAutoName = "";    // en son bakılan video (aynı videoda yeniden aranmasın)
+let subAutoSeq = 0;
+let subAutoWait = null;  // sunucudan izin beklenen arama sonucu
 
 const subLayer = $("subLayer");
 
@@ -29,7 +38,7 @@ async function loadSubtitle(f) {
 }
 
 // Altyazı içeriğini (dosyadan ya da internetten) çözüp odaya paylaşır.
-function shareSubtitle(name, buf) {
+function shareSubtitle(name, buf, opts) {
   let text;
   try { text = new TextDecoder("utf-8", { fatal: true }).decode(buf); }
   catch { text = new TextDecoder("windows-1254").decode(buf); }
@@ -39,8 +48,11 @@ function shareSubtitle(name, buf) {
   if (data.length > 900 * 1024) { toast("Altyazı dosyası çok büyük"); return false; }
   setSubs(name, cues, 0);
   // Odaya paylaş ("type" ilk alan olmalı, sunucu büyük mesajı buna göre kabul eder).
-  send({ type: "subtitle", name, data });
-  toast("Altyazı eklendi · odadaki herkeste görünür");
+  const msg = { type: "subtitle", name, data };
+  // Hangi filmin altyazısı (otomatik altyazı, başka filme geçince bunu değiştirir).
+  if (subFilm) msg.film = subFilm;
+  send(msg);
+  toast(opts && opts.toast || "Altyazı eklendi · odadaki herkeste görünür");
   return true;
 }
 
@@ -100,6 +112,8 @@ function onSubMessage(m) {
     renderSubMenu();
     renderSubNow(true);
     if (m.by !== myName) toast(`${m.by} altyazıyı ${fmtOffset(subOffset)} olarak ayarladı${m.auto ? " (otomatik)" : ""}`);
+  } else if (m.type === "subAuto") {
+    subAutoAnswer(m);
   } else if (m.type === "subClear") {
     setSubs("", [], 0);
     if (m.by !== myName) toast(`${m.by} altyazıyı kaldırdı`);
@@ -195,6 +209,7 @@ function renderSubMenu() {
   $("smHas").hidden = !has || findOpen;
   $("smFind").hidden = !findOpen;
   $("cSubs").classList.toggle("on", has && subOn);
+  if (typeof renderSubAuto === "function") renderSubAuto();
   if (!has) return;
   $("smName").textContent = subName;
   $("smShow").setAttribute("aria-checked", subOn ? "true" : "false");
@@ -389,15 +404,16 @@ function syncSource() {
   } catch { return null; }
 }
 
-async function autoSync() {
+// quiet: otomatik altyazıdan sonra kendiliğinden çalışır; olmazsa sessizce bırakır.
+async function autoSync(quiet) {
   if (syncBusy || !subCues.length) return;
   const source = syncSource();
-  if (!source) { toast(typeof linkMode !== "undefined" && linkMode ? "Otomatik eşitleme linkten izlerken çalışmaz, ±0,5 ile ayarlayabilirsin" : "Önce video dosyasını seç"); return; }
+  if (!source) { if (quiet) return; toast(typeof linkMode !== "undefined" && linkMode ? "Otomatik eşitleme linkten izlerken çalışmaz, ±0,5 ile ayarlayabilirsin" : "Önce video dosyasını seç"); return; }
   syncBusy = true;
   renderSubMenu();
   try {
     const start = pickWindow();
-    syncStatus("Ses dinleniyor… (izlemeye devam edebilirsin)");
+    syncStatus(quiet ? "Altyazı arkada zamanlanıyor…" : "Ses dinleniyor… (izlemeye devam edebilirsin)");
     const { wav, t0 } = await captureAudio(source, start, SYNC_WINDOW, (s) => syncStatus(`Ses dinleniyor… ${Math.round(s)}/${SYNC_WINDOW} sn`));
     syncStatus("Yapay zekâ konuşmayı çözümlüyor…");
     const res = await fetch(`/api/subsync?room=${encodeURIComponent(roomId)}`, { method: "POST", body: wav, headers: { "content-type": "audio/wav" } });
@@ -411,7 +427,8 @@ async function autoSync() {
     setOffset(r.offset, true);
     toast(`Altyazı eşitlendi: ${fmtOffset(r.offset)}`);
   } catch (err) {
-    toast(String(err && err.message || err));
+    if (quiet) console.warn("otomatik eşitleme", err);
+    else toast(String(err && err.message || err));
   } finally {
     syncBusy = false;
     renderSubMenu();
@@ -581,4 +598,77 @@ function toWav16k(chunks, rate) {
   w(36, "data"); dv.setUint32(40, pcm.length * 2, true);
   new Int16Array(buf, 44).set(pcm);
   return new Blob([buf], { type: "audio/wav" });
+}
+
+// ---------- Otomatik Türkçe altyazı ----------
+// Video açılınca (meta yüklenince) dosya adından film bulunur, Türkçe altyazılar
+// sunucudan alınır. Odada bu filmin altyazısı yoksa sunucuya "ben arıyorum"
+// denir; izin gelirse en uygun altyazı eklenir, sonra ses dinlenerek zamanlanır.
+// Hepsi arka planda; film başlamadan biter ya da izlerken sessizce tamamlanır.
+
+function renderSubAuto() {
+  $("smAutoFind").setAttribute("aria-checked", subAutoOn ? "true" : "false");
+  $("smAutoFind").hidden = findOpen;
+}
+$("smAutoFind").addEventListener("click", () => {
+  subAutoOn = !subAutoOn;
+  try { localStorage.setItem("sw-sub-auto", subAutoOn ? "1" : "0"); } catch {}
+  renderSubAuto();
+  if (subAutoOn) { subAutoName = ""; subAutoStart(); }
+});
+renderSubAuto();
+
+video.addEventListener("loadedmetadata", () => setTimeout(subAutoStart, 1200));
+
+async function subAutoStart() {
+  const name = findFileName();
+  if (!name || name === subAutoName) return;
+  // YouTube'da ses okunamaz ve dosya adı yoktur.
+  if (typeof linkMode !== "undefined" && linkMode === "youtube") return;
+  subAutoName = name;
+  subFilm = "";
+  subAutoWait = null;
+  const seq = ++subAutoSeq;
+  try {
+    const p = new URLSearchParams({ name, lang: "tur" });
+    if (myFileObj) {
+      const h = await movieHash(myFileObj).catch(() => "");
+      if (h) { p.set("hash", h); p.set("size", String(myFileObj.size)); }
+    }
+    const res = await fetch(`/api/subs/search?${p}`);
+    const data = await res.json().catch(() => ({}));
+    if (seq !== subAutoSeq || !res.ok || !data.match) return;
+    const m = data.match;
+    subFilm = m.type === "series" ? `${m.imdb}:${m.season || 1}:${m.episode || 1}` : m.imdb;
+    if (!subAutoOn || !(data.results || []).length) return;
+    subAutoWait = { film: subFilm, results: data.results, seq };
+    send({ type: "subAuto", film: subFilm });
+  } catch (err) {
+    console.warn("otomatik altyazı", err);
+  }
+}
+
+async function subAutoAnswer(m) {
+  const w = subAutoWait;
+  if (!w || m.film !== w.film) return;
+  subAutoWait = null;
+  if (!m.ok || w.seq !== subAutoSeq || !subAutoOn) return;
+  // İlk birkaç sonuçtan inebilen ilki (bazı arşivler RAR ya da bozuk olabilir).
+  for (const r of w.results.slice(0, 4)) {
+    if (w.seq !== subAutoSeq) return;
+    try {
+      const res = await fetch(`/api/subs/get?u=${encodeURIComponent(r.url)}`);
+      if (!res.ok) continue;
+      const buf = await res.arrayBuffer();
+      if (w.seq !== subAutoSeq) return;
+      const name = r.name || (/\.(srt|vtt)$/i.test(r.release) ? r.release : r.release + ".srt");
+      if (!shareSubtitle(name, buf, { toast: "Türkçe altyazı bulundu ve eklendi" })) continue;
+      findUrl = r.url;
+      // Dosyayla birebir eşleşen altyazı zaten doğru zamanlıdır.
+      if (!r.hashMatch && aiAvailable) setTimeout(() => { if (w.seq === subAutoSeq) autoSync(true); }, 300);
+      return;
+    } catch (err) {
+      console.warn("otomatik altyazı indirme", err);
+    }
+  }
 }

@@ -496,6 +496,7 @@ function onMessage(m) {
     case "subtitle":
     case "subOffset":
     case "subClear":
+    case "subAuto":
       if (typeof onSubMessage === "function") onSubMessage(m);
       break;
     case "react":
