@@ -25,6 +25,17 @@ let tNative = null;          // null: bilinmiyor, true/false: uygulamada torrent
 let tPoll = 0;
 const tPeers = new Map();    // üye kimliği -> { name, pct, phase }
 
+// Önbellekle izleme: az yerli cihazda (TV) film diske tam inmez; uygulama
+// oynatılan yerin çevresini en çok bu kadarlık bir önbellekte tutar. Telefonda
+// ve Windows'ta uygulama bunu yalnızca cihazda filme yetecek yer yoksa açar.
+const T_CACHE_TV = 500 * 1000 * 1000;
+function tIsTv() {
+  if (/ SyncWatchTV/.test(navigator.userAgent)) return true;
+  try { return localStorage.getItem("sw-tv") === "1"; } catch { return false; }
+}
+// Bu indirme önbellekle mi izleniyor? (Uygulama karar verir, durumda bildirir.)
+function tCached(job) { return !!(job && job.st && job.st.cache_limit > 0); }
+
 // ---------- Link tanıma ----------
 function parseTorrentLink(raw) {
   const v = String(raw || "").trim();
@@ -195,6 +206,17 @@ function openStream(job) {
   const giveUp = (why) => {
     if (tStream !== s) return;
     diag(`torrent akış açılamadı: ${why}`);
+    // Önbellekle izlerken dosya hiç tamamlanmaz: "bitince aç" yolu yok.
+    if (tCached(job)) {
+      closeStreamView();
+      job.phase = "error";
+      job.error = "Bu video cihazda yer az olduğu için yalnızca inerken izlenebilir, ama burada açılamadı.";
+      clearInterval(tPoll);
+      tCancel(true);
+      sendProgress(0, "error");
+      renderTorrent();
+      return;
+    }
     job.streaming = false;
     job.noStream = true;
     closeStreamView();
@@ -229,6 +251,8 @@ function openStream(job) {
     checkFiles();
     // Takılmadan izleme eşiği: inen toplam bayt ve dosya boyutu.
     s.buf = { size: info.size, sequential: false, have: () => (job.st && job.st.done_bytes) || 0, done: () => !!job.finished || job.phase === "done" };
+    // Önbellekte ileriye en çok önbellek kadar birikir: eşik ona göre.
+    if (tCached(job)) s.buf.gate = (dur, pos, speed) => tCacheGate(job, info.size, dur, pos, speed);
     if (typeof bufSet === "function") bufSet(s.buf);
     diag(`torrent akış açıldı ${video.videoWidth}x${video.videoHeight} ${Math.round(video.duration)}sn`);
     renderTorrent();
@@ -275,6 +299,8 @@ function streamStillOurs() {
   if (s.job) {
     s.job.streaming = false;
     s.job.noStream = true;
+    // Önbellekle izlenen film bırakıldı: önbelleği tutmanın anlamı yok.
+    if (tCached(s.job) && tJob === s.job) setTimeout(() => { if (tJob === s.job) stopJob(true); }, 0);
     // İndirme bitmişti: yapılacak iş kalmadı. Dosya uygulamada kalır, sonraki indirmede temizlenir.
     if (s.job.finished && tJob === s.job) {
       tJob = null;
@@ -293,10 +319,34 @@ function streamEnded() {
   if (!s || s.endAsked || !streamStillOurs() || !(video.duration > 0) || !isFinite(video.duration)) return;
   if (!video.ended && video.duration - video.currentTime > 1.5) return;
   s.endAsked = true;
+  if (tCached(s.job)) {
+    showNotice("Film bitti. Önbellekte duran kısım silinsin mi?", { label: "Sil, yer aç", onClick: () => { stopJob(true); toast("Önbellek silindi"); } });
+    return;
+  }
   showNotice(`Film bitti. İndirilen video bu cihazda ${fmtSize(s.size)} yer kaplıyor.`, { label: "Sil, yer aç", onClick: () => { stopJob(true); toast("Video silindi"); } });
 }
 video.addEventListener("ended", streamEnded);
 video.addEventListener("pause", streamEnded);
+
+// Önbellekle izlerken takılmadan izleme eşiği (buffer.js bufGate çağırır).
+// İleride en çok önbellek kadar birikebilir; hız filmin akışından yavaşsa
+// önbellek dolana kadar beklenir, daha fazlası zaten tutulamaz.
+function tCacheGate(job, size, dur, pos, speed) {
+  const st = job.st || {};
+  const have = st.ahead_bytes || 0;
+  const cap = st.ahead_cap || 0;
+  if (speed < 0) return { ok: false, eta: null, need: cap, have, speed: 0 };
+  // Ortalama hız inen kısmın ucundan ölçülürdü; o uç oynatmayla da ilerler.
+  // Burada uygulamanın ölçtüğü anlık indirme hızı kullanılır.
+  speed = Math.max(0, st.speed || 0);
+  const rate = size / dur;
+  const remainSec = Math.max(0, dur - pos);
+  const remain = remainSec * rate;
+  let need = Math.max(Math.min(BUF_MIN_SEC, remainSec) * rate, remain - speed * BUF_SAFETY * remainSec);
+  need = Math.min(need, remain, cap * 0.9);
+  if (have >= need) return { ok: true, eta: 0, need, have, speed };
+  return { ok: false, eta: speed > 0 ? Math.ceil((need - have) / speed) : null, need, have, speed };
+}
 
 const T_ERRORS = {
   meta_timeout: "Torrent bilgisi alınamadı. Kaynakta kimse (seed) olmayabilir; biraz sonra tekrar dene.",
@@ -353,6 +403,8 @@ async function startTorrent(next) {
       if (f && tJob === job) { tJob = null; f._src = "indirme"; toast("Film bu cihazda zaten var, açılıyor"); loadFile(f); renderTorrent(); return; }
     }
     const args = { wantName: want ? want.name : null, wantSize: want ? want.size : null, link: null, data: null };
+    // TV'de her zaman önbellekle; diğer cihazlarda uygulama yere bakıp karar verir.
+    if (tIsTv()) args.cache = T_CACHE_TV;
     const t = parseTorrentLink(url);
     if (t && t.kind === "file") {
       // .torrent dosyasını sunucu üzerinden al, içeriğini uygulamaya ver.
@@ -425,7 +477,8 @@ async function pollTorrent() {
     if (f) { chooseFile(f); return; }
   } else if (st.phase === "downloading") {
     if (st.file && roomTorrent && (!roomTorrent.file || (job.picked && roomTorrent.file.name !== st.file.name))) send({ type: "torrentFile", name: st.file.name, size: st.file.size });
-    sendProgress(st.total_bytes ? (st.done_bytes / st.total_bytes) * 100 : 0, "downloading");
+    if (tCached(job)) sendProgress(st.ahead_cap ? Math.min(100, (st.ahead_bytes / st.ahead_cap) * 100) : 0, "cache");
+    else sendProgress(st.total_bytes ? (st.done_bytes / st.total_bytes) * 100 : 0, "downloading");
     // İlk veriler gelince filmi inerken aç.
     if (job.streaming) streamStillOurs();
     else if (tStreamOk && !job.noStream && st.file && st.done_bytes > 0) openStream(job);
@@ -534,9 +587,12 @@ function bgTorrent() {
     const st = tJob && tJob.st;
     const active = tJob && !tJob.finished && ["meta", "downloading", "done"].includes(tJob.phase);
     if (!active) { if (tBgOn) { tBgOn = false; bg.stop(); } return; }
-    const pct = st && st.total_bytes ? Math.floor((st.done_bytes / st.total_bytes) * 100) : 0;
-    const title = `İndiriliyor: ${torrentTitle() || "torrent"}`;
-    const text = tJob.copying ? "Kaydediliyor…" : tJob.phase === "meta" ? "Torrent bilgisi alınıyor…" : `%${pct}`;
+    const cached = tCached(tJob);
+    const pct = cached ? (st.ahead_cap ? Math.min(100, Math.floor((st.ahead_bytes / st.ahead_cap) * 100)) : 0)
+      : st && st.total_bytes ? Math.floor((st.done_bytes / st.total_bytes) * 100) : 0;
+    const title = `${cached ? "İzleniyor" : "İndiriliyor"}: ${torrentTitle() || "torrent"}`;
+    const text = tJob.copying ? "Kaydediliyor…" : tJob.phase === "meta" ? "Torrent bilgisi alınıyor…"
+      : cached ? `Önbellekte ${fmtSize(st.ahead_bytes)} hazır` : `%${pct}`;
     if (!tBgOn) tBgOn = !!bg.start(title, text, pct);
     else bg.update(title, text, pct);
   } catch {}
@@ -549,6 +605,7 @@ function othersLine() {
     if (!members.some((m) => m.id === id)) { tPeers.delete(id); continue; }
     if (p.phase === "downloading") parts.push(`${p.name}: %${p.pct}`);
     else if (p.phase === "done") parts.push(`${p.name} indirdi`);
+    else if (p.phase === "cache") parts.push(`${p.name} inerken izliyor`);
   }
   // Dosyayı açmış olan (ör. bilgisayarda kendi programıyla indiren) hazır sayılır.
   const f = roomTorrent && roomTorrent.file;
@@ -608,7 +665,12 @@ function renderTorrent() {
       line = `Kaydediliyor… %${Math.floor(pct)}`;
     } else if (job.phase === "meta") line = "Torrent bilgisi alınıyor… Bu bir dakika kadar sürebilir.";
     else if (job.phase === "choose") line = "";
-    else if (job.phase === "downloading" && st && st.total_bytes) {
+    else if (job.phase === "downloading" && st && tCached(job)) {
+      pct = st.ahead_cap ? Math.min(100, (st.ahead_bytes / st.ahead_cap) * 100) : 0;
+      line = `Önbellek: ileride ${fmtSize(st.ahead_bytes)} hazır`;
+      if (st.speed > 0) line += ` · ${fmtSize(st.speed)}/sn`;
+      line += st.peers ? ` · ${st.peers} kaynak` : " · kaynak aranıyor…";
+    } else if (job.phase === "downloading" && st && st.total_bytes) {
       pct = (st.done_bytes / st.total_bytes) * 100;
       line = `%${Math.floor(pct)} · ${fmtSize(st.done_bytes)} / ${fmtSize(st.total_bytes)}`;
       if (st.speed > 0) line += ` · ${fmtSize(st.speed)}/sn · ${fmtDuration((st.total_bytes - st.done_bytes) / st.speed)} kaldı`;
@@ -648,6 +710,8 @@ function renderTorrent() {
   } else if (rt && tNative && !job) note = desktopApp
     ? "Herkes kendi cihazına indirir; indirme bitince film kendiliğinden açılır."
     : "Herkes kendi cihazına indirir. İndirirken mobil veri kullanıyorsan kotana dikkat et.";
+  else if (job && job.phase === "downloading" && tCached(job)) note =
+    `Cihazda yer az olduğu için film diske tam inmiyor: izlediğin yerin çevresi en çok ${fmtSize(st.cache_limit)} yer tutuyor. Önbellekte olmayan bir yere sararsan o kısım yeniden iner.`;
   else if (job && job.phase === "downloading") note = tStreamOk && !job.noStream
     ? "Uygulamayı kapatma; ilk kısım inince film açılır ve inerken izlenir."
     : "Uygulamayı kapatma; indirme bitince video kendiliğinden açılır.";
