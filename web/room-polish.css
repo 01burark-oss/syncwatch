@@ -1,0 +1,186 @@
+/* ---------- Oda ve oynatıcı: ince ayar ----------
+   Görünüm aynı kalır (renkler, hap düğmeler, yumuşak köşeler); yalnızca yerleşim,
+   dokunma alanı ve küçük taşma/çakışma hataları düzeltilir. Hareketler motion.css'tedir.
+   Televizyon (html.tv) kendi ölçülerini kullandığı için çoğu kural ona dokunmaz. */
+
+/* ---------- Üst çubuk ---------- */
+/* Telefonda "Kamera" yazısı uzun olunca simgesi büzülüyordu. */
+.barActs svg, .bar .iconBtn svg, #copyLink svg { flex: none; }
+/* Bağlanırken nokta yavaşça yanıp söner: "bir şey oluyor" belli olsun. */
+.roomSub .dot:not(.ok) { animation: rpBlink 1.4s ease-in-out infinite; }
+@keyframes rpBlink { 50% { opacity: .35; } }
+.roomSub #roomSub { overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- Boş oda: dosya seçme kartı ---------- */
+.pick svg { transition: transform .22s cubic-bezier(.2, .9, .3, 1), box-shadow .22s ease; }
+@media (hover: hover) and (pointer: fine) {
+  .pick:hover svg { transform: translateY(-3px); box-shadow: 0 12px 30px rgba(79, 207, 127, .32); }
+  .pick:hover strong { color: var(--accent); }
+}
+.pick strong { transition: color .15s ease; }
+.pick:active svg { transform: scale(.94); }
+.videoWrap.dragging .pick svg { transform: translateY(-4px) scale(1.06); box-shadow: 0 0 0 10px rgba(79, 207, 127, .15); }
+
+/* Kartın içindeki gri düğmeler kartla aynı renkteydi, görünmüyordu ("Vazgeç", "Linki kopyala"…). */
+.dropzone .dlActions .ghost, .dlMini .ghost, .torrentBox .ghost { background: var(--surface-2); }
+.dropzone .dlActions .ghost:hover, .dlMini .ghost:hover, .torrentBox .ghost:hover { background: var(--surface-2); filter: brightness(1.25); }
+
+/* ---------- İndirme / yükleme çubukları ---------- */
+.download { gap: 12px; }
+.download .progress { height: 10px; }
+/* İlerlerken üstünden hafif bir parıltı geçer: takılmadığı belli olsun. */
+.download .progress div, #tProg div, .dlMiniBar div, .upProgress:not(.paused) div { position: relative; overflow: hidden; }
+.download .progress div::after, #tProg div::after, .dlMiniBar div::after, .upProgress:not(.paused) div::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .32), transparent);
+  transform: translateX(-100%); animation: rpSheen 1.8s ease-in-out infinite;
+}
+@keyframes rpSheen { 60%, 100% { transform: translateX(100%); } }
+.dlMini .dlMiniText { font-variant-numeric: tabular-nums; }
+.dlLine, .download .dlLine { font-variant-numeric: tabular-nums; }
+
+/* ---------- Bildirim ---------- */
+/* Telefonda kısa bir yazı bile iki satıra kırılıyordu (genişlik yarım ekrana sıkışıyordu). */
+.toast { width: max-content; max-width: calc(100% - 32px); text-align: center; line-height: 1.35; }
+
+/* ---------- "Hazırım" katmanı ---------- */
+#readyOverlay { gap: 14px; }
+#readyBtn { padding: 15px 36px; font-size: 17px; box-shadow: 0 10px 30px rgba(79, 207, 127, .3); }
+#readyOverlay > span { max-width: 300px; line-height: 1.45; }
+
+/* ---------- Oynatıcı ---------- */
+/* Ortadaki düğmeler alt çubuğun üstündeki alanın ortasında dursun: telefonda dik
+   tutarken büyük oynat düğmesi ilerleme çubuğunun üstüne biniyordu. */
+html:not(.tv) .ctrls .cCenter { inset: 0 0 var(--ctrlH, 76px) 0; }
+
+/* İlerleme çubuğu: inen kısım biraz daha belli, tutamaç yumuşak gölgeli. */
+.seekTrack { background: rgba(255, 255, 255, .2); }
+.seekBuf { background: rgba(255, 255, 255, .38); }
+.seekThumb { box-shadow: 0 0 0 4px rgba(79, 207, 127, .25), 0 2px 6px rgba(0, 0, 0, .4); }
+.cTime { letter-spacing: .01em; }
+
+/* Dokunmatikte: ortada zaten oynat ve ±10 var; alttaki kopyalarını kaldırıp
+   kalan düğmelere rahat basılacak yer açılır (en az 44 piksel). */
+@media (pointer: coarse) {
+  html:not(.tv) #cPlay, html:not(.tv) #cBack2, html:not(.tv) #cFwd2 { display: none; }
+  html:not(.tv) .cBtn { width: 44px; height: 44px; }
+  html:not(.tv) .cRow { gap: 2px; }
+  html:not(.tv) .cTime { margin-left: 6px; }
+}
+@media (max-width: 820px) {
+  /* Telefonda dik tutarken video kısa: orta düğmeler biraz küçülsün, sığsın. */
+  body:not(.immersive) .cBig { width: 58px; height: 58px; }
+  body:not(.immersive) .cBig svg { width: 30px; height: 30px; }
+  body:not(.immersive) .cRound { width: 44px; height: 44px; }
+  body:not(.immersive) .cRound svg { width: 26px; height: 26px; }
+  body:not(.immersive) .cCenter { gap: clamp(28px, 11vw, 56px); }
+}
+/* Çok dar telefonlarda düğmeler yine taşmasın. */
+@media (max-width: 360px) {
+  html:not(.tv) body:not(.immersive) .cBtn { width: 40px; height: 40px; }
+  html:not(.tv) body:not(.immersive) .cTime { font-size: 11px; }
+}
+/* Yan ekranda sohbet açıkken kontrol satırı taşıyordu (tam ekran düğmesi sohbetin altında kalıyordu). */
+body.immersive .dockOpen .cTitle { display: none; }
+body.immersive .dockOpen .cRow { gap: 0; }
+@media (max-width: 1000px) {
+  body.immersive .dockOpen .cTime { margin: 0 4px; font-size: 12px; }
+}
+
+/* Bilgisayarda düğmelerin üstüne gelince küçük bir ipucu (kısayoluyla). player.js data-kbd koyar. */
+@media (hover: hover) and (pointer: fine) {
+  html:not(.tv) .ctrls .cBtn::after {
+    content: attr(aria-label) attr(data-kbd);
+    position: absolute; bottom: calc(100% + 6px); left: 50%; z-index: 6;
+    padding: 5px 11px; border-radius: 99px;
+    background: rgba(18, 18, 18, .94); color: #fff;
+    font: 500 12px/1.3 "Poppins", ui-sans-serif, system-ui, sans-serif; white-space: nowrap;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
+    opacity: 0; transform: translate(-50%, 4px); pointer-events: none;
+    transition: opacity .12s ease, transform .12s ease;
+  }
+  html:not(.tv) .ctrls .cBtn:hover::after { opacity: 1; transform: translate(-50%, 0); transition-delay: .35s; }
+  /* Kenardakiler kutunun dışına taşmasın */
+  html:not(.tv) .cRow > .cBtn:first-child::after { left: 0; transform: translateY(4px); }
+  html:not(.tv) .cRow > .cBtn:first-child:hover::after { transform: none; }
+  html:not(.tv) .cRow > .cBtn:last-child::after { left: auto; right: 0; transform: translateY(4px); }
+  html:not(.tv) .cRow > .cBtn:last-child:hover::after { transform: none; }
+  /* Menü açıkken ipucu menünün üstüne binmesin */
+  html:not(.tv) .menuOpen .ctrls .cBtn::after,
+  html:not(.tv) .cReact:has(#reactPick:not([hidden])) .cBtn::after,
+  html:not(.tv) .ctrls:has(#setMenu:not([hidden])) .cBtn::after,
+  html:not(.tv) .videoWrap.cHidden .cBtn::after { display: none; }
+}
+
+/* Klavyeyle ses değişince üstte küçük bir gösterge (player.js) */
+.volHud {
+  position: absolute; top: 14px; left: 50%; z-index: 8;
+  display: flex; align-items: center; gap: 10px; padding: 8px 14px 8px 12px; border-radius: 99px;
+  background: rgba(18, 18, 18, .88); color: #fff; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums;
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
+  transform: translate(-50%, -6px); opacity: 0; pointer-events: none;
+  transition: opacity .15s ease, transform .2s cubic-bezier(.2, .9, .3, 1);
+}
+.volHud.on { opacity: 1; transform: translate(-50%, 0); }
+.volHud svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.volHud svg .fill { fill: currentColor; stroke: none; }
+.volHud .vhBar { width: 90px; height: 4px; border-radius: 99px; background: rgba(255, 255, 255, .2); overflow: hidden; }
+.volHud .vhBar i { display: block; height: 100%; width: var(--v, 100%); background: var(--accent); border-radius: inherit; transition: width .12s ease; }
+.volHud span { min-width: 34px; text-align: right; }
+
+/* ---------- Klavye kısayolları penceresi (player.js, "?" tuşu) ---------- */
+.kbdCard { width: min(420px, 100%); }
+.kbdList { display: grid; gap: 2px; margin: 2px -6px 0; }
+.kbdRow { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 9px 6px; border-radius: 12px; font-size: 14px; }
+.kbdRow:hover { background: var(--surface-2); }
+.kbdKeys { display: flex; gap: 6px; flex: none; }
+.kbdKeys kbd {
+  min-width: 30px; padding: 3px 9px; border-radius: 9px; text-align: center;
+  background: var(--surface-2); color: var(--text); font: 600 12px/1.5 "Poppins", ui-sans-serif, system-ui, sans-serif;
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, .35);
+}
+.kbdRow:hover kbd { background: var(--bg); }
+.kbdCard .kbdNote { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
+
+/* ---------- Sohbet ---------- */
+/* Uzun kelime ya da link balonu taşırmasın. */
+.msg { overflow-wrap: anywhere; }
+@media (max-width: 820px) {
+  /* Telefonda yazma kutusuna rahat basılsın. */
+  body:not(.immersive) .composer { min-height: 50px; }
+  body:not(.immersive) .composer .send { width: 42px; height: 42px; }
+}
+
+/* ---------- Telefonda alttan açılan altyazı/görüntü menüsü ---------- */
+@media (max-width: 820px) {
+  body:not(.immersive) .subMenu { border-radius: 26px; padding: 6px 8px max(8px, env(safe-area-inset-bottom)); bottom: max(8px, env(safe-area-inset-bottom)); }
+  body:not(.immersive) .subMenu::before {
+    content: ""; display: block; width: 36px; height: 4px; margin: 4px auto 2px;
+    border-radius: 99px; background: rgba(255, 255, 255, .18);
+  }
+  .smStep button { height: 40px; }
+}
+.kbdCard:focus, .kbdCard:focus-visible { outline: none; }
+
+/* ---------- Davet et menüsü: link, oda kodu, arkadaşı çağır ---------- */
+.inviteMenu { right: 16px; width: min(340px, calc(100vw - 24px)); max-height: min(70vh, 520px); overflow-y: auto; }
+.imRow { justify-content: flex-start; }
+.imIco {
+  flex: none; width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center;
+  background: rgba(79, 207, 127, .12); color: var(--accent);
+}
+.imIco svg { width: 19px; height: 19px; }
+#imCodeVal { color: var(--accent); font-weight: 600; letter-spacing: .12em; }
+#inviteFriends:not(:empty) { margin-top: 6px; padding-top: 6px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06); }
+#inviteFriends .frRow { background: none; padding: 8px 10px 8px 12px; border-radius: 16px; }
+#inviteFriends .frRow:hover { background: var(--surface-2); }
+#inviteFriends .primary.done, #peopleFriends .primary.done { background: var(--surface-2); color: var(--accent); }
+.imEmpty { margin: 0; padding: 10px 12px 8px; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+#copyLink[aria-expanded="true"] { background: var(--surface-2); }
+@media (max-width: 720px) {
+  .inviteMenu { right: 12px; }
+}
+.cTime { cursor: pointer; }
+.imRow > span:nth-child(2) { display: flex; flex-direction: column; min-width: 0; text-align: left; }
+.imRow { gap: 14px; }

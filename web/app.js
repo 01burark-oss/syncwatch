@@ -285,10 +285,12 @@ $("rcCopy").addEventListener("click", async () => {
   catch { window.prompt("Oda kodu:", roomId); }
 });
 
-$("copyLink").addEventListener("click", async () => {
+// Davet et: menü açılır; link, oda kodu ve arkadaşı çağırma tek yerde.
+const canShare = () => !!navigator.share && matchMedia("(pointer: coarse)").matches;
+async function shareInvite() {
   const link = location.origin + location.pathname + "?oda=" + encodeURIComponent(roomId);
   try {
-    if (navigator.share && matchMedia("(pointer: coarse)").matches) {
+    if (canShare()) {
       await navigator.share({ title: "SyncWatch", text: `Birlikte izleyelim mi? Oda kodu: ${roomId}`, url: link });
       return;
     }
@@ -298,7 +300,24 @@ $("copyLink").addEventListener("click", async () => {
     if (err && err.name === "AbortError") return;
     window.prompt("Bu linki gönder:", link);
   }
+}
+function renderInviteMenu() {
+  $("imShareTitle").textContent = canShare() ? "Davet linkini paylaş" : "Davet linkini kopyala";
+  $("imCodeVal").textContent = roomId;
+  if (typeof renderRoomFriends === "function") renderRoomFriends("inviteFriends", true);
+}
+function setInviteOpen(on) {
+  $("inviteMenu").hidden = !on;
+  $("copyLink").setAttribute("aria-expanded", String(on));
+}
+$("copyLink").addEventListener("click", (e) => {
+  e.stopPropagation();
+  const open = $("inviteMenu").hidden;
+  closeMenus();
+  if (open) { renderInviteMenu(); setInviteOpen(true); }
 });
+$("imShare").addEventListener("click", () => { setInviteOpen(false); shareInvite(); });
+$("imCode").addEventListener("click", () => { setInviteOpen(false); $("rcCopy").click(); });
 
 // ---------- Bağlantı ----------
 // Sekmenin kimliği: bağlantı kısa süre kopup gelince sunucu aynı kişi olduğunu
@@ -1338,11 +1357,13 @@ document.querySelector(".roomInfo").addEventListener("click", togglePeopleMenu);
 
 function closeMenus() {
   $("peopleMenu").hidden = true;
+  setInviteOpen(false);
   $("fileMenu").hidden = true;
   if (typeof closeVoiceMenu === "function") closeVoiceMenu();
 }
 document.addEventListener("click", (e) => {
   if (!e.target.closest("#peopleMenu, #fileMenu")) { $("peopleMenu").hidden = true; $("fileMenu").hidden = true; }
+  if (!e.target.closest("#inviteMenu, #copyLink") && !$("inviteMenu").hidden) setInviteOpen(false);
 });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenus(); });
 
@@ -1513,6 +1534,7 @@ function noteIncomingChat(from, text) {
 
 // Tam ekranda sohbet kapalıyken gelen mesaj, videonun üstünde baloncukla belirir.
 function popBubble(from, text) {
+  if (safeGet("sw-bubbles") === "0") return; // Ayarlar > Videoda sohbet balonları
   const layer = $("bubbleLayer");
   const el = document.createElement("button");
   el.type = "button";
@@ -1575,6 +1597,7 @@ let autoRotRetry = null;
 
 function wantsAutoRotate() {
   if (autoRot !== "idle" || !phoneMq.matches) return false;
+  if (safeGet("sw-autorot") === "0") return false; // Ayarlar > Ekranı kendiliğinden çevir
   if ($("videoWrap").classList.contains("empty")) return false;
   return video.videoWidth > 0 && video.videoWidth > video.videoHeight;
 }
