@@ -163,45 +163,71 @@ video.addEventListener("loadedmetadata", () => {
   seekEl.setAttribute("aria-valuemax", String(Math.floor(video.duration || 0)));
 });
 
-function timeAt(clientX) {
-  const r = seekEl.getBoundingClientRect();
+// Sürükleme ve önizleme kare başına bir kez çizilir: önce ölçüm, sonra yazma
+// (her pointermove'da ölç-yaz-ölç sırası sayfayı yeniden düzenletiyordu).
+let seekRect = null, seekX = 0, seekRaf = 0;
+function timeAt(clientX, r) {
+  r = r || seekEl.getBoundingClientRect();
   const x = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
   return x * (video.duration || 0);
 }
-function showPreview(clientX, t) {
-  const r = seekEl.getBoundingClientRect();
+function showPreview(clientX, t, r) {
+  r = r || seekEl.getBoundingClientRect();
   const box = $("seekPrev");
+  const wasHidden = box.hidden;
   box.hidden = false;
-  const half = box.offsetWidth / 2 || 96;
+  const half = (wasHidden ? 0 : box.offsetWidth / 2) || ($("seekPrev").classList.contains("hasThumb") ? 98 : 32);
   const x = Math.max(half, Math.min(r.width - half, clientX - r.left));
   box.style.left = x + "px";
   $("seekTime").textContent = fmtTime(t);
   wantThumb(t);
 }
+function seekFrame() {
+  seekRaf = 0;
+  if (!fileLoaded) return;
+  const r = dragging && seekRect ? seekRect : seekEl.getBoundingClientRect();
+  const t = timeAt(seekX, r);
+  if (dragging) { previewT = t; renderTime(); }
+  showPreview(seekX, t, r);
+}
+function queueSeekFrame(e) {
+  seekX = e.clientX;
+  if (!seekRaf) seekRaf = requestAnimationFrame(seekFrame);
+}
 
 seekEl.addEventListener("pointermove", (e) => {
   if (!fileLoaded) return;
-  if (dragging) { previewT = timeAt(e.clientX); renderTime(); }
-  showPreview(e.clientX, timeAt(e.clientX));
+  // Dokunmatikte parmak çubuğun üstünden geçerken önizleme açılmasın; yalnızca sürüklerken.
+  if (!dragging && e.pointerType !== "mouse") return;
+  queueSeekFrame(e);
 });
-seekEl.addEventListener("pointerleave", () => { if (!dragging) $("seekPrev").hidden = true; });
+seekEl.addEventListener("pointerleave", () => {
+  if (dragging) return;
+  if (seekRaf) { cancelAnimationFrame(seekRaf); seekRaf = 0; }
+  $("seekPrev").hidden = true;
+});
 seekEl.addEventListener("pointerdown", (e) => {
   if (!fileLoaded) return;
   e.stopPropagation();
   dragging = true;
   seekEl.setPointerCapture(e.pointerId);
   seekEl.classList.add("drag");
-  previewT = timeAt(e.clientX);
+  seekRect = seekEl.getBoundingClientRect();
+  seekX = e.clientX;
+  previewT = timeAt(e.clientX, seekRect);
   renderTime();
-  showPreview(e.clientX, previewT);
+  showPreview(e.clientX, previewT, seekRect);
   showCtrls();
 });
 const endDrag = (e) => {
   if (!dragging) return;
   dragging = false;
+  if (seekRaf) { cancelAnimationFrame(seekRaf); seekRaf = 0; }
   seekEl.classList.remove("drag");
-  const t = previewT;
+  // Bırakılan yer son çizilen kare değil, parmağın son konumu olsun.
+  const t = e && e.type === "pointerup" && seekRect ? timeAt(e.clientX, seekRect) : previewT;
   previewT = null;
+  seekRect = null;
   $("seekPrev").hidden = true;
   if (t != null && Math.abs(t - video.currentTime) > 0.3) video.currentTime = t;
   renderTime();
@@ -266,7 +292,12 @@ $("cMute").addEventListener("click", (e) => {
 });
 
 // ---------- Menüler ----------
-function closePlayerMenus() { $("subMenu").hidden = true; $("reactPick").hidden = true; $("setMenu").hidden = true; pWrap.classList.remove("menuOpen"); }
+function closePlayerMenus() {
+  const was = menusOpen();
+  $("subMenu").hidden = true; $("reactPick").hidden = true; $("setMenu").hidden = true; pWrap.classList.remove("menuOpen");
+  // Menü açıkken gizlenme zamanı geçtiyse kontroller açık kalıyordu (telefonda dokununca kapanmıyordu).
+  if (was) scheduleHide();
+}
 $("cSubs").addEventListener("click", (e) => {
   e.stopPropagation();
   const open = $("subMenu").hidden;
@@ -325,10 +356,13 @@ function onReact(m) {
       void el.offsetWidth;
       el.classList.add("tick");
     }
+    requestAnimationFrame(cdLoop);
+    return;
   } else if (!el.hidden) {
     el.hidden = true;
   }
-  requestAnimationFrame(cdLoop);
+  // Geri sayım yokken her karede değil, seyrek bak (telefonda pil).
+  setTimeout(cdLoop, 120);
 })();
 
 // ---------- Senkron kayması uyarısı ----------
