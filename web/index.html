@@ -35,6 +35,7 @@
   <link rel="stylesheet" href="bolum.css">
   <link rel="stylesheet" href="intro.css">
   <link rel="stylesheet" href="ambi.css">
+  <link rel="stylesheet" href="olcek.css">
   <link rel="stylesheet" href="polish.css">
   <link rel="stylesheet" href="room-polish.css">
   <link rel="stylesheet" href="kaynak.css">
@@ -417,6 +418,19 @@
             </div>
             <div id="setMenu" class="voiceMenu subMenu setMenu" hidden>
               <p class="menuHead">Görüntü</p>
+              <div class="olcekBox">
+                <div id="olcekSeg" class="olcekSeg" role="radiogroup" aria-label="Görüntü boyutu">
+                  <button type="button" role="radio" data-fit="sigdir" aria-checked="true">Sığdır</button>
+                  <button type="button" role="radio" data-fit="doldur" aria-checked="false">Doldur</button>
+                  <button type="button" role="radio" data-fit="uzat" aria-checked="false">Uzat</button>
+                </div>
+                <div class="olcekZoom">
+                  <span><strong>Yakınlaştır</strong></span>
+                  <button id="olcekEksi" class="olcekBtn" type="button" aria-label="Uzaklaştır"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
+                  <button id="olcekYuzde" class="olcekYuzde" type="button" aria-label="Yakınlaştırmayı sıfırla">%100</button>
+                  <button id="olcekArti" class="olcekBtn" type="button" aria-label="Yakınlaştır"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg></button>
+                </div>
+              </div>
               <button id="smAmbi" class="vmRow" type="button" role="menuitemcheckbox" aria-checked="true">
                 <span><strong>Ambiyans ışığı</strong><small>Videonun renkleri kenarlara yumuşakça yansır</small></span>
                 <span class="switch" aria-hidden="true"></span>
@@ -704,6 +718,7 @@
   <script src="subvad.js"></script>
   <script src="player.js"></script>
   <script src="ambi.js"></script>
+  <script src="olcek.js"></script>
   <script src="link.js"></script>
   <script src="buffer.js"></script>
   <script src="torrent.js"></script>
