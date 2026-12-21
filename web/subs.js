@@ -1120,6 +1120,12 @@ async function subAutoStart() {
     const m = data.match;
     subFilm = m.type === "series" ? `${m.imdb}:${m.season || 1}:${m.episode || 1}` : m.imdb;
     if (!subAutoOn || !(data.results || []).length) return;
+    // TV zayıf: odada başka biri varsa altyazıyı onun eklemesi ve sesle
+    // eşitlemesi beklenir (eşitleme odadaki herkese geçer). Gelmezse TV yapar.
+    if (typeof tIsTv === "function" && tIsTv() && typeof members !== "undefined" && members.some((x) => x.id !== myId)) {
+      await new Promise((r) => setTimeout(r, 25000));
+      if (seq !== subAutoSeq || subCues.length || subAss || subEmbed) return;
+    }
     subAutoWait = { film: subFilm, results: data.results, seq };
     send({ type: "subAuto", film: subFilm });
   } catch (err) {

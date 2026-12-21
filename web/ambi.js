@@ -16,8 +16,13 @@
   const tv = () => document.documentElement.classList.contains("tv");
   const deskMq = matchMedia("(min-width: 821px)");
 
-  let on = true;
-  try { on = localStorage.getItem(KEY) !== "0"; } catch {}
+  // TV'de varsayılan kapalı: zayıf işlemcide görüntüyü yavaşlatıyor. Açan açık tutar.
+  const tvUa = / SyncWatchTV/.test(navigator.userAgent);
+  let on = !tvUa;
+  try {
+    const v = localStorage.getItem(KEY);
+    on = v === "1" || (v !== "0" && !tvUa && localStorage.getItem("sw-tv") !== "1");
+  } catch {}
   let fresh = true; // sonraki çizim yumuşatmadan, tam olarak
   let still = 0;    // durmuşken üst üste kaç kez çizdik
   let shownIn = false, shownOut = false;
