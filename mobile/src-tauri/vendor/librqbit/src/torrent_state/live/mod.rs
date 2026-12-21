@@ -1416,6 +1416,14 @@ impl PeerHandler {
             return Ok(());
         }
 
+        // SYNCWATCH: hiç bağlanılamamış eş 10 sn sonra değil, ilk olarak ~1 dk sonra
+        // yeniden denenir. Modem için bağlantı hakkı saniyede 5; açılışta bu hak
+        // ölü eşlere tekrar tekrar gitmesin, listedeki yeni eşlere gitsin.
+        if self.counters.outgoing_connections.load(Ordering::Relaxed) == 0
+            && self.counters.errors.load(Ordering::Relaxed) <= 1
+        {
+            let _ = pe.value_mut().stats.backoff.next();
+        }
         let backoff = pe.value_mut().stats.backoff.next();
 
         // Prevent deadlocks.
