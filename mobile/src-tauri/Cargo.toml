@@ -22,6 +22,11 @@ syncwatch-torrent = { path = "torrent" }
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = "2"
 
+# Windows: güncellemeyi uygulama kendisi indirir (TLS'li istemci zaten torrent
+# indiricisinin içinde var; yeni bir şey eklemez).
+[target.'cfg(windows)'.dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+
 [profile.release]
 opt-level = "s"
 lto = true

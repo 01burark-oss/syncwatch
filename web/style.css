@@ -1102,3 +1102,22 @@ body.immersive #camLayer.posL { left: max(12px, env(safe-area-inset-left)); }
 .dlItem .dlDel { flex: none; min-height: 36px; padding: 0 16px; border-radius: 99px; }
 .dlItem .dlDel:disabled { opacity: .6; cursor: default; }
 .dlOld { margin: 0 0 14px; }
+
+/* Windows: "Yeniden başlat" sonrası kısa güncelleme ekranı (guncelle.js) */
+.updOverlay {
+  position: fixed; inset: 0; z-index: 9999;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  background: rgba(10, 10, 10, .92); backdrop-filter: blur(12px);
+  text-align: center; padding: 24px;
+  animation: updFade .2s ease;
+}
+.updOverlay b { font-size: 20px; font-weight: 600; }
+.updOverlay span { color: var(--muted); font-size: 14px; }
+.updSpin {
+  width: 34px; height: 34px; border-radius: 50%; margin-bottom: 6px;
+  border: 3px solid var(--surface-2); border-top-color: var(--accent);
+  animation: updRot .8s linear infinite;
+}
+@keyframes updFade { from { opacity: 0; } }
+@keyframes updRot { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .updOverlay { animation: none; } .updSpin { animation-duration: 2s; } }
