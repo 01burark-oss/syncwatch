@@ -2,7 +2,7 @@
 //  /api/tmdb/search?q=<ad>            -> film/dizi araması
 //  /api/tmdb/info?type=movie|tv&id=   -> ayrıntı + Türkiye'de hangi platformlarda izlenir
 //  /api/tmdb/match?name=<dosya adı>   -> dosya adından filmi bul
-//  /api/tmdb/art?type=movie|tv&id=    -> açılış ekranı için arka plan ve başlık logosu
+//  /api/tmdb/art?type=movie|tv&id=    -> açılış ekranı için arka plan ve başlık logosu (önce fanart.tv)
 //  /api/tmdb/home[?type=movie|tv|doc|anim|anime] -> ana sayfa sıraları
 //  /api/tmdb/genres                  -> film ve dizi kategorileri (sabit liste)
 //  /api/tmdb/hero[?type=...]         -> ana sayfanın üstündeki büyük tanıtım alanı
@@ -22,6 +22,7 @@
 // Torrentio'dan getirilir (bkz. torrentOptions).
 import { guessFromName } from "./subfind";
 import { scoresFor, scoresOne, sureImdb, type OmdbEnv, type Scores } from "./omdb";
+import { fanartArt, FANART_LOGO_RATIO, type FanartEnv } from "./fanart";
 
 const API = "https://api.themoviedb.org/3";
 const LANG = "tr-TR";
@@ -64,7 +65,7 @@ function cleanSrc(v: any): ContSrc | undefined {
 }
 const MAX_CONT = 30;
 
-export type TmEnv = { TMDB_API_KEY?: string; TMDB_BASE?: string; TORRENTIO_BASE?: string } & OmdbEnv;
+export type TmEnv = { TMDB_API_KEY?: string; TMDB_BASE?: string; TORRENTIO_BASE?: string } & OmdbEnv & FanartEnv;
 
 const json = (data: unknown, status = 200, cache = "") =>
   new Response(JSON.stringify(data), {
@@ -707,8 +708,18 @@ async function continueApi(req: Request, env: TmEnv, acc: ProfileStore, me: stri
 // Film açılırken arkada filmin geniş görseli, ortada kendi yazı biçimindeki
 // başlığı (şeffaf logo) durur. Logo önce Türkçe, sonra İngilizce, sonra dilsiz
 // seçilir; arka planda üstünde yazı olmayan (dilsiz) görseller öne geçer.
+// Asıl kaynak fanart.tv'dir (anahtar varsa); orada olmayan görsel TMDB'den gelir.
+// fanart.tv'den gelen görsel tam adres (https://assets.fanart.tv/...), TMDB'den
+// gelen yalnızca yol (/abc.jpg) olur; istemci ikisini de tanır.
+const tvdbOf = (env: TmEnv, type: TmType, id: number): Promise<number> =>
+  type === "movie" ? Promise.resolve(id)
+    : tm(env, `/tv/${id}/external_ids`, {}, 7 * 24 * 3600).then((x) => Number(x?.tvdb_id) || 0).catch(() => 0);
+
 async function art(env: TmEnv, type: TmType, id: number) {
-  const d = await tm(env, `/${type}/${id}/images`, { include_image_language: "tr,en,null" }, 24 * 3600);
+  const [d, fa] = await Promise.all([
+    tm(env, `/${type}/${id}/images`, { include_image_language: "tr,en,null" }, 24 * 3600),
+    env.FANART_API_KEY ? tvdbOf(env, type, id).then((fid) => fanartArt(env, type, fid)) : Promise.resolve(null),
+  ]);
   const best = (list: any[], langs: (string | null)[]) => {
     for (const l of langs) {
       const pick = (Array.isArray(list) ? list : [])
@@ -720,6 +731,13 @@ async function art(env: TmEnv, type: TmType, id: number) {
   };
   const logo = best(d?.logos, ["tr", "en", null]);
   const back = best(d?.backdrops, [null, "en", "tr"]);
+  if (fa?.logo || fa?.backdrop) {
+    return {
+      backdrop: fa.backdrop || (back ? back.path : ""),
+      logo: fa.logo || (logo ? logo.path : ""),
+      logoRatio: fa.logo ? FANART_LOGO_RATIO : logo ? Math.round(logo.ratio * 100) / 100 : 0,
+    };
+  }
   return {
     backdrop: back ? back.path : "",
     logo: logo ? logo.path : "",
@@ -1003,14 +1021,19 @@ async function heroItems(env: TmEnv, kind: Kind) {
     if (picks.length >= HERO_MAX + 2) break;
   }
   const full = await Promise.all(picks.map((p) =>
-    tm(env, `/${p.t}/${p.id}`, { language: LANG, append_to_response: "images", include_image_language: "tr,en,null" }, 24 * 3600)
-      .then((d) => ({ p, d })).catch(() => null)));
+    tm(env, `/${p.t}/${p.id}`, { language: LANG, append_to_response: "images,external_ids", include_image_language: "tr,en,null" }, 24 * 3600)
+      .then(async (d) => {
+        // Logo ve arka plan önce fanart.tv'den (dizide TheTVDB kimliğiyle), yoksa TMDB'den.
+        const fid = p.t === "movie" ? p.id : Number(d?.external_ids?.tvdb_id) || 0;
+        const fa = env.FANART_API_KEY ? await fanartArt(env, p.t, fid) : null;
+        return { p, d, fa };
+      }).catch(() => null)));
   const out = [];
   for (const f of full) {
     if (!f) continue;
-    const { p, d } = f;
+    const { p, d, fa } = f;
     const item = norm(d, p.t);
-    const backdrop = posterOk(d?.backdrop_path);
+    const backdrop = fa?.backdrop || posterOk(d?.backdrop_path);
     if (!item || !item.poster || !backdrop) continue;
     if (!item.overview) continue; // Türkçe özeti olmayan tanıtımda boş görünür
     const logos = Array.isArray(d?.images?.logos) ? d.images.logos : [];
@@ -1020,7 +1043,7 @@ async function heroItems(env: TmEnv, kind: Kind) {
       ...item,
       overview: item.overview.slice(0, 400),
       backdrop,
-      logo: logo && ratio >= 1 && ratio <= 12 ? posterOk(logo.file_path) : "",
+      logo: fa?.logo || (logo && ratio >= 1 && ratio <= 12 ? posterOk(logo.file_path) : ""),
       tagline: String(d.tagline || "").slice(0, 140),
       genres: (d.genres || []).map((g: any) => String(g?.name || "")).filter(Boolean).slice(0, 3),
       runtime: Number(p.t === "movie" ? d.runtime : d.episode_run_time?.[0]) || 0,

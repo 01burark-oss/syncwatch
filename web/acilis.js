@@ -4,6 +4,9 @@
 // kaybolur; "Hazırım" ekranı o sırada ortaya çıkar.
 // catalog.js catalogMatch() çağırır: acilisStart(dosya adı), acilisMatched(eşleşme).
 const AC_IMG = "https://image.tmdb.org/t/p/";
+// fanart.tv'den gelen görsel tam adrestir; TMDB'den gelen yalnızca yol. Logo .svg
+// olabilir; ekranda düzgün görünsün diye TMDB'den her zaman PNG boyutu istenir.
+const acSrc = (p, size) => /^https:\/\//.test(p) ? p : AC_IMG + size + p.replace(/\.svg$/, ".png");
 const AC_MIN_ART = 1400;     // görsel göründüyse en az bu kadar kalsın (göz kırpması gibi olmasın)
 const AC_WAIT_MATCH = 2500;  // video hazır ama film henüz bulunmadıysa en çok bu kadar beklenir
 const AC_MAX = 120000;       // hiçbir şey olmazsa bu süreden sonra kendiliğinden kalkar
@@ -52,7 +55,7 @@ async function acilisMatched(d) {
   const a = await catApi(`/api/tmdb/art?type=${it.type}&id=${it.id}`);
   if (ac !== s) return;
   const big = it.poster && !(a && a.backdrop);
-  const back = a && a.backdrop ? AC_IMG + "w1280" + a.backdrop : big ? AC_IMG + "w780" + it.poster : "";
+  const back = a && a.backdrop ? acSrc(a.backdrop, "w1280") : big ? AC_IMG + "w780" + it.poster : "";
   if (back) acLoadImg(back, () => {
     if (ac !== s) return;
     const b = acEl.querySelector(".acBack");
@@ -61,8 +64,7 @@ async function acilisMatched(d) {
     b.classList.add("on");
   });
   if (a && a.logo) {
-    // Logo .svg olabilir; ekranda düzgün görünsün diye her zaman PNG boyutu istenir.
-    const src = AC_IMG + "w500" + a.logo.replace(/\.svg$/, ".png");
+    const src = acSrc(a.logo, "w500");
     acLoadImg(src, (img) => {
       if (ac !== s) return;
       img.alt = it.title;
@@ -162,7 +164,7 @@ async function acWaitFill(name, box, s) {
   const a = await catApi(`/api/tmdb/art?type=${it.type}&id=${it.id}`);
   if (!live()) return;
   const poster = !(a && a.backdrop) && it.poster;
-  const back = a && a.backdrop ? AC_IMG + "w1280" + a.backdrop : poster ? AC_IMG + "w780" + it.poster : "";
+  const back = a && a.backdrop ? acSrc(a.backdrop, "w1280") : poster ? AC_IMG + "w780" + it.poster : "";
   if (back) acLoadImg(back, () => {
     if (!live()) return;
     s.on = true;
@@ -170,7 +172,7 @@ async function acWaitFill(name, box, s) {
     s.poster = !!poster;
     acWaitBg();
   });
-  if (a && a.logo) acLoadImg(AC_IMG + "w500" + a.logo.replace(/\.svg$/, ".png"), (img) => {
+  if (a && a.logo) acLoadImg(acSrc(a.logo, "w500"), (img) => {
     if (!live()) return;
     img.alt = it.title;
     img.className = "acLogo" + (a.logoRatio && a.logoRatio < 1.6 ? " tall" : "");
