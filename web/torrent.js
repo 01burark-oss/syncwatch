@@ -491,7 +491,7 @@ async function pollTorrent() {
   if (st.phase === "error") {
     clearInterval(tPoll);
     // Linux/Android 28, Windows 112: disk dolu.
-    job.error = /No space left|os error (28|112)\b/i.test(st.detail || "") ? "Cihazda yer kalmadı. Biraz yer açıp tekrar dene."
+    job.error = /No space left|os error (28|112)\b/i.test(st.detail || "") ? "Cihazda yer kalmadı. Ayarlar > İndirilenler'den eski filmleri silip tekrar dene."
       : T_ERRORS[st.error] || T_ERRORS.failed;
     diag(`torrent hata ${st.error}: ${String(st.detail || "").slice(0, 300)}`);
     sendProgress(0, "error");
@@ -633,7 +633,7 @@ async function copyToStore(job) {
     job.copying = false;
     job.phase = "error";
     job.error = err && err.name === "QuotaExceededError"
-      ? "Cihazda yer kalmadı. Biraz yer açıp tekrar dene; inen kısım yeniden indirilmez."
+      ? "Cihazda yer kalmadı. Ayarlar > İndirilenler'den eski filmleri silip tekrar dene; inen kısım yeniden indirilmez."
       : "İnen dosya kaydedilemedi. Tekrar dene; inen kısım yeniden indirilmez.";
     diag(`torrent kopyalama hatası ${err && err.name}: ${err && err.message}`);
     bgTorrent();

@@ -899,6 +899,7 @@ function loadFile(f) {
   const prev = myFileObj;
   if (prev) savePos(prev, video.currentTime);
   const prevLink = prev ? null : myFile; // linkten / akıştan geçiliyor
+  if (typeof readyNote !== "undefined") readyNote = null;
   fileLoaded = false;
   unlocked = false;
   if (video.src) URL.revokeObjectURL(video.src);
@@ -1339,7 +1340,8 @@ function sameFile(a, b) {
 function checkFiles() {
   renderPeopleMenu();
   if (typeof refileWarn !== "undefined" && refileWarn) { showNotice(refileWarn.text, refileWarn.action); return; }
-  const cw = codecWarn && codecWarn.file === myFileObj ? codecWarn : null;
+  const cw = codecWarn && codecWarn.file === myFileObj ? codecWarn
+    : typeof readyNote !== "undefined" ? readyNote : null;
   const idle = cw ? cw.text : "";
   if (!myFile) { showNotice(idle, cw && cw.action); return; }
   const others = members.filter((m) => m.id !== myId && m.file);

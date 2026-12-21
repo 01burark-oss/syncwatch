@@ -548,6 +548,13 @@ function setVideoVolume(v) {
   setTimeout(() => { duckSetting = false; }, 0);
 }
 
+// Kullanıcının seçtiği düzey: biri konuşurken film kısık çalsa da ayar bozulmasın.
+function wantedVolume() { return ducked ? userVolume : video.volume; }
+function pickVolume(v) {
+  userVolume = v;
+  setVideoVolume(ducked ? v * DUCK_TO : v);
+}
+
 function duck() {
   if (ducked) return;
   ducked = true;

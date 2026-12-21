@@ -539,12 +539,17 @@ function openSource() {
   if (linkMode && linkInfo) return linkInfo.dl ? "" : `${linkInfo.kind}|${linkInfo.url || linkInfo.name}`;
   return myFileObj ? `dosya|${myFileObj.name}|${myFileObj.size}` : "";
 }
+let readyNote = null; // checkFiles gösterir; başka video açılınca kalkar
 function openDownloaded(file, before, open) {
   const now = openSource();
   if (!now || now === before) { open(); return; }
   if (now === `dosya|${file.name}|${file.size}`) return; // aynı film zaten açık
   rememberFile(file);
-  showNotice(`“${file.name}” indirildi.`, { label: "Ona geç", onClick: open });
+  readyNote = { text: `“${file.name}” indirildi.`, action: [
+    { label: "Ona geç", onClick: open },
+    { label: "Kapat", alt: true, onClick: () => { readyNote = null; checkFiles(); } },
+  ] };
+  checkFiles();
 }
 
 async function startDownload(m, resume) {
@@ -715,7 +720,7 @@ async function finishDownload(dl) {
   } catch (err) {
     console.warn(err);
     diag(`kaydetme hatası ${err && err.name}: ${err && err.message}`);
-    fail(err && err.name === "QuotaExceededError" ? "Cihazda yer kalmadı. Biraz yer açıp tekrar dene." : "Dosya kaydedilemedi.");
+    fail(err && err.name === "QuotaExceededError" ? "Cihazda yer kalmadı. Ayarlar > İndirilenler'den eski filmleri silip tekrar dene." : "Dosya kaydedilemedi.");
   }
 }
 
@@ -769,13 +774,7 @@ async function opfsSink(fileInfo) {
   const root = await navigator.storage.getDirectory();
   const dir = await root.getDirectoryHandle("indirilenler", { create: true });
   const fname = `${fileInfo.size}-${fileInfo.name.replace(/[\\/:*?"<>|]/g, "_")}`;
-  // Eski indirmeleri sil (yer kaplamasın); aynı dosyanın yarım kalanı kalsın.
-  // Şu an açık olan video silinmesin.
-  const keep = new Set([fname]);
-  if (typeof myFileObj !== "undefined" && myFileObj && myFileObj._opfsName) keep.add(myFileObj._opfsName);
-  for await (const name of dir.keys()) {
-    if (!keep.has(name)) await dir.removeEntry(name).catch(() => {});
-  }
+  // Eski indirmeler durur: kullanıcı Ayarlar > İndirilenler'den kendisi siler.
   const handle = await dir.getFileHandle(fname, { create: true });
   if (!handle.createWritable) return null;
   if (navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -870,7 +869,7 @@ async function akisSink(dirName, name, handle, only) {
       if (sink.onFail) sink.onFail(err);
       else if (download && download.sink === sink) {
         failDownload(err.name === "QuotaExceededError"
-          ? "Cihazda yer kalmadı. Biraz yer açıp tekrar dene, kaldığı yerden devam eder."
+          ? "Cihazda yer kalmadı. Ayarlar > İndirilenler'den eski filmleri silip tekrar dene, kaldığı yerden devam eder."
           : "Dosya cihaza yazılamadı.");
       }
     },
@@ -976,7 +975,7 @@ function diskSink(handle) {
         diag(`diske yazma hatası ${err && err.name}: ${err && err.message} yazılan=${written}`);
         if (download && download.sink === this) {
           failDownload(err && err.name === "QuotaExceededError"
-            ? "Cihazda yer kalmadı. Biraz yer açıp tekrar dene, kaldığı yerden devam eder."
+            ? "Cihazda yer kalmadı. Ayarlar > İndirilenler'den eski filmleri silip tekrar dene, kaldığı yerden devam eder."
             : "Dosya cihaza yazılamadı.");
         }
       });

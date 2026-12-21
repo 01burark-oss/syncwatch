@@ -202,6 +202,7 @@ export class Accounts extends DurableObject {
     }
     for (let i = 0; i < dropped.length; i += 128) await this.ctx.storage.delete(dropped.slice(i, i + 128));
     await this.ctx.storage.put(key, user);
+    await this.soc.forgetDevices(key.slice(2));
     await this.ctx.storage.delete([failKey, "f:" + key]);
     return { ok: true, token: await this.newSession(key, user.name), name: user.name, recovery, dropped: dropped.map((k) => k.slice(2)) };
   }
