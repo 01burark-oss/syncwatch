@@ -358,9 +358,10 @@ $("imCode").addEventListener("click", () => { setInviteOpen(false); $("rcCopy").
 // ---------- Bağlantı ----------
 // Sekmenin kimliği: bağlantı kısa süre kopup gelince sunucu aynı kişi olduğunu
 // buradan anlar; film durmaz, sesli sohbet ve kamera kopmaz.
-const clientId = (() => {
+let clientId = newClientId(true);
+function newClientId(keep) {
   let v = null;
-  try { v = sessionStorage.getItem("sw-cid"); } catch {}
+  try { if (keep) v = sessionStorage.getItem("sw-cid"); } catch {}
   if (!v || !/^[a-z0-9]{8,32}$/.test(v)) {
     const a = new Uint8Array(8);
     crypto.getRandomValues(a);
@@ -368,7 +369,7 @@ const clientId = (() => {
     try { sessionStorage.setItem("sw-cid", v); } catch {}
   }
   return v;
-})();
+}
 // Sayfa kapanırken sunucuya "bilerek çıktım" de: karşı taraf boşuna beklemesin.
 window.addEventListener("pagehide", () => { if (ws) { try { ws.close(1000, "leave"); } catch {} } });
 
@@ -393,8 +394,11 @@ function connect() {
     try { m = JSON.parse(e.data); } catch { return; }
     onMessage(m);
   };
-  ws.onclose = async () => {
+  ws.onclose = async (e) => {
     setConn(false);
+    // Sekme çoğaltılınca kimlik de kopyalanır; ikisi birbirini odadan atıp dururdu.
+    // Yerini başkası aldıysa bu sekme yeni bir kimlikle girer.
+    if (e.code === 4000) clientId = newClientId(false);
     // Hiç açılamadıysa oturum düşmüş olabilir: öyleyse giriş ekranına dön.
     if (!opened) {
       try {
