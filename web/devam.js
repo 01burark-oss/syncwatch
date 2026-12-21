@@ -65,9 +65,20 @@ function cwBody() {
   const b = { item: { ...tmRef(nowTm), title: nowTm.title }, pos: Math.min(dur, Math.max(0, video.currentTime)), dur };
   if (nowTm.type === "tv") { b.season = nowEp.season; b.episode = nowEp.episode; }
   const src = cwSrcNow();
-  if (src) b.src = src;
+  // Kaynak bir an bilinemezse (ör. oda torrenti yeniden gelirken) bu dosyanın son bilinen kaynağı.
+  const key = cwFileKey();
+  if (src) cwLastSrc = { key, src };
+  if (src || (cwLastSrc && cwLastSrc.key === key)) b.src = src || cwLastSrc.src;
+  else if (cwNoSrcKey !== key && typeof diag === "function") {
+    // Teşhis için: kaynak neden bilinmiyor?
+    cwNoSrcKey = key;
+    const lm = typeof linkMode !== "undefined" ? linkMode : null;
+    diag(`devam: kaynak yok lm=${lm} tStream=${typeof tStream !== "undefined" && !!tStream} rt=${typeof roomTorrent !== "undefined" && !!roomTorrent} li=${!!(typeof linkInfo !== "undefined" && linkInfo && linkInfo.url)} fo=${!!myFileObj}`);
+  }
   return b;
 }
+let cwNoSrcKey = "";
+let cwLastSrc = null;
 
 // Şu an izlenen kaynak: odadaki torrent, link ya da cihazdaki dosya.
 function cwSrcNow() {

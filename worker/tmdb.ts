@@ -40,7 +40,7 @@ export type ContItem = TmRef & { title: string; season?: number; episode?: numbe
 function cleanSrc(v: any): ContSrc | undefined {
   const str = (x: unknown, max: number) => (typeof x === "string" && x.trim() && x.length <= max ? x.trim() : "");
   if (v?.k === "torrent") {
-    const url = str(v.url, 4000);
+    const url = str(v.url, 4096); // odadaki torrent linki sınırıyla aynı
     if (!/^magnet:\?/i.test(url) && !/^https?:\/\/\S+\.torrent(\?\S*)?$/i.test(url)) return undefined;
     const file = str(v.file, 300);
     return file ? { k: "torrent", url, file } : { k: "torrent", url };
@@ -161,7 +161,11 @@ export class Profiles {
     const ref = cleanTm(raw);
     const title = typeof raw?.title === "string" ? raw.title.trim().slice(0, 120) : "";
     if (!ref || (!title && entry)) return null;
-    let items = (await this.contGet(id)).filter((x) => keyOf(x) !== keyOf(ref));
+    const all = await this.contGet(id);
+    const old = all.find((x) => keyOf(x) === keyOf(ref));
+    let items = all.filter((x) => keyOf(x) !== keyOf(ref));
+    // Kaynağı bilinmeyen bir kayıt, aynı film/bölümün bilinen son kaynağını silmesin.
+    if (entry && !entry.src && old?.src && !entry.up && old.season === entry.season && old.episode === entry.episode) entry = { ...entry, src: old.src };
     if (entry) items.unshift({ ...ref, title, ...entry, t: Date.now() });
     items = items.slice(0, MAX_CONT);
     await this.st.put("cont:" + id, items);
