@@ -888,6 +888,7 @@ function loadFile(f) {
   openDiag(f, `açılıyor (${f._src || "-"})`);
   const prev = myFileObj;
   if (prev) savePos(prev, video.currentTime);
+  const prevLink = prev ? null : myFile; // linkten / akıştan geçiliyor
   fileLoaded = false;
   unlocked = false;
   if (video.src) URL.revokeObjectURL(video.src);
@@ -946,7 +947,8 @@ function loadFile(f) {
     // Başka bir dosyadan geçildiyse ve bu dosyayı odada izleyen yoksa odayı
     // bu dosyanın kaldığı yere al (durmuş). Biri zaten izliyorsa ona katıl.
     const watched = members.some((m) => m.id !== myId && sameFile(m.file, myFile));
-    if (prev && fileKey(prev) !== fileKey(f) && !watched) {
+    const changed = prev ? fileKey(prev) !== fileKey(f) : !!prevLink && !sameFile(prevLink, myFile);
+    if (changed && !watched) {
       const pos = loadPos(f);
       send({ type: "pause", position: pos });
       if (pos > 5) toast(`Kaldığın yerden: ${fmtTime(pos)}`);
