@@ -117,15 +117,17 @@ function sitSprite(name) {
 }
 
 // Her tepkinin karakterlere etkisi: gönderen ne yapar, öbürü ne yapar.
+// me: gönderenin hali, other: öbürünün ona tepkisi (biraz gecikmeyle, başının
+// üstünde kendi küçük emojisi oPop ile), box: ikisinin birlikte hareketi.
 const SIT_MOODS = {
-  "❤️": { me: "love", other: "love", both: "lean" },
-  "😂": { me: "laugh", other: "laugh" },
-  "😮": { me: "shock", other: "shock" },
-  "😢": { me: "sad", other: "comfort" },
-  "😡": { me: "angry", other: "shock" },
-  "👍": { me: "nod", other: "nod" },
-  "🔥": { me: "hype", other: "hype" },
-  "🍿": { me: "throw", other: "catch" },
+  "❤️": { me: "love", other: "love", oPop: "☺️", both: "lean", box: "love", fx: ["❤️", "💕", "💖"], n: 9 },
+  "😂": { me: "laugh", other: "laugh", oPop: "🤭", box: "laugh", fx: ["HA", "HA", "😂"], n: 7, text: true },
+  "😮": { me: "shock", other: "shock", oPop: "😱", box: "jump", fx: ["!", "!", "?!"], n: 5, text: true, bucket: true },
+  "😢": { me: "sad", other: "comfort", oPop: "🤗", box: "sad", cloud: true },
+  "😡": { me: "angry", other: "startle", oPop: "😳", box: "stomp", fx: ["💢", "💢"], n: 3, steam: true },
+  "👍": { me: "nod", other: "nod", oPop: "👌", box: "hop", fx: ["✨", "⭐"], n: 6 },
+  "🔥": { me: "hype", other: "hype", oPop: "😎", box: "hype", fx: ["🔥", "🔥", "✨"], n: 10 },
+  "🍿": { me: "throw", other: "catch", oPop: "😋", box: "hop" },
 };
 
 function sitBox() {
@@ -145,7 +147,7 @@ function sitBox() {
 // web/avatarlar/liste.json  {"hesapadı": {"normal": "x.png", "gulme": "...", ...}}
 // Hesap adı küçük harfle anahtardır. Olmayan ifade için "normal" kullanılır.
 // Listede olmayan hesaplara yukarıdaki üretilmiş karakter çizilir.
-const SIT_FRAME = { love: "mutlu", comfort: "mutlu", laugh: "gulme", shock: "sasirma", sad: "uzgun", angry: "kizgin", nod: "mutlu", hype: "mutlu", catch: "mutlu", throw: "normal" };
+const SIT_FRAME = { love: "mutlu", comfort: "mutlu", laugh: "gulme", shock: "sasirma", sad: "uzgun", angry: "kizgin", nod: "mutlu", hype: "mutlu", catch: "mutlu", throw: "normal", startle: "sasirma" };
 let sitList = null;
 fetch("avatarlar/liste.json", { cache: "no-cache" })
   .then((r) => (r.ok ? r.json() : {}))
@@ -237,15 +239,16 @@ function sitPopcorn(from, to) {
   if (!box || !from) return;
   const dir = to ? (to.offsetLeft > from.offsetLeft ? 1 : -1) : 1;
   const dist = to ? Math.abs(to.offsetLeft - from.offsetLeft) : 40;
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 9; i++) {
     const k = document.createElement("span");
     k.className = "sitCorn";
     k.textContent = "🍿";
     k.style.left = from.offsetLeft + from.offsetWidth / 2 + "px";
-    k.style.setProperty("--dx", dir * (dist * (0.7 + i * 0.12)) + "px");
-    k.style.animationDelay = i * 90 + "ms";
+    k.style.setProperty("--dx", dir * (dist * (0.6 + Math.random() * 0.8)) + "px");
+    k.style.setProperty("--up", -(18 + Math.random() * 30) + "px");
+    k.style.animationDelay = i * 60 + "ms";
     box.appendChild(k);
-    setTimeout(() => k.remove(), 1300 + i * 90);
+    setTimeout(() => k.remove(), 1300 + i * 60);
   }
 }
 
@@ -258,12 +261,94 @@ function sitReact(m) {
   const sender = b.querySelector(`.sitAv[data-id="${CSS.escape(m.fromId || "")}"]`);
   const others = [...b.querySelectorAll(".sitAv")].filter((x) => x !== sender);
   const map = SIT_MOODS[m.emoji] || { me: "nod", other: "nod" };
-  if (sender) { sitAct(sender, map.me, 1600); sitPop(sender, m.emoji); }
-  for (const o of others) sitAct(o, map.other, 1600);
+  if (sender) { sitAct(sender, map.me, 2000); sitPop(sender, m.emoji); }
+  // Öbürü önce bir an ona bakar, sonra tepkisini verir.
+  for (const o of others) {
+    clearTimeout(o._sitD);
+    o._sitD = setTimeout(() => {
+      sitAct(o, map.other, 1700);
+      if (map.oPop) sitPop(o, map.oPop);
+    }, sender ? 380 : 0);
+  }
   if (map.both === "lean") {
     b.classList.remove("lean"); void b.offsetWidth; b.classList.add("lean");
     clearTimeout(b._leanT);
     b._leanT = setTimeout(() => b.classList.remove("lean"), 2200);
   }
   if (m.emoji === "🍿") sitPopcorn(sender, others[0]);
+  if (map.box) {
+    b.classList.remove("fx-" + b.dataset.fx);
+    void b.offsetWidth;
+    b.dataset.fx = map.box;
+    b.classList.add("fx-" + map.box);
+    clearTimeout(b._fxT);
+    b._fxT = setTimeout(() => b.classList.remove("fx-" + map.box), 2000);
+  }
+  if (map.fx) sitBurst(b, map.fx, map.n || 6, !!map.text);
+  if (map.cloud && sender) sitCloud(sender);
+  if (map.steam && sender) sitSteam(sender);
+  if (map.bucket) sitBucket(sender || b.querySelector(".sitAv"));
+}
+
+// Kızgının kafasından iki yana buhar fışkırır.
+function sitSteam(el) {
+  for (let i = 0; i < 10; i++) {
+    const p = document.createElement("span");
+    p.className = "sitSteam";
+    const side = i % 2 ? 1 : -1;
+    p.style.setProperty("--dx", side * (14 + Math.random() * 16) + "px");
+    p.style.setProperty("--dy", -(18 + Math.random() * 22) + "px");
+    p.style.left = 50 + side * 22 + "%";
+    p.style.animationDelay = Math.floor(i / 2) * 160 + "ms";
+    el.appendChild(p);
+    setTimeout(() => p.remove(), 1000 + Math.floor(i / 2) * 160);
+  }
+}
+
+// Korku: boştaki elindeki mısır kovası sarsılır, mısırlar etrafa fışkırır.
+function sitBucket(el) {
+  if (!el) return;
+  const k = document.createElement("span");
+  k.className = "sitBucket";
+  k.textContent = "🍿";
+  el.appendChild(k);
+  setTimeout(() => k.remove(), 1900);
+  const outer = el.classList.contains("self") ? 1 : -1; // boştaki el dış tarafta
+  for (let i = 0; i < 16; i++) {
+    const c = document.createElement("span");
+    c.className = "sitKernel";
+    const ang = (-90 + outer * 10 + (Math.random() * 2 - 1) * 70) * Math.PI / 180;
+    const sp = 30 + Math.random() * 40;
+    c.style.setProperty("--dx", Math.cos(ang) * sp + "px");
+    c.style.setProperty("--dy", Math.sin(ang) * sp + "px");
+    c.style.setProperty("--fall", 30 + Math.random() * 20 + "px");
+    c.style.animationDelay = 120 + Math.random() * 120 + "ms";
+    k.appendChild(c);
+  }
+}
+
+// Abartı: ikisinin üstünden etrafa saçılan küçük şeyler (kalp, "HA", ünlem...).
+function sitBurst(box, list, n, text) {
+  const w = box.offsetWidth || 80;
+  for (let i = 0; i < n; i++) {
+    const k = document.createElement("span");
+    k.className = "sitFx" + (text ? " txt" : "");
+    k.textContent = list[i % list.length];
+    k.style.left = w * (0.2 + Math.random() * 0.6) + "px";
+    k.style.setProperty("--dx", (Math.random() * 2 - 1) * w * 0.7 + "px");
+    k.style.setProperty("--dy", -(40 + Math.random() * 60) + "px");
+    k.style.setProperty("--r", (Math.random() * 60 - 30) + "deg");
+    k.style.animationDelay = i * 70 + "ms";
+    box.appendChild(k);
+    setTimeout(() => k.remove(), 1500 + i * 70);
+  }
+}
+
+// Üzülenin başının üstünde yağmur bulutu.
+function sitCloud(el) {
+  const c = document.createElement("span");
+  c.className = "sitCloud";
+  c.innerHTML = "<b>☁️</b><i>💧</i><i>💧</i><i>💧</i>";
+  el.appendChild(c);
+  setTimeout(() => c.remove(), 2100);
 }
