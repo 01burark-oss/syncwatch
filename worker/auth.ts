@@ -115,8 +115,9 @@ export class Accounts extends DurableObject {
   async episodeAired(show: { id: number; title: string; poster: string }, ep: { s: number; e: number; name: string; at: number }, users: string[], origin: string) {
     // Önce işaretle: bildirim yarıda kalsa bile aynı bölüm iki kez bildirilmesin.
     await this.prof.airMark(show.id, `${ep.s}x${ep.e}@${ep.at}`);
-    for (const u of users) await this.prof.contAired(u, show, ep.s, ep.e, ep.name);
-    await this.soc.episodeNotify(users, {
+    const tell: string[] = [];
+    for (const u of users) if (await this.prof.contAired(u, show, ep.s, ep.e, ep.name)) tell.push(u);
+    await this.soc.episodeNotify(tell, {
       title: `${show.title}: yeni bölüm çıktı`,
       body: `${ep.s}. sezon ${ep.e}. bölüm` + (ep.name ? ` · ${ep.name}` : ""),
       url: `/?dizi=${show.id}`, tag: "bolum-" + show.id, kind: "episode",

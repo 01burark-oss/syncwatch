@@ -235,16 +235,19 @@ export class Profiles {
   }
   // Yeni bölüm çıktı: "İzlemeye devam et"te bekleyen kayıt yoksa o bölüm eklenir,
   // aynı bölümü bekleyen kayıt varsa yayın günü kalkar.
-  async contAired(id: string, show: { id: number; title: string; poster: string }, s: number, e: number, name: string) {
+  // false: bu bölümü zaten izliyor (ya da geçmiş), bildirim gereksiz.
+  async contAired(id: string, show: { id: number; title: string; poster: string }, s: number, e: number, name: string): Promise<boolean> {
     const all = await this.contGet(id);
     const old = all.find((x) => x.type === "tv" && x.id === show.id);
     if (old) {
-      if (!old.up) return; // yarım bir bölüm var, ona dokunma
+      if (old.season === s && (old.episode! > e || (old.episode === e && !old.up))) return false;
+      if (!old.up) return true; // yarım bir bölüm var, ona dokunma
       if (old.air && old.season === s && old.episode === e) { delete old.air; await this.st.put("cont:" + id, all); }
-      return;
+      return true;
     }
     const ref = { id: show.id, type: "tv", year: null, poster: show.poster, rating: 0, title: show.title };
     await this.contPut(id, ref, { season: s, episode: e, epName: name, pos: 0, dur: 0, up: true });
+    return true;
   }
 
   async isFriend(id: string, other: string): Promise<boolean> {
