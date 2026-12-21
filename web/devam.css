@@ -50,3 +50,11 @@
 .cwCardActs { display: flex; gap: 8px; }
 .cwCardActs .small { padding: 8px 14px; font-size: 13px; }
 .cwCardActs .ghost { background: var(--surface-2); }
+.filmContActs { display: flex; align-items: center; gap: 8px; flex: none; }
+.filmContGo { display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; }
+.filmContGo svg { width: 14px; height: 14px; fill: currentColor; stroke: none; }
+@media (max-width: 520px) {
+  .filmCont { flex-wrap: wrap; }
+  .filmContActs { width: 100%; }
+  .filmContGo { flex: 1; justify-content: center; }
+}

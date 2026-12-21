@@ -416,7 +416,7 @@ async function autoSync(quiet) {
   if (!source) { if (quiet) return; toast(typeof linkMode !== "undefined" && linkMode ? "Otomatik eşitleme linkten izlerken çalışmaz, ±0,5 ile ayarlayabilirsin" : "Önce video dosyasını seç"); return; }
   syncBusy = true;
   renderSubMenu();
-  const cuesAtStart = subCues;
+  const cuesAtStart = subKey(); // odadan aynı altyazı geri gelince dizi değişir, içerik değişmez
   try {
     let wins = null;
     syncWhy = "";
@@ -426,27 +426,38 @@ async function autoSync(quiet) {
       console.warn("hızlı ses okuma olmadı, gerçek zamanlı dinlenecek", err);
       syncDiag(String(err && err.message || err).slice(0, 80));
     }
-    if (!wins || !wins.length) syncDiag("yavaş yola dönüldü" + (wins ? " (parça yok)" : ""));
-    if (subCues !== cuesAtStart) return; // bu arada altyazı değişti
+    if (!wins || !wins.length) { const why = syncWhy; syncDiag("yavaş yola dönüldü"); syncWhy = why || "bilinmiyor"; }
+    if (subKey() !== cuesAtStart) return; // bu arada altyazı değişti
     let r;
     if (wins && wins.length) {
       syncStatus(quiet ? "Altyazı arkada zamanlanıyor…" : "Yapay zekâ konuşmayı çözümlüyor…");
       const spansList = await whisperAll(wins);
-      if (subCues !== cuesAtStart) return;
+      if (subKey() !== cuesAtStart) return;
       r = solveSync(wins, spansList);
     } else {
-      const start = pickWindow();
-      syncStatus(quiet ? "Altyazı arkada zamanlanıyor…" : "Ses dinleniyor… (izlemeye devam edebilirsin)");
+      // Yavaş yol: iki yeri aynı anda gerçek zamanlı dinle; iki ölçüm birbirini tutmalı.
       const why = syncWhy ? ` · hızlı okuma olmadı: ${syncWhy}` : "";
-      const { wav, t0 } = await captureAudio(source, start, SYNC_WINDOW, (s) => syncStatus(`Ses dinleniyor… ${Math.round(s)}/${SYNC_WINDOW} sn${why}`));
+      syncStatus(quiet ? "Altyazı arkada zamanlanıyor…" : `Ses dinleniyor…${why}`);
+      const dur = video.duration || 0;
+      const isFile = typeof source.url !== "string";
+      const lo = isFile ? 0 : Math.max(0, Math.min(video.currentTime, dur - 300));
+      const hi = isFile ? dur : Math.min(dur, lo + 600);
+      let starts = pickWindows(2, lo, hi, SYNC_WINDOW);
+      if (!starts.length) starts = [pickWindow()];
+      const prog = starts.map(() => 0);
+      const caps = await Promise.allSettled(starts.map((st, i) => captureAudio(source, st, SYNC_WINDOW, (sec) => {
+        prog[i] = sec;
+        if (!quiet) syncStatus(`Ses dinleniyor… ${Math.round(Math.min(...prog))}/${SYNC_WINDOW} sn${why}`);
+      })));
+      const slowWins = caps.filter((c) => c.status === "fulfilled").map((c) => ({ wav: c.value.wav, t0: c.value.t0, dur: SYNC_WINDOW }));
+      if (!slowWins.length) throw caps[0].reason || new Error("Ses alınamadı");
+      if (subKey() !== cuesAtStart) return;
       syncStatus("Yapay zekâ konuşmayı çözümlüyor…");
-      const [spans] = await whisperAll([{ wav, t0, dur: SYNC_WINDOW }]);
-      const a = spans && alignOffset(spans, t0, t0 + SYNC_WINDOW, subCues);
-      if (!a) throw new Error("Bu kısımda yeterli konuşma bulunamadı, başka bir sahnede tekrar dene");
-      if (a.confidence < 1.25) throw new Error("Emin olamadım. Konuşmalı bir sahnede tekrar dene ya da ±0,5 ile ayarla");
-      r = { scale: 1, offset: a.offset };
+      const spansList = await whisperAll(slowWins);
+      if (subKey() !== cuesAtStart) return;
+      r = solveSync(slowWins, spansList);
     }
-    if (subCues !== cuesAtStart) return;
+    if (subKey() !== cuesAtStart) return;
     if (r.scale !== 1) {
       // Kare hızı farkı: satırlar ölçeklenip odaya yeniden paylaşılır.
       const scaled = subCues.map((c) => ({ start: round2(c.start * r.scale), end: round2(c.end * r.scale), text: c.text }));
@@ -466,6 +477,8 @@ async function autoSync(quiet) {
     renderSubMenu();
   }
 }
+
+function subKey() { const a = subCues[0], z = subCues[subCues.length - 1]; return a ? `${subName}|${subCues.length}|${a.start}|${z.end}` : ""; }
 
 // Ses parçalarını yapay zekâya gönder (en fazla 3'ü aynı anda). Olmayan parça null.
 async function whisperAll(wins) {
@@ -564,7 +577,7 @@ async function fastWindows(source, quiet) {
       }
     }
     const starts = pickWindows(isFile ? 4 : 3, lo, hi, FAST_WIN);
-    const wins = [];
+    const wins = [], gotList = [];
     for (const [k, start] of starts.entries()) {
       if (!quiet) syncStatus(`Ses okunuyor… ${k + 1}/${starts.length}`);
       const chunks = [];
@@ -579,9 +592,12 @@ async function fastWindows(source, quiet) {
         chunks.push(mono);
         got += mono.length / rate;
       }
-      if (t0 !== null && got >= FAST_WIN * 0.6) wins.push({ wav: toWav16k(chunks, rate), t0, dur: got });
+      gotList.push(Math.round(got));
+      if (t0 !== null && got >= 15) wins.push({ wav: toWav16k(chunks, rate), t0, dur: got });
     }
-    if (!wins.length) syncDiag(starts.length ? "ses parçası okunamadı" : "altyazının yoğun olduğu yer bulunamadı");
+    if (!wins.length) syncDiag(starts.length
+      ? `ses parçası okunamadı (${isFile ? "dosya" : "akış"}, ${track.codec}, okunan sn: ${gotList.join("/")}, aralık ${Math.round(lo)}-${Math.round(hi)})`
+      : `altyazının yoğun olduğu yer yok (${isFile ? "dosya" : "akış"}, aralık ${Math.round(lo)}-${Math.round(hi)}, ${subCues.length} satır)`);
     return wins;
   } finally {
     try { input.dispose(); } catch {}
@@ -590,7 +606,7 @@ async function fastWindows(source, quiet) {
 
 // [lo, hi] aralığını n parçaya böl, her birinde altyazının en yoğun olduğu yeri seç.
 function pickWindows(n, lo, hi, len) {
-  const out = [];
+  const out = [], weak = [];
   const cov = (a) => {
     let s = 0;
     for (const c of subCues) {
@@ -607,8 +623,11 @@ function pickWindows(n, lo, hi, len) {
     let best = a0, bc = -1;
     for (let a = a0; a <= a1; a += 10) { const c = cov(a); if (c > bc) { bc = c; best = a; } }
     if (bc >= 0.25) out.push(best);
+    else if (bc > 0) weak.push([bc, best]);
   }
-  return out;
+  // Hiçbir yerde yoğun konuşma yoksa en iyi birkaç yerle yine dene.
+  if (out.length < 2) for (const [, a] of weak.sort((x, y) => y[0] - x[0]).slice(0, n - out.length)) out.push(a);
+  return out.sort((x, y) => x - y);
 }
 
 // Altyazının yoğun olduğu, şu anki konuma yakın bir 45 sn'lik bölüm seç.
