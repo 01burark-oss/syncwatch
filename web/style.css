@@ -176,6 +176,12 @@ body:not(.immersive) .videoWrap:not(.empty) { background: #141414; box-shadow: i
 .fileBar > button, .fileBar > a, .fileBar > label, .fileBar .syncState { flex: none; white-space: nowrap; }
 .fileBar .fileName { flex: 0 1 auto; min-width: 0; }
 .fileBar label { flex: none; }
+/* Dar telefonda film adı ve "Yalnız izliyorsun" kısalır (…), çubuk ekrandan taşıp
+   sayfayı yana kaydırmasın (tam ekranda görüntünün kaymasına da bu yol açıyordu). */
+.fileBar > .nowTm { flex: 0 1 auto; min-width: 0; }
+.fileBar > .nowTm > span:last-child { min-width: 0; }
+.fileBar .syncState { flex: 0 3 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.app { overflow-x: clip; }
 .fileName { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40ch; }
 .syncState { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 .syncState::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }

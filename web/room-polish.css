@@ -229,3 +229,24 @@ body.immersive .dockOpen .cRow { gap: 0; }
   html:not(.tv) .subMenu { bottom: calc(var(--ctrlH, 64px) + 4px); max-height: calc(100% - var(--ctrlH, 64px) - 20px); }
 }
 html:not(.tv) body.immersive .subMenu { bottom: calc(var(--ctrlH, 64px) + 4px); max-height: calc(100% - var(--ctrlH, 64px) - 20px); }
+
+/* Yükleniyor halkası, kontroller açıkken büyük oynat düğmesinin etrafında döner
+   (önceden düğmenin altına, üst üste biniyordu). Kontroller gizliyken ortada durur. */
+html:not(.tv) .videoWrap:not(.cHidden) .vLoad { bottom: var(--ctrlH, 76px); }
+html:not(.tv) .videoWrap:not(.cHidden) .vLoad > i {
+  width: 92px; height: 92px; background: none; box-shadow: none;
+  border-color: rgba(255,255,255,.14); border-top-color: var(--accent);
+}
+@media (max-width: 820px) {
+  html:not(.tv) body:not(.immersive) .videoWrap:not(.cHidden) .vLoad > i { width: 72px; height: 72px; }
+}
+
+/* Tam ekranda yandan açılan sohbetin kapatma düğmesi (yalnızca orada görünür). */
+.chatClose { display: none; }
+body.immersive .chatHead { display: flex; align-items: center; justify-content: space-between; }
+body.immersive .chatClose {
+  display: grid; place-items: center; width: 40px; height: 40px; margin: -8px -6px -8px 0;
+  border: 0; border-radius: 50%; background: var(--surface-2); color: var(--text); cursor: pointer;
+}
+body.immersive .chatClose svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+body.immersive .chatClose:active { transform: scale(.92); }

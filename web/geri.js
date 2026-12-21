@@ -83,6 +83,8 @@
     if (typeof pseudoFs !== "undefined" && pseudoFs && typeof updateImmersive === "function") {
       pseudoFs = false; updateImmersive(); return true;
     }
+    // Yan çevrilince (ya da kendiliğinden çevrilince) açılan tam ekran: Geri ondan çıkar.
+    if (document.body.classList.contains("immersive") && $id("fsBtn")) { $id("fsBtn").click(); return true; }
     const app = $id("app");
     if (app && !app.hidden) {
       const wrap = $id("videoWrap");
