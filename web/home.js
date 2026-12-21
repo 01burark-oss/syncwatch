@@ -226,34 +226,42 @@ function showTab(tab) {
   if (tab === "settings" && typeof drawSettings === "function") drawSettings();
 }
 
-// Arama sayfası boşken: kategoriler (Film / Dizi) ve çok izlenenlerden bir ızgara.
+// Arama sayfası boşken: Filmler / Diziler seçimi, düzenli kategori listesi ve
+// seçilen türde bu hafta çok izlenenler. Seçim hem listeyi hem afişleri değiştirir.
 let exType = "movie";
+let exSeq = 0;
+function genreList2(list, type, onPick) {
+  const box = catEl("div", "genreList");
+  for (const g of list) {
+    const b = catEl("button", "genreItem");
+    b.type = "button";
+    b.append(catEl("span", "", g.name), catEl("i", "", "›"));
+    b.addEventListener("click", () => onPick({ disc: { type, genre: g.id, lang: g.lang, sort: "pop" }, title: g.name }));
+    box.appendChild(b);
+  }
+  return box;
+}
 async function fillSearchIdle() {
+  const my = ++exSeq;
+  const type = exType;
   const box = $("exIdle");
   box.textContent = "";
-  const cats = catEl("section", "exCats");
-  const head = catEl("div", "exCatsHead");
-  head.appendChild(catEl("p", "menuHead", "Kategoriler"));
-  const tabs = catEl("div", "catTabs");
+  const tabs = catEl("div", "catTabs exTypeTabs");
   for (const [t, label] of [["movie", "Filmler"], ["tv", "Diziler"]]) {
-    const b = catEl("button", "catTab" + (exType === t ? " on" : ""), label);
+    const b = catEl("button", "catTab" + (type === t ? " on" : ""), label);
     b.type = "button";
     b.addEventListener("click", () => { if (exType !== t) { exType = t; fillSearchIdle(); } });
     tabs.appendChild(b);
   }
-  head.appendChild(tabs);
-  cats.appendChild(head);
-  box.appendChild(cats);
-  const trend = catEl("div");
-  box.appendChild(trend);
-  const [g, d] = await Promise.all([getGenres(), catApi("/api/tmdb/home")]);
-  const list = [...(g[exType] || [])];
-  cats.appendChild(genreChips(list, exType, openSearchGenre));
-  // Anime ayrı bir düğme: Japon yapımı animasyon.
-  const anime = catEl("button", "genreChip", "Anime");
-  anime.type = "button";
-  anime.addEventListener("click", () => openSearchGenre({ disc: { type: exType, genre: 16, lang: "ja", sort: "pop" }, title: "Anime" }));
-  cats.lastChild.appendChild(anime);
+  const cats = catEl("section", "exCats");
+  cats.appendChild(catEl("p", "menuHead", "Kategoriler"));
+  const trend = catEl("section", "exTrend");
+  box.append(tabs, cats, trend);
+  const [g, d] = await Promise.all([getGenres(), catApi("/api/tmdb/home?type=" + type)]);
+  if (my !== exSeq) return;
+  // Anime ayrı bir kategori: Japon yapımı animasyon.
+  const list = [...(g[type] || []), { id: 16, name: "Anime", lang: "ja" }];
+  cats.appendChild(genreList2(list, type, openSearchGenre));
   const row = d.rows && d.rows[0];
   if (!row) return;
   trend.appendChild(catEl("p", "menuHead", row.title));
