@@ -31,7 +31,28 @@ export type TmItem = TmRef & { title: string; overview?: string };
 export type ProfItem = TmRef & { title: string; liked?: number; seen?: number; t: number };
 // Yarım kalan film ya da dizi. Dizide yapım başına tek kayıt tutulur: en son izlenen bölüm.
 // up: bölüm bitti, sıradaki bölüm henüz başlamadı (pos 0).
-export type ContItem = TmRef & { title: string; season?: number; episode?: number; epName?: string; pos: number; dur: number; up?: boolean; t: number };
+// src: en son hangi kaynaktan izlendiği ("Devam et" düğmesi aynı kaynağı açar).
+export type ContSrc = { k: "torrent"; url: string; file?: string } | { k: "link"; url: string } | { k: "file"; name: string; size: number };
+export type ContItem = TmRef & { title: string; season?: number; episode?: number; epName?: string; pos: number; dur: number; up?: boolean; src?: ContSrc; t: number };
+
+function cleanSrc(v: any): ContSrc | undefined {
+  const str = (x: unknown, max: number) => (typeof x === "string" && x.trim() && x.length <= max ? x.trim() : "");
+  if (v?.k === "torrent") {
+    const url = str(v.url, 4000);
+    if (!/^magnet:\?/i.test(url) && !/^https?:\/\/\S+\.torrent(\?\S*)?$/i.test(url)) return undefined;
+    const file = str(v.file, 300);
+    return file ? { k: "torrent", url, file } : { k: "torrent", url };
+  }
+  if (v?.k === "link") {
+    const url = str(v.url, 2000);
+    return /^https?:\/\/\S+$/i.test(url) ? { k: "link", url } : undefined;
+  }
+  if (v?.k === "file") {
+    const name = str(v.name, 300), size = Number(v.size);
+    return name && Number.isSafeInteger(size) && size > 0 ? { k: "file", name, size } : undefined;
+  }
+  return undefined;
+}
 const MAX_CONT = 30;
 
 export type TmEnv = { TMDB_API_KEY?: string; TMDB_BASE?: string; TORRENTIO_BASE?: string };
@@ -592,6 +613,8 @@ async function continueApi(req: Request, env: TmEnv, acc: ProfileStore, me: stri
   }
   const entry: Omit<ContItem, keyof TmRef | "title" | "t"> = { pos: Math.floor(pos), dur: Math.floor(dur) };
   if (season != null && episode != null) { entry.season = season; entry.episode = episode; }
+  const src = cleanSrc(b.src);
+  if (src) entry.src = src;
   const items = await acc.contPut(me, b.item, entry);
   return items ? json({ ok: true, items }) : json({ error: "Film bilgisi eksik" }, 400);
 }
