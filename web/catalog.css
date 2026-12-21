@@ -229,6 +229,12 @@
 .ftChip.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
 .ftList { display: grid; gap: 6px; }
 .ftOpt { display: flex; gap: 6px; align-items: stretch; }
+.ftSource { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: var(--surface-2); border-radius: 14px; }
+.ftActs { flex: none; display: flex; align-items: center; gap: 6px; }
+.ftAct { min-height: 36px; padding: 0 11px; border-radius: 99px; background: var(--bg); color: var(--text); font-size: 12px; font-weight: 600; white-space: nowrap; transition: filter .15s ease, transform .08s ease; }
+.ftAct:hover { filter: brightness(1.18); }
+.ftAct:active { transform: scale(.96); }
+.ftActWatch { background: var(--accent); color: var(--accent-ink); }
 .ftPick {
   flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px;
   padding: 10px 12px; text-align: left; color: var(--text); text-decoration: none;
@@ -250,7 +256,6 @@
 .ftNote { margin: 0; font-size: 11px; line-height: 1.5; color: var(--muted); }
 .ftMsg { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 .ftMsg .ghost { background: var(--surface-2); color: var(--text); }
-
 /* ---------- Ana sayfa: içerik türü ve kategoriler (home.js) ---------- */
 .kindRow, .genreRow { display: flex; gap: 8px; overflow-x: auto; margin: 0 -20px; padding: 2px 20px 4px; scrollbar-width: none; }
 .kindRow::-webkit-scrollbar, .genreRow::-webkit-scrollbar { display: none; }
@@ -355,4 +360,9 @@ html.calm .skel { animation: none; }
 }
 @media (min-width: 900px) {
   .exHead { font-size: 20px; }
+}
+@media (max-width: 380px) {
+  .ftSource { gap: 8px; padding: 10px; }
+  .ftActs { gap: 4px; }
+  .ftAct { padding: 0 9px; }
 }
