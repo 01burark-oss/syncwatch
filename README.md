@@ -58,7 +58,9 @@ Not: R2 açmak istemezsen `wrangler.jsonc` içindeki `r2_buckets` bölümünü s
 
 ## Dosya formatı
 
-Tarayıcılar MKV / HEVC / gömülü altyazıların çoğunu oynatmaz. En sorunsuz format MP4 (H.264 + AAC). Bir kez dönüştürmek yeterli:
+Tarayıcının kendi oynatıcısı açamadığı videoları (HEVC/H.265 görüntüsü, AVI, MPEG-TS/M2TS, MPG/VOB, FLV, DivX/Xvid, MPEG-2, VC-1/WMV kodekli MKV ...) uygulama yedek oynatıcıyla açar (`web/yedek.js`, libmedia: varsa donanım çözücüsü, yoksa FFmpeg çözücülerinin WASM derlemesi). Senkron, altyazı ve kontroller aynı çalışır. Yazılımla çözme işlemciyi yorar: eski telefonlarda 4K HEVC takılabilir. WMV/ASF ve RealMedia kapsayıcıları desteklenmez. Videoya doğrudan link verildiğinde yedek, sunucu CORS izni veriyorsa çalışır.
+
+Takılmadan izlemek için en sorunsuz format yine MP4 (H.264 + AAC). Dönüştürmek istersen:
 
 ```sh
 ffmpeg -i bolum.mkv -c:v libx264 -preset veryfast -crf 22 -c:a aac -b:a 160k -movflags +faststart bolum.mp4
