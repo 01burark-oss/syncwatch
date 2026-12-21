@@ -1,0 +1,46 @@
+/* Ekran boyuna göre yerleşim (en son yüklenir).
+   Telefon (dik) ve tablet (dik): alttaki yüzen çubuk.
+   Bilgisayar, yatay tablet ve yan çevrilmiş telefon: aynı çubuk solda dikey durur;
+   böylece geniş ekranda içerik alttan kapanmaz, yatay telefonda ekranın dörtte biri gitmez.
+   TV kendi sol şeridini kullanır (tv.css), bu dosya ona dokunmaz. */
+
+@media (min-width: 1000px), (orientation: landscape) and (max-height: 560px) {
+  html:not(.tv) {
+    --navRailW: 96px;
+    --navRailGap: 16px;
+  }
+  html:not(.tv) .join.tabs {
+    padding: 0 0 calc(32px + env(safe-area-inset-bottom)) calc(var(--navRailW) + var(--navRailGap) + env(safe-area-inset-left));
+  }
+  html:not(.tv) .join.tabs .homeNav {
+    left: calc(var(--navRailGap) + env(safe-area-inset-left)); right: auto; top: 50%; bottom: auto;
+    transform: translateY(-50%);
+    flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    width: var(--navRailW); padding: 10px 8px;
+  }
+  html:not(.tv) .navBtn { width: 100%; flex: none; padding: 10px 0 8px; font-size: 11px; }
+  /* Ortadaki "Beraber izle": dikey çubukta taşmaz, en üstte yeşil yuvarlak olarak durur. */
+  html:not(.tv) .navMain { order: -1; width: 100%; margin: 0 0 6px; padding: 4px 0 8px; font-size: 11px; }
+  html:not(.tv) .navPlay { width: 56px; height: 56px; margin: 0; box-shadow: 0 8px 24px rgba(79, 207, 127, .35); }
+  html:not(.tv) .navPlay svg { width: 26px; height: 26px; }
+  html:not(.tv) .navMain:hover .navPlay { transform: scale(1.04); }
+  html:not(.tv) .navDot { right: 22px; }
+  /* Alt çubuk yokken güncelleme kartı en altta durur. */
+  html:not(.tv) body:has(.join.tabs:not([hidden])) .updCard { bottom: calc(18px + env(safe-area-inset-bottom)); }
+}
+
+/* Yan çevrilmiş telefon: kısa ekran, çubuk ve kart daha sıkı. */
+@media (orientation: landscape) and (max-height: 560px) {
+  html:not(.tv) { --navRailW: 76px; --navRailGap: 10px; }
+  html:not(.tv) .join.tabs .homeNav { padding: 6px; gap: 0; border-radius: 28px; }
+  html:not(.tv) .navBtn { padding: 6px 0 5px; gap: 2px; font-size: 10px; }
+  html:not(.tv) .navBtn > svg { width: 20px; height: 20px; }
+  html:not(.tv) .navMain { margin: 0 0 2px; padding: 2px 0 4px; font-size: 10px; }
+  html:not(.tv) .navPlay { width: 44px; height: 44px; }
+  html:not(.tv) .navPlay svg { width: 20px; height: 20px; }
+  html:not(.tv) .navDot { top: 4px; right: 16px; }
+  html:not(.tv) .page { padding-top: calc(14px + env(safe-area-inset-top)); padding-right: calc(20px + env(safe-area-inset-right)); }
+  html:not(.tv) .join.tabs .joinCard { padding-top: 4vh; }
+  .updCard { padding: 10px 12px 10px 16px; }
+  .updMsg { display: none; }
+}
