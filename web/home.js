@@ -211,6 +211,7 @@ async function loadHome(force) {
   const my = ++homeSeq;
   const kind = homeKind;
   drawKindBar();
+  if (typeof heroLoad === "function") heroLoad(kind);
   const box = $("homeRows");
   const withRecs = kind === "all" || kind === "movie" || kind === "tv";
   // Sekmeler arası geçişte sayfa boşalıp titremesin: daha önce açılmış tür bellekten

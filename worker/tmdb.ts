@@ -5,6 +5,7 @@
 //  /api/tmdb/art?type=movie|tv&id=    -> açılış ekranı için arka plan ve başlık logosu
 //  /api/tmdb/home[?type=movie|tv|doc|anim|anime] -> ana sayfa sıraları
 //  /api/tmdb/genres                  -> film ve dizi kategorileri (sabit liste)
+//  /api/tmdb/hero[?type=...]         -> ana sayfanın üstündeki büyük tanıtım alanı
 //  /api/tmdb/discover?type=&genre=&sort=pop|top|new&page=[&lang=ja] -> bir kategorideki yapımlar
 //  /api/tmdb/recs[?with=ad1,ad2]      -> beğenilenlere göre öneriler (odadakilerle ortak)
 //  /api/tmdb/torrents?type=&id=[&s=&e=] -> Torrentio'dan torrent seçenekleri
@@ -874,6 +875,53 @@ async function homeRows(env: TmEnv, kind: Kind) {
   }).filter((r) => r.items.length >= 4);
 }
 
+// ---------- Ana sayfanın üstündeki büyük tanıtım alanı ----------
+// Türün ilk sırasından (çok izlenenler / popüler) geniş görseli olan birkaç yapım:
+// arka plan görseli, varsa Türkçe ya da İngilizce yazı logosu, türler, kısa özet.
+const HERO_MAX = 6;
+async function heroItems(env: TmEnv, kind: Kind) {
+  const r = HOME_ROWS[kind][0];
+  const type = r.disc ? r.disc.type : r.type;
+  const list = await (r.disc
+    ? tm(env, "/discover/" + r.disc.type, discoverParams(r.disc), 6 * 3600)
+    : tm(env, r.path!, { language: LANG, ...(r.params || {}) }, 6 * 3600));
+  const picks: { t: TmType; id: number }[] = [];
+  for (const x of list?.results || []) {
+    const t = (type || x?.media_type) as TmType;
+    if ((t !== "movie" && t !== "tv") || !posterOk(x?.backdrop_path) || !posterOk(x?.poster_path)) continue;
+    if (x?.adult) continue;
+    picks.push({ t, id: Number(x.id) });
+    if (picks.length >= HERO_MAX + 2) break;
+  }
+  const full = await Promise.all(picks.map((p) =>
+    tm(env, `/${p.t}/${p.id}`, { language: LANG, append_to_response: "images", include_image_language: "tr,en,null" }, 24 * 3600)
+      .then((d) => ({ p, d })).catch(() => null)));
+  const out = [];
+  for (const f of full) {
+    if (!f) continue;
+    const { p, d } = f;
+    const item = norm(d, p.t);
+    const backdrop = posterOk(d?.backdrop_path);
+    if (!item || !item.poster || !backdrop) continue;
+    if (!item.overview) continue; // Türkçe özeti olmayan tanıtımda boş görünür
+    const logos = Array.isArray(d?.images?.logos) ? d.images.logos : [];
+    const logo = logos.find((l: any) => l?.iso_639_1 === "tr") || logos.find((l: any) => l?.iso_639_1 === "en");
+    const ratio = Number(logo?.aspect_ratio) || 0;
+    out.push({
+      ...item,
+      overview: item.overview.slice(0, 400),
+      backdrop,
+      logo: logo && ratio >= 1 && ratio <= 12 ? posterOk(logo.file_path) : "",
+      tagline: String(d.tagline || "").slice(0, 140),
+      genres: (d.genres || []).map((g: any) => String(g?.name || "")).filter(Boolean).slice(0, 3),
+      runtime: Number(p.t === "movie" ? d.runtime : d.episode_run_time?.[0]) || 0,
+      seasons: p.t === "tv" ? Number(d.number_of_seasons) || 0 : 0,
+    });
+    if (out.length >= HERO_MAX) break;
+  }
+  return out;
+}
+
 // ---------- HTTP ----------
 export async function catalogApi(req: Request, url: URL, env: TmEnv, acc: ProfileStore, me: string): Promise<Response> {
   const p = url.pathname;
@@ -958,6 +1006,11 @@ export async function catalogApi(req: Request, url: URL, env: TmEnv, acc: Profil
       const t = q.get("type") as Kind;
       const kind: Kind = KINDS.includes(t) ? t : "all";
       return json({ rows: await homeRows(env, kind) }, 200, "private, max-age=900");
+    }
+    if (p === "/api/tmdb/hero") {
+      const t = q.get("type") as Kind;
+      const kind: Kind = KINDS.includes(t) ? t : "all";
+      return json({ items: await heroItems(env, kind) }, 200, "private, max-age=900");
     }
     if (p === "/api/tmdb/genres") return json(GENRES, 200, "private, max-age=86400");
     if (p === "/api/tmdb/discover") {
