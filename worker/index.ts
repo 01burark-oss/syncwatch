@@ -15,6 +15,7 @@
 import { subsApi } from "./subfind";
 import { aiRecs } from "./ai";
 import { introApi } from "./intro";
+import { aniskipApi } from "./aniskip";
 import { catalogApi, cleanTm, type ProfileStore, type TmRef } from "./tmdb";
 import { DurableObject } from "cloudflare:workers";
 import { Accounts, AuthUser, cleanPairCode, cleanRecoveryCode, cleanUsername, readToken, sessionCookie, sha256 } from "./auth";
@@ -157,6 +158,16 @@ export default {
       } catch (err) {
         console.error("subs", err);
         return json({ error: "Altyazı araması şu an yapılamadı" }, 500);
+      }
+    }
+
+    if (url.pathname === "/api/aniskip" && req.method === "GET") {
+      if (!env.FILES) return json({ error: "Depolama ayarlı değil" }, 503);
+      try {
+        return await aniskipApi(url, env.FILES);
+      } catch (err) {
+        console.error("aniskip", err);
+        return json({ found: false, error: "Şu an sorulamadı" }, 502);
       }
     }
 
