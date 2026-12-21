@@ -1,5 +1,5 @@
 // Ön sıradaki siz: oynatıcının sol alt köşesinde ikinizin küçük karakteri
-// oturur. Biri tepki (emoji) attığında karakterler o tepkiye göre hareket eder.
+// el ele durur (sağdaki aynalanır, uzanan kollar ortada buluşur). Biri tepki (emoji) attığında karakterler o tepkiye göre hareket eder.
 // Yeni bir mesaj yok: odadaki mevcut "react" mesajını kullanır.
 // Kullandıkları (app.js): $, members, myId, myName, avatarColor, AVATAR_COLORS, initials.
 // Çağrılır: app.js renderPeople() -> sitRender(), player.js onReact() -> sitReact(m).
@@ -60,9 +60,10 @@ function sitSprite(name) {
   if (style === 1) { box(5, 8, 18, 20, hr); box(6, 21, 17, 21, hr); }
   // Kollar, gövde
   box(5, 16, 18, 23, "T");
-  box(4, 17, 4, 22, "T"); box(19, 17, 19, 22, "T");
-  box(4, 23, 5, 23, sk); box(18, 23, 19, 23, sk);           // eller
-  box(16, 16, 18, 23, "t"); box(19, 17, 19, 22, "t");          // gölge tarafı
+  box(4, 17, 4, 22, "T"); box(19, 17, 19, 19, "T");
+  box(4, 23, 5, 23, sk);                                        // sol el yanda
+  box(16, 16, 18, 23, "t"); box(19, 17, 19, 19, "t");          // gölge tarafı
+  box(19, 20, 21, 21, "t"); box(22, 20, 22, 21, sk);           // sağ kol öbürünün eline uzanır
   box(10, 16, 13, 16, sk); put(11, 17, sk); put(12, 17, sk);   // yaka
   // Bacaklar (oturuyor: dizler öne), ayakkabılar
   box(6, 24, 17, 26, SIT_PANTS[0]); box(11, 25, 12, 26, SIT_PANTS[1]); box(15, 24, 17, 26, SIT_PANTS[1]);

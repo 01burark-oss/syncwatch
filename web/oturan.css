@@ -5,7 +5,7 @@
   position: absolute; z-index: 3; pointer-events: none;
   left: max(12px, env(safe-area-inset-left));
   bottom: calc(var(--ctrlH, 76px) + 16px);
-  display: none; align-items: flex-end; gap: 4px;
+  display: none; align-items: flex-end; gap: 0;
   transition: bottom .25s ease, opacity .25s ease;
 }
 .sitBox.on { display: flex; }
@@ -14,6 +14,10 @@
 body.immersive .videoWrap.cHidden .sitBox { bottom: max(10px, env(safe-area-inset-bottom)); }
 
 .sitAv { position: relative; width: var(--sitW); flex: none; transform-origin: 50% 100%; }
+/* El ele: ikisi de uzanan kolu resmin sağında çizilir; sağdaki aynalanır ve
+   biraz yaklaşır, eller ortada buluşur. Hareketler küçük tutulur ki eller ayrılmasın. */
+.sitAv.self svg, .sitAv.self .sitImg { transform: scaleX(-1); }
+.sitBox.duo .sitAv + .sitAv { margin-left: calc(var(--sitW) * -.16); }
 .sitAv svg, .sitAv .sitImg {
   display: block; width: 100%; height: auto; overflow: visible;
   image-rendering: pixelated; filter: drop-shadow(0 3px 5px rgba(0,0,0,.55));
@@ -59,15 +63,15 @@ body.immersive .videoWrap.cHidden .sitBox { bottom: max(10px, env(safe-area-inse
 .sitBox.duo.lean .sitAv.self { animation: sitLeanL 2.2s ease; }
 
 @keyframes sitLaugh { 0%,100% { transform: translateY(0) rotate(0); } 50% { transform: translateY(-3px) rotate(-4deg); } }
-@keyframes sitJump { 0% { transform: translateY(0) scale(1); } 15% { transform: translateY(2px) scale(1.08, .9); } 45% { transform: translateY(-16px) scale(.95, 1.08); } 80% { transform: translateY(0) scale(1.05, .95); } 100% { transform: none; } }
+@keyframes sitJump { 0% { transform: translateY(0) scale(1); } 15% { transform: translateY(1px) scale(1.06, .94); } 45% { transform: translateY(-5px) scale(.97, 1.05); } 80% { transform: translateY(0) scale(1.03, .97); } 100% { transform: none; } }
 @keyframes sitDroop { 0% { transform: none; } 25%,80% { transform: translateY(3px) scale(1.04, .9); } 100% { transform: none; } }
 @keyframes sitShake { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-2px); } 75% { transform: translateX(2px); } }
-@keyframes sitHop { 0%,100% { transform: translateY(0); } 40% { transform: translateY(-7px); } }
+@keyframes sitHop { 0%,100% { transform: translateY(0); } 40% { transform: translateY(-4px); } }
 @keyframes sitThrow { 0%,100% { transform: rotate(0); } 35% { transform: rotate(-10deg); } 60% { transform: rotate(6deg); } }
 @keyframes sitBeat { 0%,100% { transform: scale(1); } 40% { transform: scale(1.1); } }
-@keyframes sitLeanIn { 0%,100% { transform: none; } 25%,75% { transform: rotate(calc(var(--lean, 1) * 12deg)); } }
-@keyframes sitLeanR { 0%,100% { transform: none; } 20%,80% { transform: translateX(4px) rotate(12deg); } }
-@keyframes sitLeanL { 0%,100% { transform: none; } 20%,80% { transform: translateX(-4px) rotate(-12deg); } }
+@keyframes sitLeanIn { 0%,100% { transform: none; } 25%,75% { transform: rotate(calc(var(--lean, 1) * 6deg)); } }
+@keyframes sitLeanR { 0%,100% { transform: none; } 20%,80% { transform: translateX(2px) rotate(7deg); } }
+@keyframes sitLeanL { 0%,100% { transform: none; } 20%,80% { transform: translateX(-2px) rotate(-7deg); } }
 
 /* Başın üstündeki küçük emoji */
 .sitPop {
