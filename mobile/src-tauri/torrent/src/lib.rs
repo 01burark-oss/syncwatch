@@ -32,6 +32,30 @@ const VIDEO_EXT: &[&str] = &["mp4", "mkv", "webm", "mov", "m4v", "avi", "ts", "m
 const NAME_FILE: &str = ".syncwatch-ad";
 /// Magnet linkinde dosya listesi eşlerden gelir; kimse yoksa sonsuza dek beklemesin.
 const META_TIMEOUT: Duration = Duration::from_secs(150);
+/// DHT'nin bildiği düğümler (sonraki açılışta eş bulma hızlı başlasın).
+const DHT_FILE: &str = ".dht.json";
+/// Bir torrentte aynı anda bağlı kalınabilecek eş sayısı (kütüphanede 128).
+const PEER_LIMIT: usize = 200;
+
+/// Her torrente eklenen herkese açık izleyiciler. Yalnızca eş adresi verirler;
+/// linkin kendi izleyicileri de kullanılmaya devam eder.
+const PUBLIC_TRACKERS: &[&str] = &[
+    "udp://tracker.opentrackr.org:1337/announce",
+    "udp://open.demonii.com:1337/announce",
+    "udp://open.stealth.si:80/announce",
+    "udp://tracker.torrent.eu.org:451/announce",
+    "udp://exodus.desync.com:6969/announce",
+    "udp://explodie.org:6969/announce",
+    "udp://tracker.dler.org:6969/announce",
+    "udp://opentracker.io:6969/announce",
+    "udp://tracker.tiny-vps.com:6969/announce",
+    "udp://tracker.qu.ax:6969/announce",
+    "http://tracker.opentrackr.org:1337/announce",
+];
+
+fn public_trackers() -> std::collections::HashSet<url::Url> {
+    PUBLIC_TRACKERS.iter().filter_map(|t| url::Url::parse(t).ok()).collect()
+}
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct FileEntry {
@@ -252,16 +276,47 @@ impl Engine {
         self.session
             .get_or_try_init(|| async {
                 std::fs::create_dir_all(&self.dir)?;
-                let make = |ipv4_only: bool| SessionOptions {
-                    // DHT açık ama diske kaydedilmez (varsayılan klasör Android'de yok).
+                // Gerçek kullanımda (DHT açıkken) eş bulmayı hızlandıran ekler; testte
+                // (DHT kapalı, yerel kaynak) internete çıkılmasın.
+                let online = self.dht;
+                let make = |ipv4_only: bool, listen: bool| SessionOptions {
+                    // DHT açık; bildiği düğümler klasöre yazılır ki sonraki açılışta
+                    // eşler sıfırdan aranmadan hemen bulunsun.
                     dht: self.dht.then(|| librqbit::DhtSessionConfig {
                         bootstrap_addrs: None,
                         port: None,
-                        persistence: None,
+                        persistence: Some(librqbit::dht::DhtPersistenceConfig {
+                            dump_interval: None,
+                            config_filename: Some(self.dir.join(DHT_FILE)),
+                        }),
                     }),
                     persistence: None,
-                    // Gelen bağlantı dinlenmez; telefon yalnızca dışarı bağlanır.
-                    listen: None,
+                    // Gelen bağlantıları da kabul et (TCP + uTP). Böylece yalnızca bizim
+                    // ulaşabildiğimiz eşler değil, bize ulaşabilenler de veri gönderir;
+                    // uTP açılınca TCP'si kapalı eşlere de bağlanılır. Modem izin verirse
+                    // (UPnP) port dışarıya da açılır.
+                    listen: listen.then(|| librqbit::ListenerOptions {
+                        mode: librqbit::ListenerMode::TcpAndUtp,
+                        listen_addr: if ipv4_only {
+                            (std::net::Ipv4Addr::UNSPECIFIED, 0).into()
+                        } else {
+                            (std::net::Ipv6Addr::UNSPECIFIED, 0).into()
+                        },
+                        enable_upnp_port_forwarding: online,
+                        ipv4_only,
+                        ..Default::default()
+                    }),
+                    connect: Some(librqbit::ConnectionOptions {
+                        peer_opts: Some(librqbit::PeerConnectionOptions {
+                            // Cevap vermeyen eş yeri 10 sn tutmasın; sıradakine geçilsin.
+                            connect_timeout: Some(Duration::from_secs(4)),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }),
+                    peer_limit: Some(PEER_LIMIT),
+                    // Linkte az izleyici (tracker) olsa da eş bulunsun.
+                    trackers: if online { public_trackers() } else { Default::default() },
                     // Yerel ağ duyurusu (multicast) Android'de ayrı izin ister.
                     disable_local_service_discovery: true,
                     client_name_and_version: Some("SyncWatch 1.0".to_string()),
@@ -269,10 +324,15 @@ impl Engine {
                     ..Default::default()
                 };
                 // IPv6'sız cihazlarda çift yığınlı soket açılamaz; IPv4 ile yeniden dene.
-                match Session::new_with_opts(self.dir.clone(), make(false)).await {
-                    Ok(s) => Ok(s),
-                    Err(_) => Session::new_with_opts(self.dir.clone(), make(true)).await,
+                // Dinleme hiç açılamazsa eskisi gibi yalnızca dışarı bağlan.
+                let mut last = None;
+                for (v4, listen) in [(false, true), (true, true), (true, false)] {
+                    match Session::new_with_opts(self.dir.clone(), make(v4, listen)).await {
+                        Ok(s) => return Ok(s),
+                        Err(e) => last = Some(e),
+                    }
                 }
+                Err(last.unwrap())
             })
             .await
             .cloned()
@@ -697,7 +757,7 @@ impl Engine {
         let Ok(rd) = std::fs::read_dir(&self.dir) else { return };
         for e in rd.flatten() {
             let p = e.path();
-            if keep.is_some_and(|k| k == p) {
+            if keep.is_some_and(|k| k == p) || e.file_name() == DHT_FILE {
                 continue;
             }
             if p.is_dir() {
