@@ -1162,3 +1162,16 @@ body.immersive #camLayer.posL { left: max(12px, env(safe-area-inset-left)); }
 .yedekKatman { position: absolute; pointer-events: none; overflow: hidden; }
 .yedekKatman canvas { display: block; }
 .videoWrap.empty .yedekKatman { display: none; }
+
+/* ---------- Telefonda klavye açıkken (app.js chatKeyboard) ----------
+   Oda klavyenin üstündeki alana sığar: üst çubuk, film adı ve indirme kartları gizlenir,
+   video küçülür; sohbet ve yazı kutusu klavyenin hemen üstünde kalır. */
+@media (max-width: 820px) {
+  html:has(body.kbOpen:not(.immersive)), body.kbOpen:not(.immersive) { height: var(--kbH, 100%); overflow: hidden; }
+  body.kbOpen:not(.immersive) .app { height: var(--kbH, 100%); }
+  body.kbOpen:not(.immersive) .bar,
+  body.kbOpen:not(.immersive) .playerCol > :not(.videoWrap),
+  body.kbOpen:not(.immersive) .videoWrap.empty { display: none !important; }
+  body.kbOpen:not(.immersive) .videoWrap { max-height: calc(var(--kbH, 100dvh) * .45); }
+  body.kbOpen:not(.immersive) .stage { gap: 0; }
+}
