@@ -415,6 +415,7 @@ async function catalogMatch(name) {
   if ($("cTitle").textContent) $("cTitle").textContent = label;
   b.hidden = false;
   if (typeof cwMatched === "function") cwMatched();
+  if (typeof introMatched === "function") introMatched();
 }
 $("nowTm").addEventListener("click", () => { if (nowTm) openFilm(nowTm); });
 

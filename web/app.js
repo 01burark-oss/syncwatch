@@ -1028,17 +1028,18 @@ async function badAudioCodec(f) {
   } catch { return null; }
 }
 function watchAudio(f, ext) {
-  if (!/^(mkv|mp4|m4v|mov)$/.test(ext) || IS_SAFARI) return; // Safari AC3'ü çalabiliyor
+  if (!/^(mkv|mp4|m4v|mov)$/.test(ext)) return;
   badAudioCodec(f).then((codec) => {
     if (!codec || myFileObj !== f) return;
+    if (IS_SAFARI && /AC3/.test(codec)) return; // Safari AC3'ü kendisi çalabiliyor
     const say = () => {
       if (myFileObj !== f) return;
       openDiag(f, `ses çalınamıyor ${codec}`);
       setCodecWarn(`Bu videonun sesi ${codec} biçiminde ve bu tarayıcı o sesi çalamıyor: görüntü oynar ama ses gelmez. Sesli izlemek için sesi AAC olan bir sürüm kullan.`, f);
     };
-    // AC3 / E-AC3: sesi uygulama kendisi çözüp çalar (sescoz.js); olmazsa uyar.
-    const own = /AC3/.test(codec) && typeof sesCoz === "function";
-    if (own) sesCozHazirla().catch(() => {});
+    // AC3 / E-AC3 / DTS / TrueHD: sesi uygulama kendisi çözüp çalar (sescoz.js); olmazsa uyar.
+    const own = typeof sesCoz === "function";
+    if (own) sesCozHazirla(codec).catch(() => {});
     const warn = () => {
       if (myFileObj !== f) return;
       if (!own) { say(); return; }
