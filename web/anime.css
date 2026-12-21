@@ -1,0 +1,26 @@
+/* Film kartındaki AniList bölümü (anime.js) ve afişteki AniList rozeti. */
+.imdbBadge.aniBadge { color: #3db4f2; }
+.imdbBadge.aniBadge::before { content: "AniList "; }
+.filmRating .score.ani b { background: #3db4f2; color: #0b1622; }
+
+.filmAnime { display: grid; gap: var(--sp-2, 8px); }
+.filmAnime[hidden] { display: none; }
+.filmAnime .menuHead { padding: 0; margin: 0; font-size: 13px; font-weight: 600; color: var(--text); }
+.aniNext {
+  margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 10px 14px; border-radius: var(--r-md, 14px);
+  background: rgba(79, 207, 127, .12); color: var(--text); font-size: 13px;
+}
+.aniNext b { color: var(--accent); font-weight: 600; }
+.aniSeasons { display: grid; gap: 6px; max-height: 260px; overflow-y: auto; }
+.aniSeason {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 9px 14px; border-radius: var(--r-md, 14px); background: var(--surface-2);
+  color: var(--text); text-decoration: none;
+}
+.aniSeason:hover, .aniSeason:focus-visible { background: rgba(255, 255, 255, .08); }
+.aniSeasonText { display: grid; min-width: 0; }
+.aniSeasonText strong { font-size: 13px; font-weight: 600; }
+.aniSeasonText small { font-size: 12px; color: var(--muted); }
+.aniScore { flex: none; font-size: 12px; font-weight: 700; color: #3db4f2; }
+.aniFoot { margin: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }

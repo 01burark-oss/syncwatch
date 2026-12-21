@@ -42,6 +42,8 @@ export interface Env {
   // IMDb / Rotten Tomatoes / Metacritic puanları (OMDb, ücretsiz anahtar); yoksa puanlar görünmez.
   OMDB_API_KEY?: string;
   OMDB_BASE?: string;
+  // AniList adresi; yalnızca yerel testte sahte sunucuya yönlendirmek için.
+  ANILIST_BASE?: string;
   // Torrentio adresi; varsayılanı dış servis, yalnızca yerel testte değiştirilir.
   TORRENTIO_BASE?: string;
 }

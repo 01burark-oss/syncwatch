@@ -22,6 +22,7 @@
 // Torrentio'dan getirilir (bkz. torrentOptions).
 import { guessFromName } from "./subfind";
 import { scoresFor, scoresOne, sureImdb, type OmdbEnv, type Scores } from "./omdb";
+import { aniFor, aniFull, baseTitle, seasonKey, seasonList, type AniBrief, type AniEnv, type AniRef } from "./anilist";
 
 const API = "https://api.themoviedb.org/3";
 const LANG = "tr-TR";
@@ -60,7 +61,7 @@ function cleanSrc(v: any): ContSrc | undefined {
 }
 const MAX_CONT = 30;
 
-export type TmEnv = { TMDB_API_KEY?: string; TMDB_BASE?: string; TORRENTIO_BASE?: string } & OmdbEnv;
+export type TmEnv = { TMDB_API_KEY?: string; TMDB_BASE?: string; TORRENTIO_BASE?: string } & OmdbEnv & AniEnv;
 
 const json = (data: unknown, status = 200, cache = "") =>
   new Response(JSON.stringify(data), {
@@ -225,11 +226,16 @@ async function info(env: TmEnv, type: TmType, id: number) {
     ? crew.filter((c: any) => c?.job === "Director").map((c: any) => c.name)
     : (d?.created_by || []).map((c: any) => c?.name);
   const imdb = cleanImdb(d?.external_ids?.imdb_id || d?.imdb_id);
-  const scores = await scoresOne(env, { type, id, year: item.year }, imdb).catch(() => null);
+  const original = String((type === "movie" ? d.original_title : d.original_name) || "");
+  const [scores, anime] = await Promise.all([
+    scoresOne(env, { type, id, year: item.year }, imdb).catch(() => null),
+    isAnime(d) ? aniFull(env, { type, id, year: item.year, orig: original, title: item.title }).catch(() => null) : null,
+  ]);
   return {
     ...item,
     ...(scores ? { scores } : {}),
-    original: String((type === "movie" ? d.original_title : d.original_name) || ""),
+    ...(anime ? { anime } : {}),
+    original,
     tagline: String(d.tagline || ""),
     genres: (d.genres || []).map((g: any) => String(g?.name || "")).filter(Boolean).slice(0, 4),
     runtime: Number(type === "movie" ? d.runtime : d.episode_run_time?.[0]) || 0,
@@ -845,7 +851,65 @@ function itemsOf(d: any, type?: TmType): TmItem[] {
 async function discover(env: TmEnv, d: Disc, page: number) {
   const r = await tm(env, "/discover/" + d.type, { ...discoverParams(d), page }, 6 * 3600);
   const last = Math.min(Number(r?.total_pages) || 1, DISCOVER_PAGES);
-  return { items: itemsOf(r, d.type), page, more: page < last };
+  const items = itemsOf(r, d.type);
+  if (d.lang === "ja" && d.genre === 16) await addAni(env, [{ raw: r, type: d.type, items }]);
+  return { items, page, more: page < last };
+}
+
+// ---------- Anime (AniList) ----------
+// Japon yapımı animasyon: AniList'te karşılığı aranır.
+function isAnime(d: any): boolean {
+  const ids = Array.isArray(d?.genres) ? d.genres.map((g: any) => g?.id) : d?.genre_ids || [];
+  return d?.original_language === "ja" && ids.includes(16);
+}
+type WithAni<T> = T & { ani?: AniBrief };
+// Sıradaki afişlere AniList puanı, bölüm sayısı ve yeni bölüm bilgisi eklenir.
+async function addAni(env: TmEnv, lists: { raw: any; type?: TmType; items: WithAni<TmItem>[] }[]) {
+  const refs: AniRef[] = [];
+  const byKey = new Map<string, WithAni<TmItem>[]>();
+  for (const l of lists) {
+    const orig = new Map<number, string>();
+    for (const x of l.raw?.results || []) orig.set(Number(x?.id), String(x?.original_name || x?.original_title || ""));
+    for (const it of l.items) {
+      const k = keyOf(it);
+      if (!byKey.has(k)) { byKey.set(k, []); refs.push({ type: it.type, id: it.id, year: it.year, orig: orig.get(it.id) || "", title: it.title }); }
+      byKey.get(k)!.push(it);
+    }
+  }
+  const found = await aniFor(env, refs).catch(() => new Map<string, AniBrief>());
+  for (const [k, a] of found) for (const it of byKey.get(k) || []) it.ani = a;
+}
+
+// Anime sekmesinin başı: AniList'e göre bu sezon en çok izlenen yayındaki animeler,
+// TMDB'deki karşılıklarıyla. Sonuç R2'de 12 saat saklanır.
+const SEASON_TTL = 12 * 3600_000;
+let seasonMem: { k: string; t: number; items: WithAni<TmItem>[] } | null = null;
+async function seasonRow(env: TmEnv): Promise<WithAni<TmItem>[]> {
+  const k = seasonKey();
+  if (seasonMem && seasonMem.k === k && Date.now() - seasonMem.t < SEASON_TTL) return seasonMem.items;
+  const o = await env.FILES?.get(k).catch(() => null);
+  if (o) {
+    try {
+      const s = (await o.json()) as { t: number; items: WithAni<TmItem>[] };
+      if (Date.now() - s.t < SEASON_TTL) { seasonMem = { k, ...s }; return s.items; }
+    } catch {}
+  }
+  const list = await seasonList(env);
+  const found = await Promise.all(list.map(async (p) => {
+    const names = [baseTitle(p.romaji), baseTitle(p.english), baseTitle(p.title), p.romaji, p.english];
+    for (const q of [...new Set(names.filter((x) => x.length >= 2))].slice(0, 4)) {
+      const d = await tm(env, "/search/tv", { query: q, language: LANG }, 24 * 3600).catch(() => null);
+      const hit = (d?.results || []).find((x: any) => isAnime(x) && posterOk(x?.poster_path));
+      if (hit) { const it = norm(hit, "tv"); if (it) { delete it.overview; return { ...it, ani: p.a } as WithAni<TmItem>; } }
+    }
+    return null;
+  }));
+  const seen = new Set<string>();
+  const items = found.filter((x): x is WithAni<TmItem> => !!x && !seen.has(keyOf(x)) && !!seen.add(keyOf(x)));
+  const s = { t: Date.now(), items };
+  seasonMem = { k, ...s };
+  if (items.length) await env.FILES?.put(k, JSON.stringify(s), { httpMetadata: { contentType: "application/json" } }).catch(() => {});
+  return items;
 }
 
 // ---------- Ana sayfa sıraları ----------
@@ -906,10 +970,18 @@ async function homeRows(env: TmEnv, kind: Kind) {
       : tm(env, r.path!, { language: LANG, ...(r.params || {}) }, 6 * 3600);
     return call.catch((e) => { if (e instanceof NoKey) throw e; return null; });
   }));
-  return rows.map((r, i) => {
+  const out: { title: string; items: WithAni<TmItem>[]; disc?: any; ani?: boolean }[] = rows.map((r, i) => {
     const items = itemsOf(lists[i], r.disc ? r.disc.type : r.type);
     return r.disc ? { title: r.title, items, disc: { sort: "pop", ...r.disc } } : { title: r.title, items };
-  }).filter((r) => r.items.length >= 4);
+  });
+  if (kind === "anime") {
+    const [season] = await Promise.all([
+      seasonRow(env).catch(() => []),
+      addAni(env, out.map((r, i) => ({ raw: lists[i], type: rows[i].disc?.type, items: r.items }))),
+    ]);
+    if (season.length >= 4) out.unshift({ title: "Bu sezon yayında", items: season, ani: true });
+  }
+  return out.filter((r) => r.items.length >= 4);
 }
 
 // ---------- Ana sayfanın üstündeki büyük tanıtım alanı ----------
