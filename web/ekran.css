@@ -42,5 +42,5 @@
   html:not(.tv) .page { padding-top: calc(14px + env(safe-area-inset-top)); padding-right: calc(20px + env(safe-area-inset-right)); }
   html:not(.tv) .join.tabs .joinCard { padding-top: 4vh; }
   .updCard { padding: 10px 12px 10px 16px; }
-  .updMsg { display: none; }
+  .updMsg, .updNotes { display: none; }
 }
