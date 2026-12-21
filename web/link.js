@@ -298,7 +298,7 @@ function openLink(raw, fromRoom) {
     $("fileName").textContent = shownName(info.name);
     $("cTitle").textContent = shownName(info.name);
     // Dosya adlı linkler de katalogla eşleşsin (kaldığın yer, izlemeye devam et).
-    if (info.kind !== "youtube" && typeof catalogMatch === "function") catalogMatch(info.name);
+    if (info.kind !== "youtube" && typeof catalogMatch === "function") catalogMatch(info.name, true);
     if (typeof renderOffer === "function") { renderOffer(); renderUploadUi(); }
     send({ type: "file", file: { name: myFile.name, size: 0, duration: myFile.duration } });
     $("readyOverlay").hidden = false;
