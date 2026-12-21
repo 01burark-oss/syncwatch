@@ -266,8 +266,8 @@ fn update_fetch(app: AppHandle, update: State<'_, Update>, url: String) -> Resul
     #[cfg(windows)]
     tauri::async_runtime::spawn(async move {
         let r = update_download(&app, &url).await;
-        let mut s = app.state::<Update>().0.lock().unwrap();
-        s.state = if r.is_ok() { "ready" } else { "error" };
+        let update = app.state::<Update>();
+        update.0.lock().unwrap().state = if r.is_ok() { "ready" } else { "error" };
     });
     #[cfg(not(windows))]
     let _ = app;
