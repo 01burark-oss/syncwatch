@@ -90,6 +90,7 @@ ICE/TURN: `GET /api/ice`. Dosya uçları: `POST /api/upload/start`, `PUT /api/up
 | `{type:"stall", on, position, buf?, eta?}` | Videom takıldı / toparlandı. `buf`: film inerken izleniyor ve inen kısım sonuna kadar yetmiyor; `eta` tahmini bekleme (sn). Bekleme sürerken aynı mesaj `eta`'yı günceller, sunucu odaya `{type:"holdEta", id, eta}` yollar |
 | `{type:"readyAsk"\|"readyOk"}` | Mola sonrası hazır mısın sorusu / cevabı |
 | `{type:"listAdd"\|"listDone"\|"listDel"\|"watched", ...}` | İzleme listesi |
+| `{type:"intro", name, size, op?, ed?}` | Bu dosyada bulunan intro / bitiş jeneriği (`{start,end}` sn). Sunucu odaya `fromId` ekleyip yayar; aynı ad + boyuttaki dosyayı izleyen herkes kullanır (TV sesi kendisi incelemez) |
 
 | Sunucu → istemci | Açıklama |
 |---|---|
