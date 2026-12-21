@@ -255,10 +255,21 @@
 .genreMore { justify-self: center; padding: 11px 22px; }
 .genreMore[hidden] { display: none; }
 #exGenre[hidden] { display: none; }
-.exCats { display: grid; gap: 10px; margin-bottom: 18px; }
-.exCatsHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.exCatsHead .menuHead { margin: 0; }
-.exCatsHead .catTabs { min-width: 200px; }
+.exTypeTabs { max-width: 420px; }
+.exCats, .exTrend { display: grid; gap: 10px; }
+.exTrend { margin-top: 10px; }
+.exCats .menuHead, .exTrend .menuHead { margin: 0; }
+.genreList { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.genreItem { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 52px; padding: 0 16px 0 18px; border-radius: 16px; background: var(--surface); color: var(--text); font-size: 15px; font-weight: 500; text-align: left; transition: background .2s ease, color .2s ease, transform .12s ease; }
+.genreItem span { line-height: 1.25; padding: 8px 0; }
+.genreItem i { font-style: normal; font-size: 20px; line-height: 1; color: var(--muted); }
+.genreItem:hover { background: var(--surface-2); }
+.genreItem:hover i { color: var(--accent); }
+.genreItem:active { transform: scale(.97); }
+@media (max-width: 520px) {
+  .genreList { grid-template-columns: 1fr 1fr; }
+  .genreItem { min-height: 48px; padding: 0 12px 0 14px; font-size: 14px; }
+}
 @media (max-width: 520px) {
   .kindRow, .genreRow { margin: 0 -14px; padding: 2px 14px 4px; }
   .kindBtn { padding: 9px 15px; font-size: 13px; }
