@@ -25,6 +25,10 @@
 
   // Bu uygulamanın derleme numarası; bilinmiyorsa null (uyarı gösterilmez).
   let canSelfUpdate = false;
+  // Windows: yeni uygulamalar güncellemeyi kendisi arka planda indirir ve sessiz kurar
+  // ("fetch"). Önceki sürüm dosyayı sayfadan parça parça alır ve kurulum penceresi
+  // gösterir ("chunks").
+  let winMode = "chunks";
   async function currentBuild() {
     if (nativeApp) {
       if (!UP || typeof UP.build !== "function") return 0;
@@ -36,6 +40,7 @@
     try {
       const b = await T.invoke("app_build");
       canSelfUpdate = true;
+      try { await T.invoke("update_status"); winMode = "fetch"; } catch { winMode = "chunks"; }
       return Number(b) || 0;
     } catch {
       return 0; // komut yok: bu özellikten önceki sürüm
@@ -73,6 +78,7 @@
     later = card.querySelector(".updLater");
     bar = card.querySelector(".updBar");
     msg.textContent = "Eskisini silmene gerek yok, üstüne kurulur. Hesabın ve indirdiklerin yerinde kalır.";
+    if (desktopApp && winMode === "fetch" && canSelfUpdate) winReadyText();
     later.addEventListener("click", () => {
       try { sessionStorage.setItem(KEY, String(latest)); } catch {}
       card.remove();
@@ -90,6 +96,7 @@
 
   function fail(text) {
     busy = false;
+    if (winState === "error") winState = "idle";
     btn.disabled = false;
     btn.textContent = "Tekrar dene";
     bar.hidden = true;
@@ -104,6 +111,7 @@
     btn.disabled = true;
     later.hidden = true;
     if (nativeApp) return androidUpdate();
+    if (winMode === "fetch") return windowsInstall();
     return windowsUpdate();
   }
 
@@ -167,7 +175,78 @@
     }
   });
 
-  // ---------- Windows ----------
+  // ---------- Windows (yeni uygulama) ----------
+  // Güncelleme arka planda sessizce iner; kart ancak hazır olunca çıkar. "Yeniden başlat"
+  // kurulumu sessiz çalıştırır, uygulama birkaç saniyede yeni sürümle açılır. "Sonra"
+  // denirse uygulama kapanırken kendiliğinden kurulur.
+  let winState = "idle";
+  async function winFetch(onProgress) {
+    const T = window.__TAURI_INTERNALS__;
+    if (winState !== "ready") {
+      await T.invoke("update_fetch", { url: location.origin + FILE });
+      for (;;) {
+        const p = await T.invoke("update_status");
+        winState = p.state;
+        if (p.state === "ready") break;
+        if (p.state !== "down") throw new Error("indirilemedi");
+        if (onProgress) onProgress(p.done, p.total);
+        await sleep(500);
+      }
+    }
+    return true;
+  }
+
+  function winReadyText() {
+    if (!card) return;
+    later.hidden = false;
+    if (winState === "ready") {
+      msg.textContent = "Birkaç saniyede yeni sürümle açılır. Sonra dersen uygulamayı kapatırken kendiliğinden kurulur.";
+      btn.textContent = "Yeniden başlat";
+      btn.disabled = false;
+    } else if (winState === "down") {
+      msg.textContent = "İndiriliyor… Hazır olunca tek tuşla kurulacak; eskisini silmene gerek yok.";
+      btn.textContent = "İndiriliyor…";
+      btn.disabled = true;
+    } // aksi halde (indirme olmadı) "Güncelle" tuşu indirip kurar
+  }
+
+  // Kart açıkken iniyorsa (Ayarlar > Güncellemeleri denetle) ilerlemeyi göster.
+  async function winFetchVisible() {
+    try {
+      await winFetch((d, t) => { if (card && card.isConnected) setProgress(d, t); });
+      if (bar) bar.hidden = true;
+      winReadyText();
+    } catch {
+      fail();
+    }
+  }
+
+  async function windowsInstall() {
+    if (winState !== "ready") {
+      try {
+        await winFetch((d, t) => setProgress(d, t));
+      } catch {
+        return fail();
+      }
+    }
+    const ov = document.createElement("div");
+    ov.className = "updOverlay";
+    ov.setAttribute("role", "status");
+    ov.innerHTML = '<div class="updSpin"></div><b>Güncelleniyor</b><span>SyncWatch birkaç saniye içinde yeni sürümle açılacak.</span>';
+    document.body.appendChild(ov);
+    if (card) card.remove();
+    await sleep(700); // yazı görünsün
+    try {
+      await window.__TAURI_INTERNALS__.invoke("update_install");
+    } catch {
+      ov.remove();
+      winState = "idle";
+      if (!card || !card.isConnected) document.body.appendChild(card);
+      fail("Güncelleme kurulamadı. Tekrar dene.");
+    }
+  }
+
+  // ---------- Windows (önceki uygulama) ----------
   async function windowsUpdate() {
     const T = window.__TAURI_INTERNALS__;
     const res = await fetch(FILE, { cache: "no-store" });
@@ -210,6 +289,11 @@
     if (cur === null || !latest || cur >= latest) return;
     // Yerel (CI dışı) derlemede numara 0'dır ama köprü vardır: uyarma.
     if (cur === 0 && canSelfUpdate) return;
+    if (desktopApp && winMode === "fetch") {
+      // Önce sessizce indir; kart hazır olunca çıksın. "Sonra" denmiş olsa da
+      // indirilir: uygulama kapanırken kurulur.
+      try { await winFetch(); } catch { winState = "error"; }
+    }
     try { if (sessionStorage.getItem(KEY) === String(latest)) return; } catch {}
     if (!card || !card.isConnected) build(latest);
   })();
@@ -222,6 +306,7 @@
     if (cur === null || cur >= latest || (cur === 0 && canSelfUpdate)) return { state: "current", cur, latest };
     try { sessionStorage.removeItem(KEY); } catch {}
     if (!card || !card.isConnected) build(latest);
+    if (desktopApp && winMode === "fetch" && winState !== "ready" && !busy) winFetchVisible();
     return { state: "update", cur, latest };
   };
 })();

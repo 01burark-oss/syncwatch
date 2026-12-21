@@ -196,49 +196,116 @@ fn app_build() -> u64 {
     BUILD.and_then(|b| b.trim().parse().ok()).unwrap_or(0)
 }
 
-/// Windows: sayfa yeni kurulum dosyasını sitedeki adresinden indirip parça parça
-/// buraya verir (uygulamada TLS'li bir HTTP istemcisi yok), sonra kurulum çalışır.
-struct Update(std::sync::Mutex<Option<std::fs::File>>);
+/// Windows: yeni kurulum dosyasını uygulama kendisi arka planda indirir
+/// (update_fetch), sayfa ilerlemeyi sorar (update_status). Kullanıcı
+/// "Yeniden başlat" derse kurulum sessizce çalışır ve uygulamayı yeniden
+/// açar (update_install); demezse uygulama kapanırken sessizce kurulur.
+#[derive(Default)]
+struct UpdateState {
+    /// "idle" | "down" | "ready" | "error"
+    state: &'static str,
+    done: u64,
+    total: u64,
+    /// Kurulum başlatıldı: kapanışta ikinci kez çalışmasın.
+    started: bool,
+}
+
+struct Update(std::sync::Mutex<UpdateState>);
 
 fn update_path() -> std::path::PathBuf {
     std::env::temp_dir().join("syncwatch-guncelleme.exe")
 }
 
+#[cfg(windows)]
+async fn update_download(app: &AppHandle, url: &str) -> Result<(), String> {
+    use std::io::Write;
+    let set = |f: &dyn Fn(&mut UpdateState)| f(&mut app.state::<Update>().0.lock().unwrap());
+    let mut res = reqwest::Client::new()
+        .get(url)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| e.to_string())?;
+    let total = res.content_length().unwrap_or(0);
+    set(&|s| s.total = total);
+    let part = update_path().with_extension("part");
+    let mut file = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+    let mut done = 0u64;
+    while let Some(chunk) = res.chunk().await.map_err(|e| e.to_string())? {
+        file.write_all(&chunk).map_err(|e| e.to_string())?;
+        done += chunk.len() as u64;
+        set(&|s| s.done = done);
+    }
+    file.sync_all().map_err(|e| e.to_string())?;
+    drop(file);
+    if total > 0 && done != total {
+        return Err("eksik indi".into());
+    }
+    std::fs::rename(&part, update_path()).map_err(|e| e.to_string())
+}
+
+/// Yalnızca sitenin kendi kurulum dosyası indirilir.
 #[tauri::command]
-fn update_begin(update: State<'_, Update>) -> Result<(), String> {
-    let file = std::fs::File::create(update_path()).map_err(|e| e.to_string())?;
-    *update.0.lock().unwrap() = Some(file);
+fn update_fetch(app: AppHandle, update: State<'_, Update>, url: String) -> Result<(), String> {
+    let ok = Url::parse(&url)
+        .map(|u| u.scheme() == "https" && u.host_str() == Some(SITE_HOST))
+        .unwrap_or(false);
+    if !ok {
+        return Err("geçersiz adres".into());
+    }
+    if !cfg!(windows) {
+        return Err("yalnızca Windows".into());
+    }
+    {
+        let mut s = update.0.lock().unwrap();
+        if s.state == "down" || s.state == "ready" {
+            return Ok(());
+        }
+        *s = UpdateState { state: "down", ..Default::default() };
+    }
+    #[cfg(windows)]
+    tauri::async_runtime::spawn(async move {
+        let r = update_download(&app, &url).await;
+        let mut s = app.state::<Update>().0.lock().unwrap();
+        s.state = if r.is_ok() { "ready" } else { "error" };
+    });
+    #[cfg(not(windows))]
+    let _ = app;
     Ok(())
 }
 
 #[tauri::command]
-fn update_write(update: State<'_, Update>, data: String) -> Result<(), String> {
-    use std::io::Write;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(data.as_bytes())
-        .map_err(|e| e.to_string())?;
-    let mut guard = update.0.lock().unwrap();
-    let file = guard.as_mut().ok_or("update_begin çağrılmadı")?;
-    file.write_all(&bytes).map_err(|e| e.to_string())
+fn update_status(update: State<'_, Update>) -> serde_json::Value {
+    let s = update.0.lock().unwrap();
+    serde_json::json!({ "state": if s.state.is_empty() { "idle" } else { s.state }, "done": s.done, "total": s.total })
 }
 
-/// Kurulumu sessiz (yalnızca ilerleme çubuğu) çalıştırır; kurulum bitince
-/// uygulamayı kendisi yeniden açar (/R). Eskisini silmeye gerek yok.
-#[tauri::command]
-fn update_run(app: AppHandle, update: State<'_, Update>) -> Result<(), String> {
-    let file = update.0.lock().unwrap().take().ok_or("update_begin çağrılmadı")?;
-    file.sync_all().map_err(|e| e.to_string())?;
-    drop(file);
-    if !cfg!(windows) {
-        return Err("yalnızca Windows".into());
+/// İndirilen kurulumu sessiz çalıştırır. `restart`: bitince uygulamayı aç.
+fn run_installer(update: &Update, restart: bool) -> Result<(), String> {
+    let mut s = update.0.lock().unwrap();
+    if s.state != "ready" || s.started {
+        return Err("güncelleme hazır değil".into());
+    }
+    let mut args = vec!["/UPDATE", "/S"];
+    if restart {
+        args.push("/R");
     }
     std::process::Command::new(update_path())
-        .args(["/UPDATE", "/P", "/R"])
+        .args(args)
         .spawn()
         .map_err(|e| e.to_string())?;
+    s.started = true;
+    Ok(())
+}
+
+/// "Yeniden başlat": kurulum sessizce çalışır, uygulama kapanır ve birkaç
+/// saniye sonra yeni sürümle kendiliğinden açılır. Eskisini silmeye gerek yok.
+#[tauri::command]
+fn update_install(app: AppHandle, update: State<'_, Update>) -> Result<(), String> {
+    run_installer(&update, true)?;
     // Kurulum dosyaları değiştirebilsin diye uygulama kapanır.
     std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(400));
+        std::thread::sleep(std::time::Duration::from_millis(300));
         app.exit(0);
     });
     Ok(())
@@ -270,9 +337,9 @@ pub fn run() {
             torrent_cancel,
             torrent_read,
             app_build,
-            update_begin,
-            update_write,
-            update_run,
+            update_fetch,
+            update_status,
+            update_install,
             torrent_saved,
             torrent_delete_saved
         ])
@@ -281,7 +348,7 @@ pub fn run() {
             // İnen dosyalar uygulamanın kendi alanında durur; izin gerekmez.
             let dir = app.path().app_data_dir()?.join("torrent");
             app.manage(Engine::new(dir));
-            app.manage(Update(std::sync::Mutex::new(None)));
+            app.manage(Update(std::sync::Mutex::new(UpdateState::default())));
             // Uygulama bir davet linkiyle açıldıysa
             if let Ok(Some(urls)) = app.deep_link().get_current() {
                 open_invite(&handle, &urls);
@@ -291,6 +358,13 @@ pub fn run() {
             app.deep_link().on_open_url(move |event| open_invite(&h, &event.urls()));
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("SyncWatch başlatılamadı");
+        .build(tauri::generate_context!())
+        .expect("SyncWatch başlatılamadı")
+        .run(|app, event| {
+            // İndirilmiş ama kurulmamış güncelleme varsa kapanırken sessizce kurulur;
+            // bir dahaki açılışta yeni sürüm gelir.
+            if let tauri::RunEvent::Exit = event {
+                let _ = run_installer(&app.state::<Update>(), false);
+            }
+        });
 }

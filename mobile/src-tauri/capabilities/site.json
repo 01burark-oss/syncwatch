@@ -11,9 +11,9 @@
     "allow-torrent-cancel",
     "allow-torrent-read",
     "allow-app-build",
-    "allow-update-begin",
-    "allow-update-write",
-    "allow-update-run",
+    "allow-update-fetch",
+    "allow-update-status",
+    "allow-update-install",
     "allow-torrent-saved",
     "allow-torrent-delete-saved"
   ]
