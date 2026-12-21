@@ -6,6 +6,7 @@
 // bulunmayan (uydurma) ya da zaten izlenmiş olanlar atılır. Yalnızca öneri yapar,
 // dosya ya da link aramaz.
 import type { ProfItem, ProfileStore, TmItem, TmType } from "./tmdb";
+import { scoresFor, sureImdb, type OmdbEnv } from "./omdb";
 
 // tmdb.ts ile aynı kurallar; iki dosya birbirine bağlı kalmasın diye burada kısa hâli durur.
 const TM_API = "https://api.themoviedb.org/3";
@@ -44,7 +45,7 @@ const tmKeyOf = (x: { type: string; id: number }) => x.type + ":" + x.id;
 const tmFold = (s: string) =>
   s.toLocaleLowerCase("tr").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ı/g, "i").replace(/[^a-z0-9]+/g, " ").trim();
 
-type AiEnv = { AI?: Ai; TMDB_API_KEY?: string; TMDB_BASE?: string };
+type AiEnv = { AI?: Ai; TMDB_API_KEY?: string; TMDB_BASE?: string } & OmdbEnv;
 type Pick = { title: string; year: number | null; type: TmType; why: string };
 
 const MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
@@ -224,15 +225,26 @@ export async function aiRecs(req: Request, env: AiEnv, acc: ProfileStore, me: st
     // Anahtar yoksa ilk arama NoKey atar; onu yakalayıp anlaşılır hata verelim.
     await tmFetch(env, "/configuration", {}, 24 * 3600);
     const found = await Promise.all(picks.map((p) => resolve(env, p).catch(() => null)));
-    const items: (TmItem & { why: string })[] = [];
+    const all: (TmItem & { why: string; imdb?: number })[] = [];
     const used = new Set<string>();
     found.forEach((item, i) => {
-      if (!item || items.length >= SHOW) return;
+      if (!item) return;
       const k = tmKeyOf(item);
       if (known.has(k) || used.has(k) || knownNames.has(tmFold(item.title))) return;
       used.add(k);
-      items.push({ ...item, why: picks[i].why });
+      all.push({ ...item, why: picks[i].why });
     });
+    // IMDb puanı (OMDb anahtarı varsa): çok oy almış ve puanı 5,5'in altında olanlar önerilmez.
+    const sc = await scoresFor(env, all.slice(0, SHOW + 4), async (r) => {
+      const d = await tmFetch(env, `/${r.type}/${r.id}/external_ids`, {}, 7 * 24 * 3600).catch(() => null);
+      return typeof d?.imdb_id === "string" && /^tt\d{5,10}$/.test(d.imdb_id) ? d.imdb_id : "";
+    }).catch(() => new Map());
+    const items = all.filter((x) => {
+      const s = sc.get(tmKeyOf(x));
+      if (s?.imdb) x.imdb = s.imdb;
+      const sure = sureImdb(s);
+      return sure === null || sure >= 5.5;
+    }).slice(0, SHOW);
     return json({ items });
   } catch (err) {
     if (err instanceof NoKey) return json({ error: "Film kataloğu henüz ayarlanmadı", nokey: true }, 503);

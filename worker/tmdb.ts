@@ -20,6 +20,7 @@
 // Katalog bilgi gösterir; torrent seçenekleri yalnızca film kartında istenince
 // Torrentio'dan getirilir (bkz. torrentOptions).
 import { guessFromName } from "./subfind";
+import { scoresFor, scoresOne, sureImdb, type OmdbEnv, type Scores } from "./omdb";
 
 const API = "https://api.themoviedb.org/3";
 const LANG = "tr-TR";
@@ -58,7 +59,7 @@ function cleanSrc(v: any): ContSrc | undefined {
 }
 const MAX_CONT = 30;
 
-export type TmEnv = { TMDB_API_KEY?: string; TMDB_BASE?: string; TORRENTIO_BASE?: string };
+export type TmEnv = { TMDB_API_KEY?: string; TMDB_BASE?: string; TORRENTIO_BASE?: string } & OmdbEnv;
 
 const json = (data: unknown, status = 200, cache = "") =>
   new Response(JSON.stringify(data), {
@@ -222,14 +223,17 @@ async function info(env: TmEnv, type: TmType, id: number) {
   const by = type === "movie"
     ? crew.filter((c: any) => c?.job === "Director").map((c: any) => c.name)
     : (d?.created_by || []).map((c: any) => c?.name);
+  const imdb = cleanImdb(d?.external_ids?.imdb_id || d?.imdb_id);
+  const scores = await scoresOne(env, { type, id, year: item.year }, imdb).catch(() => null);
   return {
     ...item,
+    ...(scores ? { scores } : {}),
     original: String((type === "movie" ? d.original_title : d.original_name) || ""),
     tagline: String(d.tagline || ""),
     genres: (d.genres || []).map((g: any) => String(g?.name || "")).filter(Boolean).slice(0, 4),
     runtime: Number(type === "movie" ? d.runtime : d.episode_run_time?.[0]) || 0,
     seasons: type === "tv" ? Number(d.number_of_seasons) || 0 : 0,
-    imdb: cleanImdb(d?.external_ids?.imdb_id || d?.imdb_id),
+    imdb,
     by: by.filter(Boolean).slice(0, 2),
     cast: (d?.credits?.cast || []).map((c: any) => String(c?.name || "")).filter(Boolean).slice(0, 5),
     providers: pr ? {
@@ -682,6 +686,16 @@ async function match(env: TmEnv, name: string) {
   return null;
 }
 
+// ---------- IMDb puanları (OMDb) ----------
+// Listedeki yapımlara IMDb puanı ekler (anahtar yoksa ya da önbellekte yoksa eklenmez).
+async function imdbOf(env: TmEnv, r: { type: TmType; id: number }): Promise<string> {
+  const d = await tm(env, `/${r.type}/${r.id}/external_ids`, {}, 7 * 24 * 3600).catch(() => null);
+  return cleanImdb(d?.imdb_id);
+}
+async function withScores<T extends TmItem>(env: TmEnv, items: T[]): Promise<Map<string, Scores>> {
+  return scoresFor(env, items, (r) => imdbOf(env, r as { type: TmType; id: number })).catch(() => new Map());
+}
+
 // ---------- Öneriler ----------
 // Herkesin beğendiklerinden (yoksa izlediklerinden) yola çıkılır; birden fazla
 // kişinin zevkine uyan filmler öne geçer. İzlenmiş ya da beğenilmiş olanlar çıkmaz.
@@ -713,7 +727,12 @@ async function recs(env: TmEnv, profiles: ProfItem[][]) {
     return out;
   };
 
-  if (!seeds.length) return { basis: "trend", items: await trending(new Set(), MAX_RECS) };
+  if (!seeds.length) {
+    const items: (TmItem & { imdb?: number })[] = await trending(new Set(), MAX_RECS);
+    const sc = await withScores(env, items);
+    for (const x of items) { const s = sc.get(keyOf(x)); if (s?.imdb) x.imdb = s.imdb; }
+    return { basis: "trend", items };
+  }
 
   type Cand = { item: TmItem; score: number; who: Set<number>; because: string; best: number };
   const cands = new Map<string, Cand>();
@@ -743,12 +762,30 @@ async function recs(env: TmEnv, profiles: ProfItem[][]) {
       if (w > c.best) { c.best = w; c.because = s.item.title; }
     });
   });
-  const items: (TmItem & { because?: string; both?: boolean })[] = [...cands.values()]
-    .map((c) => ({ ...c.item, because: c.because, both: c.who.size > 1, score: c.score * (1 + 0.6 * (c.who.size - 1)) * (0.7 + c.item.rating / 20) }))
+  // Önce kabaca sırala, en iyi adaylara IMDb puanı ekle: puanı düşük olanlar
+  // (yeterince oy almışsa 6'nın altı) atılır, sıralamada TMDB yerine IMDb puanı kullanılır.
+  const ranked = [...cands.values()]
+    .map((c) => ({ c, base: c.score * (1 + 0.6 * (c.who.size - 1)) }))
+    .sort((a, b) => b.base * (0.7 + b.c.item.rating / 20) - a.base * (0.7 + a.c.item.rating / 20))
+    .slice(0, MAX_RECS + 20);
+  const sc = await withScores(env, ranked.map((x) => x.c.item));
+  const lowKeys = new Set<string>();
+  const items: (TmItem & { because?: string; both?: boolean; imdb?: number })[] = ranked
+    .map(({ c, base }) => {
+      const s = sc.get(keyOf(c.item));
+      const sure = sureImdb(s);
+      const r = sure ?? c.item.rating;
+      return { item: { ...c.item, because: c.because, both: c.who.size > 1, ...(s?.imdb ? { imdb: s.imdb } : {}) }, score: base * (0.7 + r / 20), low: sure !== null && sure < 6 };
+    })
+    .filter((x) => { if (x.low) lowKeys.add(keyOf(x.item)); return !x.low; })
     .sort((a, b) => b.score - a.score)
     .slice(0, MAX_RECS)
-    .map(({ score, ...x }) => x);
-  if (items.length < 30) items.push(...await trending(new Set(items.map(keyOf)), 30 - items.length));
+    .map((x) => x.item);
+  if (items.length < 30) {
+    const fill: (TmItem & { imdb?: number })[] = await trending(new Set([...items.map(keyOf), ...lowKeys]), 30 - items.length);
+    for (const x of fill) { const s = sc.get(keyOf(x)); if (s?.imdb) x.imdb = s.imdb; }
+    items.push(...fill);
+  }
   return { basis: "likes", items };
 }
 
