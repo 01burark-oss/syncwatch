@@ -480,12 +480,15 @@ function onMessage(m) {
       // işlenmiştir ve bizimki üstüne yazacaktır: uygulanmaz. Arka arkaya ±10 /
       // sürükleme ya da aynı anda iki kişi sarınca video ileri geri zıplıyordu.
       if (Date.now() - localActionUntil > 3000) ownPending = 0; // kaybolan yankı sayacı kilitlemesin
+      let echo = false;
       if (ownPending > 0) {
         const own = m.byId && m.byId === myId && /^(play|pause|seek)$/.test(m.text);
         if (own) ownPending--;
         if (ownPending > 0 || !own) break;
+        echo = true;
       }
       state = { playing: !!m.playing, position: m.position || 0, serverTime: m.serverTime };
+      if (echo) soloState = state; // video zaten orada
       hold = m.hold || null;
       if (m.by && (m.byId ? m.byId !== myId : m.by !== myName)) {
         const verb = { play: "oynattı", pause: "durdurdu", seek: "sardı" }[m.text];
@@ -637,9 +640,30 @@ function doPause() {
 
 function doSeek(t) {
   ourSeek = true;
+  soloState = state;
   video.currentTime = Math.max(0, t);
   // Senkron için yaptığımız atlama "video ilerliyor" sayılmasın (bkz. takılma).
   stallT = video.currentTime;
+}
+
+// Yalnız izlerken film takılırsa oda saati videoyu bekler: yetişilecek kimse yok.
+// Yoksa saat ilerliyor, "geridesin" uyarısı çıkıyor ve veri gelince film ileri
+// atlıyordu. Video toparlanınca (ya da biri dosyasını açınca) yeni konum odaya gider.
+// soloState: videonun yakalamış olduğu durum; yeni gelen duruma her zaman atlanır.
+let soloState = null;
+let soloLate = false;
+const soloWatch = () => connected && members.length > 0 && !members.some((m) => m.id !== myId && m.file);
+function soloWait() {
+  if (!fileLoaded || !state || !unlocked) return;
+  const late = expectedPosition() - video.currentTime;
+  if (Math.abs(late) <= HARD_SYNC) { if (!soloLate) soloState = state; }
+  else if (late > 0 && state === soloState && state.playing && !video.paused && video.readyState > 0 && soloWatch()) {
+    state = soloState = { playing: true, position: video.currentTime, serverTime: serverNow() };
+    soloLate = true;
+  }
+  if (!soloLate) return;
+  if (state !== soloState) soloLate = false;
+  else if (connected && members.length && ((!video.seeking && video.readyState >= 3) || !soloWatch())) localAction("seek");
 }
 
 function applyState(force) {
@@ -685,7 +709,7 @@ function applyState(force) {
   }
   setSync(Math.abs(diff) <= 0.5);
 }
-setInterval(() => applyState(false), 500);
+setInterval(() => { soloWait(); applyState(false); }, 500);
 
 // ---------- Takılma: karşı tarafı beklet ----------
 // Film oynaması gerekirken bu cihazda ilerlemiyorsa (yükleniyor, cihaz
@@ -758,7 +782,8 @@ function localAction(type) {
   const position = video.currentTime;
   const playing = type === "play" ? true : type === "pause" ? false : (state ? state.playing : false);
   const at = serverNow();
-  state = { playing, position, serverTime: at };
+  state = soloState = { playing, position, serverTime: at };
+  soloLate = false;
   localActionUntil = Date.now() + LOCAL_GRACE_MS;
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
   ownPending++;
