@@ -199,7 +199,7 @@ function openStream(job) {
   $("videoWrap").classList.remove("empty");
   $("placeholder").hidden = true;
   $("fileBar").hidden = false;
-  $("fileName").textContent = info.name;
+  $("fileName").textContent = shownName(info.name);
   $("fileName").title = info.name;
   if (typeof catalogMatch === "function") catalogMatch(info.name);
 
@@ -244,7 +244,7 @@ function openStream(job) {
       && typeof state !== "undefined" && state && (state.playing || state.position > 5)) {
       send({ type: "pause", position: 0 });
     }
-    $("cTitle").textContent = info.name;
+    $("cTitle").textContent = shownName(info.name);
     if (typeof renderOffer === "function") { renderOffer(); renderUploadUi(); }
     send({ type: "file", file: myFile });
     $("readyOverlay").hidden = false;

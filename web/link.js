@@ -286,7 +286,7 @@ function openLink(raw, fromRoom) {
   $("videoWrap").classList.remove("empty");
   $("placeholder").hidden = true;
   $("fileBar").hidden = false;
-  $("fileName").textContent = info.name;
+  $("fileName").textContent = shownName(info.name);
   $("fileName").title = info.url;
   if (!fromRoom) send({ type: "link", url: info.url });
 
@@ -295,8 +295,8 @@ function openLink(raw, fromRoom) {
     if (linkInfo !== info) return;
     fileLoaded = true;
     myFile = { name: info.name, size: 0, duration: video.duration || 0, link: info.url };
-    $("fileName").textContent = info.name;
-    $("cTitle").textContent = info.name;
+    $("fileName").textContent = shownName(info.name);
+    $("cTitle").textContent = shownName(info.name);
     // Dosya adlı linkler de katalogla eşleşsin (kaldığın yer, izlemeye devam et).
     if (info.kind !== "youtube" && typeof catalogMatch === "function") catalogMatch(info.name);
     if (typeof renderOffer === "function") { renderOffer(); renderUploadUi(); }
