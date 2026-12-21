@@ -186,6 +186,11 @@ const stUI = (function () {
   // ---------- İndirilenler (tarayıcı deposundaki "indirilenler" klasörü) ----------
   async function downloadsSize() {
     try {
+      // indirilenler.js: uygulamanın torrent klasörü de sayılır.
+      if (typeof listDownloads === "function") {
+        const items = await listDownloads();
+        return { n: items.length, bytes: items.reduce((a, d) => a + (d.size || 0), 0) };
+      }
       if (!navigator.storage || !navigator.storage.getDirectory) return null;
       const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("indirilenler");
       let n = 0, bytes = 0;

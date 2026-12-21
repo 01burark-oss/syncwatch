@@ -13,6 +13,8 @@
     "allow-app-build",
     "allow-update-begin",
     "allow-update-write",
-    "allow-update-run"
+    "allow-update-run",
+    "allow-torrent-saved",
+    "allow-torrent-delete-saved"
   ]
 }

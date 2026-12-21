@@ -13,6 +13,8 @@ fn main() {
             "update_begin",
             "update_write",
             "update_run",
+            "torrent_saved",
+            "torrent_delete_saved",
         ]),
     ))
     .expect("tauri build");

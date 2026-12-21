@@ -230,3 +230,40 @@
 .ftNote { margin: 0; font-size: 11px; line-height: 1.5; color: var(--muted); }
 .ftMsg { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 .ftMsg .ghost { background: var(--surface-2); color: var(--text); }
+
+/* ---------- Ana sayfa: içerik türü ve kategoriler (home.js) ---------- */
+.kindRow, .genreRow { display: flex; gap: 8px; overflow-x: auto; margin: 0 -20px; padding: 2px 20px 4px; scrollbar-width: none; }
+.kindRow::-webkit-scrollbar, .genreRow::-webkit-scrollbar { display: none; }
+.genreRow[hidden] { display: none; }
+.kindBtn { flex: none; padding: 10px 18px; border-radius: 99px; background: var(--surface); color: var(--muted); font-size: 14px; font-weight: 600; white-space: nowrap; transition: background .2s ease, color .2s ease, transform .12s ease; }
+.kindBtn:hover { color: var(--text); }
+.kindBtn.on { background: var(--accent); color: #000; }
+.kindBtn:active { transform: scale(.95); }
+.genreChips { display: flex; gap: 8px; }
+.exCats .genreChips { flex-wrap: wrap; }
+.genreChip { flex: none; padding: 8px 15px; border-radius: 99px; background: var(--surface-2); color: var(--text); font-size: 13px; font-weight: 500; white-space: nowrap; transition: background .2s ease, color .2s ease, transform .12s ease; }
+.genreChip:hover { background: rgba(79, 207, 127, .16); color: var(--accent); }
+.genreChip:active { transform: scale(.95); }
+#pgHome:not([data-kind="all"]) #homeCont, #pgHome.inGenre #homeCont, #pgHome.inGenre #aiBox, #pgHome.inGenre #frInvites { display: none; }
+.rowAll { margin-left: auto; align-self: center; padding: 5px 12px; border-radius: 99px; font-size: 13px; color: var(--accent); }
+.rowAll:hover { background: rgba(79, 207, 127, .12); }
+.genreHead { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.genreHead h3 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -.01em; }
+.genreHead small { color: var(--muted); font-size: 13px; }
+.genreBack { padding: 8px 14px; }
+.genreSorts { max-width: 380px; background: var(--surface); }
+.genreMore { justify-self: center; padding: 11px 22px; }
+.genreMore[hidden] { display: none; }
+#exGenre[hidden] { display: none; }
+.exCats { display: grid; gap: 10px; margin-bottom: 18px; }
+.exCatsHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.exCatsHead .menuHead { margin: 0; }
+.exCatsHead .catTabs { min-width: 200px; }
+@media (max-width: 520px) {
+  .kindRow, .genreRow { margin: 0 -14px; padding: 2px 14px 4px; }
+  .kindBtn { padding: 9px 15px; font-size: 13px; }
+}
+@media (min-width: 821px) {
+  #homeGenres { overflow: visible; }
+  #homeGenres .genreChips { flex-wrap: wrap; }
+}

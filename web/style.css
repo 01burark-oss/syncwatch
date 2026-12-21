@@ -1083,3 +1083,15 @@ body.immersive #camLayer.posL { left: max(12px, env(safe-area-inset-left)); }
   .updBtns { flex-direction: row-reverse; }
   .updBtns button { flex: 1; }
 }
+
+/* ---------- Profil > İndirilenler (indirilenler.js) ---------- */
+.dlAsk .endAskCard { max-width: 440px; max-height: calc(100dvh - 40px); }
+.dlList { list-style: none; margin: 14px 0 16px; padding: 0; width: 100%; display: grid; gap: 8px; overflow-y: auto; min-height: 0; flex: 0 1 auto; }
+.dlList:empty { display: none; }
+.dlItem { display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 16px; border-radius: 18px; background: var(--surface-2); text-align: left; }
+.dlText { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.dlText strong { font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dlText small { font-size: 12px; color: var(--muted); }
+.dlItem .dlDel { flex: none; min-height: 36px; padding: 0 16px; border-radius: 99px; }
+.dlItem .dlDel:disabled { opacity: .6; cursor: default; }
+.dlOld { margin: 0 0 14px; }
