@@ -1,0 +1,19 @@
+/* Oynatıcı: İntroyu atla (intro.js) */
+.introSkip {
+  position: absolute; right: 16px; bottom: 24px; z-index: 11;
+  display: flex; align-items: center; gap: 8px;
+  padding: 10px 18px; border-radius: 999px;
+  background: rgba(20, 20, 20, .88); color: #fff;
+  font: 600 14px/1 Poppins, sans-serif;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .5);
+  transition: bottom var(--dur-2, .25s) var(--ease-out, ease), background .15s;
+}
+.introSkip svg { width: 16px; height: 16px; }
+.introSkip svg .fill { fill: var(--accent); stroke: none; }
+.introSkip:hover, .introSkip:focus-visible { background: var(--accent); color: var(--accent-ink); }
+.introSkip:hover svg .fill, .introSkip:focus-visible svg .fill { fill: var(--accent-ink); }
+.introSkip[hidden] { display: none; }
+/* Kontroller açıkken alt çubuğun üstünde dursun. */
+.videoWrap:not(.cHidden) .introSkip { bottom: 84px; }
+html.pipMode .introSkip { display: none; }
+@media (pointer: coarse) { .introSkip { padding: 9px 16px; font-size: 13px; } }

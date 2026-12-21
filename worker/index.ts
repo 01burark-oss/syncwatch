@@ -14,6 +14,7 @@
 //  diğer her şey              -> web/ klasöründeki arayüz dosyaları
 import { subsApi } from "./subfind";
 import { aiRecs } from "./ai";
+import { introApi } from "./intro";
 import { catalogApi, cleanTm, type ProfileStore, type TmRef } from "./tmdb";
 import { DurableObject } from "cloudflare:workers";
 import { Accounts, AuthUser, cleanRecoveryCode, cleanUsername, readToken, sessionCookie, sha256 } from "./auth";
@@ -153,6 +154,16 @@ export default {
       } catch (err) {
         console.error("subs", err);
         return json({ error: "Altyazı araması şu an yapılamadı" }, 500);
+      }
+    }
+
+    if (url.pathname === "/api/intro") {
+      if (!env.FILES) return json({ error: "Depolama ayarlı değil" }, 503);
+      try {
+        return await introApi(req, url, env.FILES);
+      } catch (err) {
+        console.error("intro", err);
+        return json({ error: "Sunucu hatası" }, 500);
       }
     }
 
