@@ -423,7 +423,9 @@ async function autoSync(quiet) {
       wins = await fastWindows(source, quiet);
     } catch (err) {
       console.warn("hızlı ses okuma olmadı, gerçek zamanlı dinlenecek", err);
+      syncDiag("hata " + (err && err.message || err));
     }
+    if (!wins || !wins.length) syncDiag("yavaş yola dönüldü" + (wins ? " (parça yok)" : ""));
     if (subCues !== cuesAtStart) return; // bu arada altyazı değişti
     let r;
     if (wins && wins.length) {
@@ -522,8 +524,9 @@ function solveSync(wins, spansList) {
 // Cihazdaki dosyada filmin her yerinden; akışta yalnızca inmiş (ya da hemen
 // inecek) baş kısımdan.
 const FAST_WIN = 40;
+function syncDiag(t) { try { if (typeof diag === "function") diag("altyazı eşitleme: " + t); } catch {} }
 async function fastWindows(source, quiet) {
-  if (typeof sesCozHazirla !== "function" || !window.AudioContext && !window.webkitAudioContext) return null;
+  if (typeof sesCozHazirla !== "function" || !window.AudioContext && !window.webkitAudioContext) { syncDiag("çözücü yok"); return null; }
   syncStatus(quiet ? "Altyazı arkada zamanlanıyor…" : "Ses okunuyor…");
   await sesCozHazirla();
   const isFile = typeof source.url !== "string";
@@ -531,12 +534,12 @@ async function fastWindows(source, quiet) {
   if (!isFile) {
     streamState = (typeof tStream !== "undefined" && tStream) || (typeof dls !== "undefined" && dls) || null;
     size = (streamState && streamState.size) || 0;
-    if (!size) return null;
+    if (!size) { syncDiag("akış boyutu bilinmiyor"); return null; }
   }
   const input = new Mediabunny.Input({ source: isFile ? new Mediabunny.BlobSource(source) : scUrlSource(source.url, size), formats: Mediabunny.ALL_FORMATS });
   try {
     const track = await input.getPrimaryAudioTrack();
-    if (!track || !(await track.canDecode())) return null;
+    if (!track || !(await track.canDecode())) { syncDiag("ses izi çözülemiyor " + (track ? track.codec : "yok")); return null; }
     const sink = new Mediabunny.AudioBufferSink(track);
     const dur = video.duration || (await input.computeDuration());
     let lo = 0, hi = dur;
@@ -552,7 +555,7 @@ async function fastWindows(source, quiet) {
           await new Promise((r) => setTimeout(r, 3000));
         }
         hi = Math.min(hi, availT());
-        if (hi - lo < FAST_WIN * 2) return null;
+        if (hi - lo < FAST_WIN * 2) { syncDiag("akışta yeterli kısım inmedi"); return null; }
       }
     }
     const starts = pickWindows(isFile ? 4 : 3, lo, hi, FAST_WIN);
