@@ -254,8 +254,12 @@ function sitAct(el, mood, ms) {
     const dur = order.length / fps;
     seqEl = document.createElement("div");
     seqEl.className = "sitSeq";
-    seqEl.style.width = im.offsetWidth + "px";
-    seqEl.style.height = im.offsetHeight + "px";
+    // pad: [üst, yan] şeridin normal kareden ne kadar büyük olduğu (zıplayan, yere düşen kova vb. için)
+    const [pt, ps] = Array.isArray(sq.pad) ? sq.pad : [0, 0];
+    seqEl.style.width = im.offsetWidth * (1 + 2 * ps) + "px";
+    seqEl.style.height = im.offsetHeight * (1 + pt) + "px";
+    seqEl.style.left = -im.offsetWidth * ps + "px";
+    seqEl.style.top = -im.offsetHeight * pt + "px";
     seqEl.style.backgroundImage = `url("avatarlar/${sq.src}")`;
     seqEl.style.backgroundSize = `${n * 100}% 100%`;
     const show = (k) => { seqEl.style.backgroundPosition = `${n > 1 ? (k / (n - 1)) * 100 : 0}% 0`; };
@@ -360,7 +364,7 @@ function sitReact(m) {
   if (map.cloud && sender) sitCloud(sender);
   const drawn = sender && sitFrames(sender.dataset.n);
   if (map.steam && sender && !(drawn && (drawn.cizili || []).includes("buhar"))) sitSteam(sender);
-  if (map.bucket) sitBucket(sender || b.querySelector(".sitAv"));
+  if (map.bucket && !(sender && sender.classList.contains("seq"))) sitBucket(sender || b.querySelector(".sitAv"));
 }
 
 // Kızgının kafasından iki yana buhar fışkırır.

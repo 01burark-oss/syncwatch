@@ -25,13 +25,12 @@ body.immersive .videoWrap.cHidden .sitBox { bottom: max(10px, env(safe-area-inse
 .sitAv.img[data-mood="sad"] { animation: none; }
 /* Kare kare animasyon oynarken resmi zıplatan CSS hareketleri kapalı; hareketi kareler taşır. */
 .sitAv.seq { animation: none !important; }
-.sitAv.seq > .sitImg { visibility: hidden; position: absolute; }
+.sitAv.seq > .sitImg { visibility: hidden; }
 .sitSeq {
-  display: block; background-repeat: no-repeat; background-position: 0 0;
+  position: absolute; display: block; background-repeat: no-repeat; background-position: 0 0;
   image-rendering: pixelated; filter: drop-shadow(0 3px 5px rgba(0,0,0,.55));
 }
 .sitAv.self .sitSeq { transform: scaleX(-1); }
-@keyframes sitSeq { from { background-position: 0 0; } to { background-position: 100% 0; } }  /* çizimde zaten çömeliyor */
 .sitBox.duo .sitAv + .sitAv { transition: margin-left .25s ease; }
 .sitBox.duo.apart .sitAv.img + .sitAv.img { margin-left: calc(var(--hold, 0px) + var(--sitW) * .35); }
 .sitBox.duo.apart .sitAv + .sitAv { margin-left: calc(var(--sitW) * .12); }

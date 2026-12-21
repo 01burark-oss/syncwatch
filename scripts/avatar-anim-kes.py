@@ -5,12 +5,17 @@ import sys, numpy as np
 from collections import deque
 from PIL import Image
 src, N, ref, out = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+# isteğe bağlı boşluk: üstte PT, iki yanda PS (normal kare boyunun oranı); liste.json'da "pad": [PT, PS]
+PT = float(sys.argv[5]) if len(sys.argv) > 5 else 0.0
+PS = float(sys.argv[6]) if len(sys.argv) > 6 else 0.0
 R = np.array(Image.open(ref)); ra = R[...,3] > 0
 rys, rxs = np.where(ra)
-RW, RH = ra.shape[1], ra.shape[0]
+RW0, RH0 = ra.shape[1], ra.shape[0]
+RW, RH = round(RW0 * (1 + 2 * PS)), round(RH0 * (1 + PT))
 ref_h = rys.max() - rys.min(); ref_bot = rys.max()
 sel = rys > ref_bot - ref_h * .25
-ref_ax = (rxs[sel].min() + rxs[sel].max()) / 2
+ref_ax = (rxs[sel].min() + rxs[sel].max()) / 2 + RW0 * PS
+ref_bot = ref_bot + RH0 * PT
 a = np.array(Image.open(src).convert("RGB")).astype(np.int32)
 r,g,b = a[...,0],a[...,1],a[...,2]
 key = ((r - g > 60) & (b - g > 60) & (abs(r - b) < 90))
