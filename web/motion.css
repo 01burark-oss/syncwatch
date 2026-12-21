@@ -1,0 +1,209 @@
+/* ---------- Hareket: geçişler ve küçük dokunuşlar ----------
+   Renk, düzen ve görünüm değişmez; yalnızca açılış/kapanış, basma ve odak hissi.
+   Kurallar: yalnızca transform/opacity, 120–320 ms, ortak eğriler. Başlangıç durumları
+   görünürdür; gizli başlayan her şey (.mxPre, .mxImg) motion.js tarafından eklenir.
+   En son yüklenir. Televizyonda (html.tv) ağır efektler kısılır. */
+
+:root {
+  --ease-out: cubic-bezier(.2, .9, .3, 1);
+  --ease-in: cubic-bezier(.5, 0, .75, .2);
+  --ease-io: cubic-bezier(.45, 0, .2, 1);
+  --ease-spring: cubic-bezier(.3, 1.45, .45, 1);
+  --dur-1: .14s;
+  --dur-2: .22s;
+  --dur-3: .3s;
+}
+
+@keyframes mxFade { from { opacity: 0; } }
+@keyframes mxRise { from { opacity: 0; transform: translateY(14px); } }
+@keyframes mxPop { from { opacity: 0; transform: scale(.82); } }
+@keyframes mxDlgIn { from { opacity: 0; transform: translateY(18px) scale(.97); } }
+@keyframes mxDrop { from { opacity: 0; transform: translateY(-8px) scale(.97); } }
+@keyframes mxOut { to { opacity: 0; } }
+@keyframes mxDlgOut { to { opacity: 0; transform: translateY(10px) scale(.97); } }
+@keyframes mxMenuOut { to { opacity: 0; transform: translateY(-4px) scale(.97); } }
+@keyframes mxBounce { 0% { transform: scale(1); } 35% { transform: scale(.82); } 70% { transform: scale(1.12); } 100% { transform: scale(1); } }
+@keyframes mxIcon { from { opacity: 0; transform: scale(.6) rotate(-12deg); } }
+@keyframes mxFocus { from { outline-offset: 7px; outline-color: transparent; } }
+
+/* ---------- Sekme geçişi (home.js: .join.slide, animasyon adı pgIn kalmalı) ---------- */
+/* Kayma sırasında sayfa yana taşmasın (telefonda görünüm bir an küçülüp alt çubuk aşağı kayıyordu). */
+.join.slide { overflow-x: clip; }
+.join.slide .page, .join.slide .joinCard { animation-duration: var(--dur-3); animation-timing-function: var(--ease-out); }
+
+/* ---------- Afişler ve sıralar: ilk görününce hafifçe yükselir (motion.js) ---------- */
+.mxPre { opacity: 0; }
+.mxRise { animation: mxRise .34s var(--ease-out) backwards; animation-delay: var(--mxD, 0ms); }
+/* Afiş resmi yüklenince yumuşakça belirir (iskelet zemininden). */
+.poster img.mxImg { opacity: 0; transition: opacity .32s ease; }
+.poster img.mxImg.mxImgOn { opacity: 1; }
+/* İskelet yerine içerik: satır başlıkları ve ipucu da süzülerek gelir. */
+.homeRows > .homeRow > .roomRecsHead, .homeRows > .homeTip { animation: mxFade var(--dur-3) ease backwards; }
+.skelBox { animation: mxFade .2s ease backwards; }
+
+/* Afişe basınca daha tok bir his */
+.tile .poster { transition: transform var(--dur-2) var(--ease-out), box-shadow var(--dur-2) ease, filter .15s ease; }
+.tile:active .poster { transform: scale(.96); transition-duration: .1s; }
+
+/* ---------- Pencereler ve menüler ---------- */
+.linkDlg { animation: mxFade var(--dur-2) ease backwards; }
+.linkDlgCard { animation: mxDlgIn var(--dur-3) var(--ease-out) backwards; }
+.voiceMenu:not(.subMenu) { animation: mxDrop var(--dur-2) var(--ease-out) backwards; transform-origin: top right; }
+.subMenu { animation: mxDrop var(--dur-2) var(--ease-out) backwards; transform-origin: bottom right; }
+.fileMenu { transform-origin: bottom left; }
+.reactPick { animation: mxFade var(--dur-1) ease backwards; }
+.reactPick button { animation: mxPop .3s var(--ease-spring) backwards; }
+.reactPick button:nth-child(2) { animation-delay: 20ms; } .reactPick button:nth-child(3) { animation-delay: 40ms; }
+.reactPick button:nth-child(4) { animation-delay: 60ms; } .reactPick button:nth-child(5) { animation-delay: 80ms; }
+.reactPick button:nth-child(6) { animation-delay: 100ms; } .reactPick button:nth-child(7) { animation-delay: 120ms; }
+.reactPick button:nth-child(n+8) { animation-delay: 140ms; }
+.reactPick button { transition: transform .18s var(--ease-spring), background .15s ease; }
+
+/* Kapanış: motion.js kapanan pencerenin tıklanamayan bir kopyasını kısa süre söndürür. */
+.mxGhost, .mxGhost * { pointer-events: none !important; }
+.linkDlg.mxGhost { animation: mxOut .2s ease forwards !important; }
+.linkDlg.mxGhost .linkDlgCard { animation: mxDlgOut .2s var(--ease-in) forwards !important; }
+.voiceMenu.mxGhost { animation: mxMenuOut .15s var(--ease-in) forwards !important; }
+
+/* Alttan açılan seçenekler */
+.sheetBackdrop { transition: opacity var(--dur-3) ease; }
+.sheetPanel { transition: transform var(--dur-3) var(--ease-out); }
+
+/* ---------- Alt çubuk: kayan gösterge, simge sekmesi, basma ---------- */
+.mxNavInd {
+  position: absolute; left: 0; top: 0; z-index: 0; pointer-events: none;
+  border-radius: 24px; background: rgba(79, 207, 127, .1);
+  opacity: 0; transform: translate3d(var(--x, 0px), var(--y, 0px), 0);
+  transition: transform .34s var(--ease-out), width .34s var(--ease-out), height .34s var(--ease-out), opacity var(--dur-2) ease;
+}
+.mxNavInd.on { opacity: 1; }
+.mxNavInd.still { transition: none; }
+.homeNav > .navBtn { z-index: 1; }
+.navBtn > svg, .navPlay { transition: transform var(--dur-2) var(--ease-spring); }
+.navBtn:active > svg { transform: scale(.86); transition-duration: .08s; }
+.navBtn > svg.mxBounce, .navPlay.mxBounce { animation: mxBounce .42s var(--ease-out); }
+.navBtn > span:last-of-type { transition: color var(--dur-2) ease; }
+.navDot:not([hidden]) { animation: mxPop .3s var(--ease-spring) backwards; }
+
+/* ---------- Düğmeler: tutarlı basma hissi ---------- */
+.primary { transition: transform var(--dur-1) var(--ease-out), filter .15s ease, box-shadow var(--dur-2) ease; }
+.primary:active:not(:disabled) { transform: scale(.965); transition-duration: .08s; }
+.ghost:active:not(:disabled), .iconBtn:active, .cBtn:active, .catTab:active, .authTab:active { transform: scale(.95); }
+.cBtn { transition: background .15s ease, transform var(--dur-1) var(--ease-out), color .15s ease; }
+.catTab, .authTab { transition: background .2s ease, color .2s ease, transform var(--dur-1) var(--ease-out); }
+/* Basılan yerden yayılan hafif dalga (motion.js ekler) */
+.mxRipple {
+  position: absolute; border-radius: 50%; pointer-events: none;
+  background: rgba(255, 255, 255, .32); transform: scale(0); opacity: 1;
+  animation: mxRipple .5s var(--ease-out) forwards;
+}
+@keyframes mxRipple { to { transform: scale(1); opacity: 0; } }
+.mxRippleBox { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none; }
+
+/* Açma/kapama anahtarları yaylı kayar */
+.switch { transition: background var(--dur-2) ease; }
+.switch::after { transition: transform .3s var(--ease-spring), width .2s ease; }
+.vmRow:active .switch::after { width: 22px; }
+.vmRow[aria-checked="true"]:active .switch::after { transform: translateX(12px); }
+
+/* Klavye / kumanda odağı halkası yerine oturur */
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
+  animation: mxFocus .2s var(--ease-out);
+}
+.linkDlgCard:focus-visible, #readyBtn:focus-visible { animation: none; }
+
+/* ---------- Bildirim ---------- */
+.toast { animation: mxToast 2.4s var(--ease-out) forwards; }
+@keyframes mxToast {
+  0% { opacity: 0; transform: translate(-50%, -10px) scale(.96); }
+  9% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  86% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -6px) scale(.98); }
+}
+
+/* ---------- Sohbet ---------- */
+.mxMsg { animation: mxMsgIn .26s var(--ease-out) backwards; transform-origin: bottom left; }
+.mxMsg.mine { transform-origin: bottom right; }
+@keyframes mxMsgIn { from { opacity: 0; transform: translateY(8px) scale(.94); } }
+.chatEmpty { animation: mxFade var(--dur-3) ease backwards; }
+
+/* ---------- Oda ve oynatıcı ---------- */
+#readyOverlay:not([hidden]) { animation: mxFade var(--dur-2) ease backwards; }
+#readyBtn { position: relative; animation: mxPop .36s var(--ease-spring) .06s backwards; }
+#readyBtn::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  box-shadow: 0 0 0 2px var(--accent); opacity: 0;
+  animation: mxHalo 2.2s ease-out 1s infinite;
+}
+@keyframes mxHalo { 0% { opacity: .55; transform: scale(1); } 70%, 100% { opacity: 0; transform: scale(1.18, 1.4); } }
+.countdown:not([hidden]) { animation: mxFade .2s ease backwards; }
+.driftBar:not([hidden]) { animation: mxBar .28s var(--ease-out) backwards; }
+@keyframes mxBar { from { opacity: 0; transform: translate(-50%, -10px); } }
+
+/* Kontroller gizlenirken alt çubuk biraz iner, ortadaki düğmeler küçülür */
+.cBottom { transition: transform .3s var(--ease-out); }
+.videoWrap.cHidden .cBottom { transform: translateY(8px); }
+.cCenter { transition: opacity var(--dur-2) ease, transform .3s var(--ease-out); }
+.videoWrap.cHidden .cCenter { transform: scale(.94); }
+@media (pointer: fine) { .videoWrap:not(.paused) .cCenter { transform: scale(.9); } }
+/* Oynat/durdur simgesi değişince yerine dönerek oturur */
+.ctrls .iPlay, .ctrls .iPause { animation: mxIcon .24s var(--ease-spring) backwards; }
+
+/* ---------- Televizyon: zayıf işlemci, sade hareket ---------- */
+html.tv .linkDlg, html.tv #readyOverlay:not([hidden]), html.tv .countdown:not([hidden]) { animation: none; }
+html.tv .linkDlgCard { animation-duration: .2s; }
+html.tv .mxRise { animation-name: mxFade; animation-duration: .24s; }
+html.tv .tile .poster { transition: none; }
+html.tv .tile, html.tv .cwTile { transition: transform .18s var(--ease-out); }
+html.tv :focus-visible { animation: none; }
+html.tv .mxNavInd, html.tv #readyBtn::after { display: none; }
+html.tv .cBottom, html.tv .cCenter { transition: opacity .2s ease; transform: none !important; }
+
+/* ---------- Az hareket isteyenler ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .mxPre { opacity: 1; }
+  .mxRise, .mxMsg, .linkDlg, .linkDlgCard, .voiceMenu, .subMenu, .reactPick, .reactPick button,
+  .navDot, .chatEmpty, .homeRows > .homeRow > .roomRecsHead, .homeRows > .homeTip, .skelBox,
+  #readyOverlay, #readyBtn, #readyBtn::after, .countdown, .driftBar, .ctrls .iPlay, .ctrls .iPause,
+  .navBtn > svg, .navPlay, :focus-visible { animation: none !important; }
+  .toast { animation: fade 2.4s ease forwards; }
+  .mxNavInd, .cBottom, .cCenter, .switch::after, .poster img.mxImg { transition: none !important; }
+  .videoWrap.cHidden .cBottom, .videoWrap.cHidden .cCenter { transform: none; }
+  .mxRipple { display: none; }
+}
+
+/* ---------- Ayarlar > Az hareket (html.calm): sistemdeki "hareketi azalt" ile aynı ---------- */
+html.calm .mxPre { opacity: 1; }
+html.calm .mxRise,
+html.calm .mxMsg,
+html.calm .linkDlg,
+html.calm .linkDlgCard,
+html.calm .voiceMenu,
+html.calm .subMenu,
+html.calm .reactPick,
+html.calm .reactPick button,
+html.calm .navDot,
+html.calm .chatEmpty,
+html.calm .homeRows > .homeRow > .roomRecsHead,
+html.calm .homeRows > .homeTip,
+html.calm .skelBox,
+html.calm #readyOverlay,
+html.calm #readyBtn,
+html.calm #readyBtn::after,
+html.calm .countdown,
+html.calm .driftBar,
+html.calm .ctrls .iPlay,
+html.calm .ctrls .iPause,
+html.calm .navBtn > svg,
+html.calm .navPlay,
+html.calm :focus-visible { animation: none !important; }
+html.calm .toast { animation: fade 2.4s ease forwards; }
+html.calm .mxNavInd,
+html.calm .cBottom,
+html.calm .cCenter,
+html.calm .switch::after,
+html.calm .poster img.mxImg { transition: none !important; }
+html.calm .videoWrap.cHidden .cBottom,
+html.calm .videoWrap.cHidden .cCenter { transform: none; }
+html.calm .mxRipple { display: none; }
+html.calm .join.slide #pgHome, html.calm .join.slide .page, html.calm .join.slide .joinCard { animation: none !important; }

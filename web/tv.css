@@ -1,35 +1,188 @@
-/* Televizyon (html.tv, tv.js açar): kumandayla gezerken nerede olduğun uzaktan görünsün. */
-html.tv { cursor: none; }
+/* Televizyon (html.tv, tv.js açar): kumandayla 3 metreden rahat gezilsin.
+   Renkler ve biçim uygulamanın kendisiyle aynı; yalnızca odak, ölçü ve yerleşim TV'ye uyar. */
+html.tv {
+  cursor: none;
+  /* Ekran kenarı payı: bazı televizyonlar kenarı keser (yaklaşık %5). */
+  /* Geniş ekranda tv.js sayfayı büyütür (zoom); vw/vh birimleri de büyüdüğü için bölünür. */
+  --tvX: calc(5vw / var(--tvZoom, 1));
+  --tvY: calc(5vh / var(--tvZoom, 1));
+  --railW: calc(var(--tvX) + 60px);
+  --tvEase: cubic-bezier(.2, .8, .2, 1);
+  --tvRing: 0 0 0 3px var(--accent), 0 0 0 8px rgba(79, 207, 127, .22), 0 10px 30px rgba(79, 207, 127, .18);
+}
 html.tv *::-webkit-scrollbar { display: none; }
 html.tv * { scrollbar-width: none; }
+html.tv, html.tv * { scroll-snap-type: none !important; }
+/* tv.js kaydırmayı kendisi yapar */
+html.tv, html.tv body { scroll-behavior: auto; }
 
-/* Odak halkası: kalın yeşil, yumuşak parıltı */
+/* ---------- Odak: kalın yeşil halka, yumuşak parıltı, hafif büyüme ---------- */
 html.tv :focus { outline: none; }
 html.tv :focus-visible,
 html.tv .frProf:focus {
-  outline: 3px solid var(--accent);
-  outline-offset: 3px;
-  box-shadow: 0 0 0 7px rgba(79, 207, 127, .22);
+  outline: none;
+  box-shadow: var(--tvRing);
   border-radius: max(12px, var(--focus-r, 0px));
 }
-html.tv button:focus-visible { border-radius: 999px; }
-html.tv .tile:focus-visible, html.tv .catOpen:focus-visible, html.tv .cwTile:focus-visible { border-radius: 16px; }
+html.tv button, html.tv a, html.tv [role=button], html.tv .frProf, html.tv input, html.tv select, html.tv textarea {
+  transition: transform .2s var(--tvEase), box-shadow .2s var(--tvEase), background-color .2s ease, color .2s ease;
+}
+html.tv button:focus-visible, html.tv a:focus-visible, html.tv [role=button]:focus-visible { border-radius: 999px; transform: scale(1.05); }
+html.tv .primary:focus-visible { filter: brightness(1.06); }
+html.tv input:focus-visible, html.tv textarea:focus-visible, html.tv select:focus-visible { transform: none; }
 
-/* Afişler odaklanınca biraz büyür */
-html.tv .tile, html.tv .cwTile { transition: transform .15s ease; }
-html.tv .tile:focus-visible, html.tv .cwTile:focus-visible { transform: scale(1.04); z-index: 2; position: relative; }
-html.tv .homeRow .recsRow, html.tv .recsRow { padding-top: 14px; padding-bottom: 16px; scroll-padding: 0 44px; scroll-snap-type: none; }
-html.tv .homeRow .recsRow .tile { width: 132px; }
+/* Geniş düğmeler (satırlar, kartlar) büyümesin, yalnızca halka alsın */
+html.tv .vmRow:focus-visible, html.tv .sheetRow:focus-visible, html.tv .frProf:focus-visible,
+html.tv .homeTip:focus-visible, html.tv .aiPill:focus-visible, html.tv .stRow:focus-visible,
+html.tv .primary.big:focus-visible { transform: scale(1.02); }
+html.tv .vmRow:focus-visible, html.tv .sheetRow:focus-visible, html.tv .stRow:focus-visible { border-radius: 16px; background-color: var(--surface-2); }
 
-/* Fareyle üstüne gelince çıkan şeyler odakla da görünsün */
-html.tv .cwTile:focus-within .cwDel { opacity: 1; }
-html.tv .rowArrow { display: none; }
+/* ---------- Afişler ---------- */
+html.tv .tile:focus-visible, html.tv .cwTile:focus-visible { box-shadow: none; transform: none; border-radius: 0; }
+/* Yalnızca büyüme yumuşak geçer (ekran kartında ucuz); halka anında gelir. motion.css'teki
+   "html.tv .tile .poster { transition: none }" kuralından daha özgül tutulur. */
+html.tv button.tile > .poster {
+  transform-origin: 50% 100%;
+  transition: transform .2s var(--tvEase);
+}
+html.tv .tile:focus-visible .poster {
+  transform: scale(1.07);
+  box-shadow: 0 0 0 3px var(--accent), 0 0 0 8px rgba(79, 207, 127, .2), 0 16px 36px rgba(0, 0, 0, .65);
+}
+html.tv .tile strong, html.tv .tile small { transition: color .2s ease, transform .24s var(--tvEase); }
+html.tv .tile:focus-visible strong { color: var(--accent); }
+html.tv .tile:focus-visible small { color: var(--text); }
+html.tv .tile:focus-visible strong, html.tv .tile:focus-visible small { transform: translateY(3px); }
+html.tv .tile:hover .poster { transform: none; box-shadow: none; }
+html.tv .tile:focus-visible:hover .poster { transform: scale(1.07); }
+html.tv .tile .poster { margin-bottom: 8px; }
 
-/* Oynatıcı: kontroller odaktayken gizlenmesin, düğmeler kumandayla seçilebilecek kadar iri */
-html.tv #videoWrap:focus-within:not(.cHidden) .cBottom { opacity: 1; }
-html.tv .cBtn, html.tv .cRound { min-width: 44px; min-height: 44px; }
+/* Sıralar: büyüyen afiş ve halkası kesilmesin */
+html.tv .recsRow { padding-top: 16px; padding-bottom: 18px; overflow-y: hidden; }
+/* Sıra soldaki şeridin altına kadar uzanır: geride kalan afişler şeridin arkasında kaybolur */
+html.tv .homeRow .recsRow { margin: -8px calc(-1 * var(--tvX)) 0 calc(-1 * (var(--railW) + 28px)); padding: 18px var(--tvX) 20px calc(var(--railW) + 28px); gap: 18px; }
+html.tv .homeRow .recsRow {
+  -webkit-mask-image: linear-gradient(to right, transparent calc(var(--railW) - 6px), #000 calc(var(--railW) + 22px));
+  mask-image: linear-gradient(to right, transparent calc(var(--railW) - 6px), #000 calc(var(--railW) + 22px));
+}
+html.tv .homeRow .recsRow .tile, html.tv .homeRow .recsRow .cwTile { width: 142px; }
+html.tv .homeRow .recsRow .cwTile .tile { width: 100%; }
+html.tv .page .tiles { padding: 14px 6px 18px; gap: 26px 18px; }
+html.tv .cwTile:focus-within .cwDel { opacity: 0; }
+html.tv .rowArrow, html.tv .cwDel { display: none !important; }
 
-/* Ekran kenarı payı (bazı televizyonlar kenarı biraz keser) */
-html.tv body { padding: 0 12px; box-sizing: border-box; }
-html.tv body.immersive { padding: 0; }
+/* ---------- 10 adımdan okunur yazı ---------- */
+html.tv .homeRows { gap: 22px; }
+html.tv .homeRow { gap: 2px; }
+html.tv .homeRow .roomRecsHead strong { font-size: 20px; letter-spacing: -.01em; }
+html.tv .homeRow .roomRecsHead small { font-size: 13px; }
+html.tv .tile strong, html.tv .homeRow .tile strong, html.tv .page .tile strong { font-size: 15px; }
+html.tv .tile small, html.tv .homeRow .tile small, html.tv .page .tile small { font-size: 13px; }
+html.tv .pageHead h2 { font-size: 30px; }
+html.tv .homeTip strong { font-size: 17px; }
+html.tv .homeTip span, html.tv .hint, html.tv .who { font-size: 14px; }
+html.tv .catCredit { font-size: 12px; }
+
+/* ---------- Ana sayfa: alt çubuk yerine sol şerit ---------- */
+html.tv .join.tabs { padding: 0 0 var(--tvY); }
+html.tv .join.tabs .page {
+  max-width: none; margin: 0;
+  padding: var(--tvY) var(--tvX) 0 calc(var(--railW) + 28px);
+}
+html.tv .join.tabs .page.narrow { max-width: calc(560px + var(--railW) + 28px); }
+html.tv .join.tabs .joinCard { padding: calc(var(--tvY) + 4vh) 16px 0 calc(var(--railW) + 16px); max-width: calc(420px + var(--railW)); }
+html.tv .join.tabs .homeNav {
+  left: 0; top: 0; bottom: 0; right: auto; transform: none;
+  flex-direction: column; justify-content: center; align-items: flex-start; gap: 6px;
+  width: var(--railW); padding: var(--tvY) 0 var(--tvY) calc(var(--tvX) - 6px);
+  border-radius: 0; overflow: visible;
+  background: linear-gradient(to right, rgba(0, 0, 0, .9), rgba(0, 0, 0, .6) 70%, rgba(0, 0, 0, 0));
+  backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none;
+  transition: width .26s var(--tvEase), background .26s ease;
+}
+/* Şerit açık (odak içinde): etiketler belirir, arkası koyulaşır */
+html.tv .join.tabs .homeNav.tvOpen {
+  width: calc(var(--tvX) + 330px);
+  background: linear-gradient(to right, rgba(0, 0, 0, .97) 0%, rgba(0, 0, 0, .94) 62%, rgba(0, 0, 0, 0));
+}
+html.tv .join.tabs:has(.homeNav.tvOpen) .page { opacity: .55; transition: opacity .26s ease; }
+html.tv .join.tabs .page { transition: opacity .26s ease; }
+html.tv .navBtn {
+  flex-direction: row; justify-content: flex-start; gap: 14px;
+  width: 54px; height: 54px; padding: 0 15px; margin: 0;
+  border-radius: 999px; font-size: 15px; font-weight: 500; overflow: hidden;
+  transition: width .26s var(--tvEase), background-color .2s ease, color .2s ease, box-shadow .2s ease, transform .2s var(--tvEase);
+}
+html.tv .navBtn > svg { flex: none; width: 24px; height: 24px; }
+html.tv .navBtn > span:not(.navPlay) { opacity: 0; transform: translateX(-6px); transition: opacity .2s ease, transform .26s var(--tvEase); }
+html.tv .homeNav.tvOpen .navBtn { width: 214px; }
+html.tv .homeNav.tvOpen .navBtn > span:not(.navPlay) { opacity: 1; transform: none; }
+html.tv .navBtn.on { color: var(--accent); }
+html.tv .navBtn:focus-visible { transform: none; color: var(--accent-ink); background: var(--accent); box-shadow: 0 0 0 6px rgba(79, 207, 127, .2), 0 8px 26px rgba(79, 207, 127, .3); }
+html.tv .navDot { top: 10px; right: auto; left: 34px; }
+/* Ortadaki "Beraber izle" şeritte taşmaz; yeşil yuvarlak simge olarak kalır */
+html.tv .navMain { width: 54px; margin: 6px 0; color: var(--text); font-size: 15px; padding: 0 7px; }
+html.tv .navPlay { width: 40px; height: 40px; margin: 0; flex: none; box-shadow: 0 6px 20px rgba(79, 207, 127, .35); }
+html.tv .navPlay svg { width: 20px; height: 20px; margin-left: 2px; }
+html.tv .navMain:focus-visible .navPlay { background: var(--accent-ink); color: var(--accent); box-shadow: none; }
+html.tv .homeNav.tvOpen .navMain { width: 214px; }
+
+/* Arama kutusu ve diğer alanlar şeritle çakışmasın */
+html.tv .pageSearch input { height: 56px; font-size: 17px; }
+
+/* ---------- Pencereler (film kartı vb.) ---------- */
+html.tv .linkDlg { padding: var(--tvY) var(--tvX); }
+html.tv .linkDlgCard, html.tv .filmCard, html.tv .listCard, html.tv .profCard { max-height: calc(100vh / var(--tvZoom, 1) - 2 * var(--tvY)); scroll-padding: 40px 0; }
+html.tv .filmClose:focus-visible { transform: scale(1.1); }
+
+/* ---------- Oda ---------- */
+html.tv .app .bar { padding: max(10px, var(--tvY)) var(--tvX) 12px; }
+html.tv .app .stage { padding: 0 var(--tvX) var(--tvY); gap: 22px; }
+html.tv #roomLabel { font-size: 22px; }
+html.tv .roomSub { font-size: 14px; }
+html.tv body { padding: 0; }
+
+/* "Dosyayı seç": halka yerine yeşil simge büyür ve parlar */
+html.tv .pick { border-radius: 24px; padding: 8px 18px; }
+html.tv .pick:focus-visible { box-shadow: none; transform: none; background: rgba(79, 207, 127, .08); }
+html.tv .pick svg { transition: transform .24s var(--tvEase), box-shadow .24s var(--tvEase); }
+html.tv .pick:focus-visible svg { transform: scale(1.12); box-shadow: 0 0 0 6px rgba(79, 207, 127, .25), 0 10px 30px rgba(79, 207, 127, .4); }
+
+/* ---------- Oynatıcı ---------- */
+html.tv .cBtn, html.tv .cRound { min-width: 48px; min-height: 48px; }
+html.tv .cBtn svg { width: 26px; height: 26px; }
+html.tv .cBtn:focus-visible, html.tv .cRound:focus-visible {
+  background: var(--accent); color: var(--accent-ink); transform: scale(1.14);
+  box-shadow: 0 0 0 6px rgba(79, 207, 127, .22), 0 8px 26px rgba(79, 207, 127, .35);
+}
+html.tv .cBig:focus-visible { transform: scale(1.1); box-shadow: 0 0 0 6px rgba(79, 207, 127, .28), 0 10px 36px rgba(79, 207, 127, .5); }
+html.tv .cTime { font-size: 16px; margin: 0 14px; }
+html.tv .cTitle { font-size: 17px; }
 html.tv .cVolRange { display: none !important; }
+/* Kumandayla yalnızca büyük oynat düğmesi yeter; ±10 için sağ/sol tuşları var */
+html.tv .cRound { display: none; }
+html.tv .videoWrap:not(.paused) .cBig { visibility: hidden; }
+/* Kontroller odaktayken gizlenmesin */
+html.tv #videoWrap:focus-within:not(.cHidden) .cBottom { opacity: 1; }
+/* İlerleme çubuğu odakta: halka yerine kalınlaşır, top büyür */
+html.tv .seek:focus-visible { box-shadow: none; transform: none; }
+html.tv .seek .seekTrack { transition: height .2s var(--tvEase), box-shadow .2s ease; }
+html.tv .seek:focus-visible .seekTrack { height: 8px; box-shadow: 0 0 18px rgba(79, 207, 127, .35); }
+html.tv .seek:focus-visible .seekThumb { transform: scale(1.5); box-shadow: 0 0 0 6px rgba(79, 207, 127, .3); }
+html.tv .seekPrev span { font-size: 15px; }
+/* Tam ekran: vw/vh yerine kenarlara yaslanır (büyütülmüş sayfada da ekranı tam kaplasın) */
+html.tv body.immersive .videoWrap, html.tv .videoWrap:fullscreen { width: auto; height: auto; inset: 0; }
+/* Tam ekranda kontroller ekran kenarından içeride */
+html.tv body.immersive .cBottom { padding: 0 var(--tvX) var(--tvY); }
+html.tv body.immersive .subLayer { left: calc(var(--tvX) + 2%); right: calc(var(--tvX) + 2%); }
+html.tv body.immersive .ctrls {
+  background:
+    linear-gradient(to top, rgba(0, 0, 0, .85), rgba(0, 0, 0, 0) 42%),
+    linear-gradient(to bottom, rgba(0, 0, 0, .4), rgba(0, 0, 0, 0) 22%);
+}
+html.tv body.immersive .chatDock { width: min(380px, 40vw); padding: var(--tvY) var(--tvX) var(--tvY) 0; }
+html.tv .tapFx { font-size: 22px; }
+
+@media (prefers-reduced-motion: reduce) {
+  html.tv *, html.tv *::before { transition-duration: .01ms !important; }
+}

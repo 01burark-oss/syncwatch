@@ -31,6 +31,7 @@ async function loadFriends() {
   } catch { return; }
   renderFriends();
   if (!$("peopleMenu").hidden) renderRoomFriends();
+  if ($("inviteMenu") && !$("inviteMenu").hidden) renderRoomFriends("inviteFriends", true);
 }
 
 function frRow(name, sub) {
@@ -138,29 +139,47 @@ function renderFriends() {
 }
 
 // ---------- Oda: "Odadakiler" menüsünde davet ----------
-function renderRoomFriends() {
-  const box = $("peopleFriends");
+const invited = new Set(); // bu odada çağrılanlar (yeniden çizilince "Çağrıldı" kalsın)
+// box: "peopleFriends" (Odadakiler menüsü) ya da "inviteFriends" (Davet et menüsü).
+// withEmpty: arkadaş yoksa ya da hepsi odadaysa kısa bir not göster.
+function renderRoomFriends(boxId, withEmpty) {
+  const box = $(boxId || "peopleFriends");
   if (!box) return;
   box.textContent = "";
   const here = new Set(members.map((m) => m.name.toLocaleLowerCase("tr")));
   const away = frData.friends.filter((f) => !here.has(f.name.toLocaleLowerCase("tr")));
-  if (!away.length) return;
+  if (!away.length) {
+    if (!withEmpty) return;
+    const p = document.createElement("p");
+    p.className = "imEmpty";
+    p.textContent = frData.friends.length
+      ? "Arkadaşlarının hepsi zaten odada."
+      : "Arkadaş ekleyince buradan tek dokunuşla çağırabilirsin. Arkadaşlar sekmesinden ekle.";
+    box.appendChild(p);
+    return;
+  }
   const head = document.createElement("p");
   head.className = "menuHead";
   head.textContent = "Arkadaşını çağır";
   box.appendChild(head);
+  // Çevrimiçi olanlar (başka bir odada) önce.
+  away.sort((a, b) => (b.room ? 1 : 0) - (a.room ? 1 : 0));
   for (const f of away) {
     const row = frRow(f.name, f.room && f.room !== roomId ? "Başka bir odada" : "");
     row.classList.add("pRow");
-    row.appendChild(frBtn("Davet et", "primary small", async (b) => {
+    if (f.room && f.room !== roomId) row.classList.add("live");
+    const btn = frBtn(invited.has(f.name) ? "Çağrıldı" : "Çağır", "primary small", async (b) => {
       const d = await frApi("/api/friends/invite", { name: f.name, room: roomId });
-      b.textContent = "Çağrıldı";
+      invited.add(f.name);
+      b.classList.add("done");
       toast(d.pushed ? `${f.name} çağrıldı, bildirim gitti` : `${f.name} çağrıldı · bildirimi kapalı, uygulamayı açınca görecek`);
-    }));
+      b.textContent = "Çağrıldı";
+    });
+    if (invited.has(f.name)) btn.classList.add("done");
+    row.appendChild(btn);
     box.appendChild(row);
   }
 }
-
 // ---------- Bildirimler (Web Push) ----------
 const pushSupported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);

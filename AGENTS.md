@@ -48,6 +48,9 @@ Proje sahibi Türkçe yazar. Arayüz metinleri, kod yorumları, commit ve PR ba�
 - `link.js`, `torrent.js`: link ve torrent kaynağı. `friends.js`: arkadaşlar ve bildirim aboneliği.
 - `tv.js`, `tv.css`: televizyon (Android TV / Google TV). Yalnızca tarayıcı kimliğinde `SyncWatchTV` varsa (uygulama TV'de ekler) ya da adrese `?tv=1` eklenince açılır (`?tv=0` kapatır); `html.tv` sınıfı koyar. Kumandanın yön tuşlarıyla en yakın öğeye geçer, açık pencere ya da menü varsa gezinme onun içinde kalır. Video açıkken odak boştaysa sağ/sol sarar, yukarı/aşağı kontrolleri açar, Tamam oynatır; oynatma başlayınca sayfa içi tam ekrana geçer. Uygulama Geri tuşunda `window.swTvBack()` çağırır (pencere/menü/tam ekran kapatır, odadan çıkar); `false` dönerse uygulama arka plana geçer. Yeni bir pencere eklersen `role="dialog"` ver ve Esc ile kapanmasını sağla, TV'de Geri tuşu böyle çalışır.
 - `pip.js`, `pip.css`: küçük pencere (resim içinde resim). Oynatıcıya tam ekranın yanına düğme ekler. Tarayıcıda videoyu tarayıcının küçük penceresine alır (oradaki oynat/durdur normal `play`/`pause` olaylarıyla senkrona gider; altyazı, pencere açıkken videonun kendi altyazı izine de yazılır). Android uygulamasında `SyncWatchPip` köprüsüne video durumunu bildirir (`state(active, playing, w, h)`, `enter()`); uygulama `window.swPipMode(on, closed)` ve küçük penceredeki düğme için `window.swPipToggle()` çağırır. `html.pipMode` küçük pencerede videodan başka her şeyi gizler. Televizyonda kapalıdır.
+- `settings.js`, `settings.css`: Ayarlar sayfası (`#pgSettings`, Profil'deki "Ayarlar" düğmesi; `showTab("settings")`). Kendi mantığı yoktur: her satır asıl özelliğin düğmesine basar ya da onun işlevini çağırır (ambiyans `#smAmbi`, otomatik altyazı `#smAutoFind`, bas-konuş `#vmPtt`, bildirim `#notifBtn` vb.), böylece odadaki menüler aynı durumu gösterir. Yeni tercih eklerken satırı buraya ekle. Ayarlar'a özgü tercihler: `sw-remain` (kalan süre, süreye dokununca da değişir, `player.js`), `sw-bubbles` (videoda sohbet balonları, `app.js` `popBubble`), `sw-autorot` (yatay videoda ekranı çevir, `app.js`), `sw-calm` (az hareket, `html.calm`, `motion.js`).
+- `motion.js`, `motion.css`: hareket katmanı (en son yüklenir). Sekme geçişi, afişlerin sırayla belirmesi, menü/pencerenin açılıp kapanması, alt çubuk göstergesi, düğme basma hissi, sohbet mesajı girişi. Yalnızca transform/opacity; gizli başlangıç sınıfları (`.mxPre`) JS çalışınca eklenir. TV'de hafif, `prefers-reduced-motion` ve `html.calm` ile kapalı.
+- `room-polish.css`: oda ve oynatıcı ince ayarları (telefon/yatay/masaüstü yerleşimi, araç ipuçları) ve "Davet et" menüsü (`#inviteMenu`: link, oda kodu, arkadaşı çağır; `app.js` + `friends.js` `renderRoomFriends(kutu, boşNot)`). Oynatıcıda `?` kısayol penceresini açar (`player.js`).
 - `sw.js`: service worker. Bilerek önbellekleme yapmaz; bildirim, ana ekrana ekleme ve inerken izlemenin `/akis/` adresi içindir.
 - `indir/syncwatch.apk` ve `indir/syncwatch-kurulum.exe`: CI'ın işlediği Android APK'sı ve Windows kurulum dosyası. Elle değiştirme.
 
@@ -132,7 +135,8 @@ APK, depodaki `mobile/syncwatch.keystore` ile imzalanır (ayar `mobile/src-tauri
 - Yazı tipi Poppins. Simgeler satır içi SVG'dir (çizgi, dolgusuz); simge kütüphanesi ekleme.
 - Her ekran hem telefonda hem masaüstünde denenmelidir; kullanım çoğunlukla telefondadır.
 - Arayüz metni Türkçe, kısa ve gündelik dilde olur.
-- `web/polish.css` ve `web/polish.js` dosyaları varsa, tek bir özelliğe ait olmayan genel görsel düzeltmeler oraya yazılır (en son yüklenir).
+- `web/polish.css` ve `web/polish.js` dosyaları varsa, tek bir özelliğe ait olmayan genel görsel düzeltmeler oraya yazılır. Animasyonlar `motion.css`/`motion.js`'e (en son yüklenen) yazılır; süre ve eğri için oradaki `--ease-out`, `--dur-1/2/3` değişkenlerini kullan.
+- Televizyonda gezinme sol kenardaki raydır (`tv.css`, alt çubuk TV'de ray olur); yeni bir sayfa eklersen kumandayla ulaşılabildiğini dene.
 
 ## Ürün kararları (değiştirme)
 
