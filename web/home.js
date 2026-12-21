@@ -10,35 +10,170 @@ const joinEl = $("join");
 const TAB_ORDER = ["home", "search", "watch", "friends", "profile", "settings"];
 let homeLoaded = 0;
 let pgTab = "liked";
+const KINDS = ["all", "movie", "tv", "doc", "anim", "anime"];
+let homeKind = KINDS.includes(localStorage.getItem("sw-homekind")) ? localStorage.getItem("sw-homekind") : "all";
+let homeGenre = null;        // ana sayfada açık kategori: { disc, title }
+let genreList = null;        // { movie: [{id,name}], tv: [...] }
+let homeSeq = 0;
 
-function recRow(title, items, subOf, hint) {
+function recRow(title, items, subOf, hint, onAll) {
   const sec = catEl("section", "homeRow");
   const head = catEl("div", "roomRecsHead");
   head.appendChild(catEl("strong", "", title));
   if (hint) head.appendChild(catEl("small", "", hint));
+  if (onAll) {
+    const all = catEl("button", "rowAll", "Tümünü gör");
+    all.type = "button";
+    all.addEventListener("click", onAll);
+    head.appendChild(all);
+  }
   const row = catEl("div", "recsRow");
   for (const x of items) row.appendChild(filmTile(x, subOf ? subOf(x) : ""));
   sec.append(head, row);
   return sec;
 }
 
+// ---------- Kategoriler ----------
+async function getGenres() {
+  if (genreList) return genreList;
+  const d = await catApi("/api/tmdb/genres");
+  if (d && Array.isArray(d.movie)) genreList = d;
+  return genreList || { movie: [], tv: [] };
+}
+function genreChips(list, type, onPick) {
+  const row = catEl("div", "genreChips");
+  for (const g of list) {
+    const b = catEl("button", "genreChip", g.name);
+    b.type = "button";
+    b.addEventListener("click", () => onPick({ disc: { type, genre: g.id, sort: "pop" }, title: g.name }));
+    row.appendChild(b);
+  }
+  return row;
+}
+const SORTS = [["pop", "Popüler"], ["top", "En sevilen"], ["new", "En yeni"]];
+const typeWord = (t) => (t === "tv" ? "Dizi" : "Film");
+// Bir kategorinin afiş ızgarası: sıralama seçimi ve "Daha fazla göster".
+function drawGenreView(box, view, onBack) {
+  box.textContent = "";
+  const head = catEl("div", "genreHead");
+  const back = catEl("button", "ghost genreBack", "‹ Geri");
+  back.type = "button";
+  back.addEventListener("click", onBack);
+  const title = catEl("h3", "", view.title);
+  head.append(back, title, catEl("small", "", typeWord(view.disc.type) + (view.disc.lang === "ja" ? " · Japon yapımı" : "")));
+  const sorts = catEl("div", "catTabs genreSorts");
+  for (const [k, label] of SORTS) {
+    const b = catEl("button", "catTab" + ((view.disc.sort || "pop") === k ? " on" : ""), label);
+    b.type = "button";
+    b.addEventListener("click", () => {
+      if ((view.disc.sort || "pop") === k) return;
+      view.disc = { ...view.disc, sort: k };
+      drawGenreView(box, view, onBack);
+    });
+    sorts.appendChild(b);
+  }
+  const grid = catEl("div", "tiles");
+  const more = catEl("button", "ghost genreMore", "Daha fazla göster");
+  more.type = "button";
+  more.hidden = true;
+  const note = catNote("Yükleniyor…");
+  box.append(head, sorts, note, grid, more);
+  const seen = new Set();
+  let page = 0;
+  const my = (view.seq = (view.seq || 0) + 1);
+  const load = async () => {
+    more.disabled = true;
+    const q = new URLSearchParams({ type: view.disc.type, genre: view.disc.genre, sort: view.disc.sort || "pop", page: page + 1 });
+    if (view.disc.lang) q.set("lang", view.disc.lang);
+    const d = await catApi("/api/tmdb/discover?" + q);
+    if (my !== view.seq) return;
+    more.disabled = false;
+    if (d.error) { note.textContent = d.nokey ? "Film kataloğu henüz ayarlanmadı." : d.error; note.hidden = false; return; }
+    page = d.page;
+    for (const x of d.items || []) {
+      const k = tmKey(x);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      grid.appendChild(filmTile(x));
+    }
+    note.hidden = seen.size > 0;
+    if (!seen.size) note.textContent = "Bu kategoride bir şey bulunamadı.";
+    more.hidden = !d.more;
+  };
+  more.addEventListener("click", load);
+  load();
+}
+
+function openHomeGenre(view) {
+  homeGenre = view;
+  $("pgHome").classList.add("inGenre");
+  drawGenreView($("homeRows"), view, closeHomeGenre);
+  window.scrollTo(0, 0);
+}
+function closeHomeGenre() {
+  homeGenre = null;
+  $("pgHome").classList.remove("inGenre");
+  loadHome(true);
+}
+
+function setHomeKind(kind) {
+  if (!KINDS.includes(kind)) return;
+  homeKind = kind;
+  localStorage.setItem("sw-homekind", kind);
+  homeGenre = null;
+  $("pgHome").classList.remove("inGenre");
+  loadHome(true);
+}
+
+async function drawKindBar() {
+  const pg = $("pgHome");
+  pg.dataset.kind = homeKind;
+  for (const b of $("homeKinds").children) {
+    const on = b.dataset.kind === homeKind;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
+  }
+  const box = $("homeGenres");
+  if (homeKind !== "movie" && homeKind !== "tv") { box.hidden = true; box.textContent = ""; return; }
+  const type = homeKind;
+  const g = await getGenres();
+  if (homeKind !== type) return;
+  box.textContent = "";
+  box.appendChild(genreChips(g[type] || [], type, openHomeGenre));
+  box.hidden = !box.firstChild.children.length;
+}
+
 async function loadHome(force) {
+  if (homeGenre) return;
   if (!force && Date.now() - homeLoaded < 10 * 60 * 1000) return;
   homeLoaded = Date.now();
+  const my = ++homeSeq;
+  const kind = homeKind;
+  drawKindBar();
   const box = $("homeRows");
-  if (!box.children.length) box.appendChild(catNote("Yükleniyor…"));
-  const [recs, home] = await Promise.all([catApi("/api/tmdb/recs"), catApi("/api/tmdb/home")]);
+  if (force || !box.children.length) { box.textContent = ""; box.appendChild(catNote("Yükleniyor…")); }
+  const withRecs = kind === "all" || kind === "movie" || kind === "tv";
+  const [recs, home] = await Promise.all([
+    withRecs ? catApi("/api/tmdb/recs") : Promise.resolve({}),
+    catApi("/api/tmdb/home" + (kind === "all" ? "" : "?type=" + kind)),
+  ]);
+  if (my !== homeSeq || homeGenre) return;
   box.textContent = "";
   if (home.nokey) { box.appendChild(catNote("Film kataloğu henüz ayarlanmadı.")); homeLoaded = 0; return; }
   if (home.error) { box.appendChild(catNote(home.error)); homeLoaded = 0; return; }
-  if (recs.items && recs.items.length && recs.basis === "likes") {
-    box.appendChild(recRow("Sana öneriler", recs.items, (x) => (x.because ? `${x.because} gibi` : ""), "Beğendiklerine göre"));
-  } else {
+  const recItems = (recs.items || []).filter((x) => kind === "all" || x.type === kind);
+  if (withRecs && recItems.length >= 4 && recs.basis === "likes") {
+    box.appendChild(recRow("Sana öneriler", recItems, (x) => (x.because ? `${x.because} gibi` : ""), "Beğendiklerine göre"));
+  } else if (kind === "all") {
     const tip = catEl("div", "homeTip");
     tip.append(catEl("strong", "", "Zevkinize göre öneriler"), catEl("span", "", "Bir filme dokunup Beğendim'e bas. Beğendikçe burada sana özel öneriler çıkar; odada ikinizin ortak zevkine göre seçilir."));
     box.appendChild(tip);
   }
-  for (const r of home.rows || []) box.appendChild(recRow(r.title, r.items));
+  for (const r of home.rows || []) {
+    const onAll = r.disc ? () => openHomeGenre({ disc: { ...r.disc }, title: r.title }) : null;
+    box.appendChild(recRow(r.title, r.items, null, "", onAll));
+  }
+  if (!box.children.length) box.appendChild(catNote("Şu an gösterilecek bir şey yok."));
 }
 
 function drawProfilePage() {
@@ -91,18 +226,62 @@ function showTab(tab) {
   if (tab === "settings" && typeof drawSettings === "function") drawSettings();
 }
 
-// Arama sayfası boşken: çok izlenenlerden bir ızgara.
+// Arama sayfası boşken: kategoriler (Film / Dizi) ve çok izlenenlerden bir ızgara.
+let exType = "movie";
 async function fillSearchIdle() {
-  const d = await catApi("/api/tmdb/home");
   const box = $("exIdle");
   box.textContent = "";
+  const cats = catEl("section", "exCats");
+  const head = catEl("div", "exCatsHead");
+  head.appendChild(catEl("p", "menuHead", "Kategoriler"));
+  const tabs = catEl("div", "catTabs");
+  for (const [t, label] of [["movie", "Filmler"], ["tv", "Diziler"]]) {
+    const b = catEl("button", "catTab" + (exType === t ? " on" : ""), label);
+    b.type = "button";
+    b.addEventListener("click", () => { if (exType !== t) { exType = t; fillSearchIdle(); } });
+    tabs.appendChild(b);
+  }
+  head.appendChild(tabs);
+  cats.appendChild(head);
+  box.appendChild(cats);
+  const trend = catEl("div");
+  box.appendChild(trend);
+  const [g, d] = await Promise.all([getGenres(), catApi("/api/tmdb/home")]);
+  const list = [...(g[exType] || [])];
+  cats.appendChild(genreChips(list, exType, openSearchGenre));
+  // Anime ayrı bir düğme: Japon yapımı animasyon.
+  const anime = catEl("button", "genreChip", "Anime");
+  anime.type = "button";
+  anime.addEventListener("click", () => openSearchGenre({ disc: { type: exType, genre: 16, lang: "ja", sort: "pop" }, title: "Anime" }));
+  cats.lastChild.appendChild(anime);
   const row = d.rows && d.rows[0];
   if (!row) return;
-  box.appendChild(catEl("p", "menuHead", row.title));
-  box.appendChild(tileGrid(row.items));
+  trend.appendChild(catEl("p", "menuHead", row.title));
+  trend.appendChild(tileGrid(row.items));
+}
+function openSearchGenre(view) {
+  $("exIdle").hidden = true;
+  const box = $("exGenre");
+  box.hidden = false;
+  drawGenreView(box, view, closeSearchGenre);
+  window.scrollTo(0, 0);
+}
+function closeSearchGenre() {
+  const box = $("exGenre");
+  box.hidden = true;
+  box.textContent = "";
+  $("exIdle").hidden = !$("exResults").hidden;
 }
 
-bindSearch($("exInput"), $("exResults"), (on) => { $("exIdle").hidden = on; }, (items) => tileGrid(items));
+$("homeKinds").addEventListener("click", (e) => {
+  const b = e.target.closest(".kindBtn");
+  if (b && (b.dataset.kind !== homeKind || homeGenre)) setHomeKind(b.dataset.kind);
+});
+
+bindSearch($("exInput"), $("exResults"), (on) => {
+  if (on) closeSearchGenre();
+  $("exIdle").hidden = on;
+}, (items) => tileGrid(items));
 $("homeNav").addEventListener("click", (e) => {
   const b = e.target.closest(".navBtn");
   if (b) showTab(b.dataset.tab);
@@ -155,7 +334,7 @@ function stepTab(dir) {
 joinEl.addEventListener("pointerdown", (e) => {
   swipe = null;
   if (!joinEl.classList.contains("tabs") || (e.pointerType === "mouse" && e.button !== 0)) return;
-  if (e.target.closest(".recsRow, .homeNav, input, textarea, .catTabs")) return;
+  if (e.target.closest(".recsRow, .homeNav, input, textarea, .catTabs, .kindRow, .genreRow")) return;
   swipe = { x: e.clientX, y: e.clientY, id: e.pointerId };
 });
 joinEl.addEventListener("pointerup", (e) => {

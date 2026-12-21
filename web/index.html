@@ -90,6 +90,16 @@
       <div id="frInvites"></div>
       <!-- Yapay zekâ önerisi kutusu (ai.js doldurur) -->
       <div id="aiBox"></div>
+      <!-- Tümü / Filmler / Diziler / Belgeseller... ve kategori düğmeleri (home.js) -->
+      <div id="homeKinds" class="kindRow" role="tablist" aria-label="Ne tür içerik">
+        <button class="kindBtn" type="button" role="tab" data-kind="all">Tümü</button>
+        <button class="kindBtn" type="button" role="tab" data-kind="movie">Filmler</button>
+        <button class="kindBtn" type="button" role="tab" data-kind="tv">Diziler</button>
+        <button class="kindBtn" type="button" role="tab" data-kind="doc">Belgeseller</button>
+        <button class="kindBtn" type="button" role="tab" data-kind="anim">Animasyon</button>
+        <button class="kindBtn" type="button" role="tab" data-kind="anime">Anime</button>
+      </div>
+      <div id="homeGenres" class="genreRow" hidden></div>
       <!-- İzlemeye devam et (devam.js doldurur) -->
       <div id="homeCont" class="homeRows" hidden></div>
       <div id="homeRows" class="homeRows"></div>
@@ -102,6 +112,7 @@
       </div>
       <div id="exResults" hidden></div>
       <div id="exIdle"></div>
+      <div id="exGenre" class="homeRows" hidden></div>
     </div>
     <div id="pgFriends" class="page narrow">
       <header class="pageHead"><h2>Arkadaşlar</h2></header>
