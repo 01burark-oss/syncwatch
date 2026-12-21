@@ -186,3 +186,8 @@ html.tv .tapFx { font-size: 22px; }
 @media (prefers-reduced-motion: reduce) {
   html.tv *, html.tv *::before { transition-duration: .01ms !important; }
 }
+
+/* Altyazı: TV'de vw ölçüsü (sayfa büyütmesiyle birlikte) yazıyı ekranın yarısına
+   taşıyordu. Ekran yüksekliğine göre ölçülür, büyütme payı çıkarılır. */
+html.tv body .videoWrap .subLayer { font-size: calc(3.2vh / var(--tvZoom, 1) * var(--subScale, 1)); }
+html.tv body.immersive .videoWrap .subLayer { font-size: calc(3.8vh / var(--tvZoom, 1) * var(--subScale, 1)); }
