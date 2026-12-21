@@ -566,6 +566,7 @@ function onMessage(m) {
       myId = m.id;
       roomAlone = !!m.alone;
       firstState = true;
+      ask = null; // kopukken bitmiş olabilir; sürüyorsa sunucu hemen ardından yeniden yollar
       // resumed: sunucu kopmadan önceki kaydı sürdürüyor; kopukken kapatılanları da bildir.
       if (typeof camOn !== "undefined" && (camOn || m.resumed)) send({ type: "cam", on: camOn });
       if (m.resumed && !myFile) send({ type: "file", file: null });
