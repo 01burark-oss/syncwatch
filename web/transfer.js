@@ -820,7 +820,7 @@ async function akisSink(dirName, name, handle, only) {
     readable: true,
     async reopen(max) {
       sink.failed = null;
-      if (open && max == null) written = (await akisCall("flush")).size;
+      if (open && max == null) written = (await akisCall("flush", { resume: true })).size;
       else {
         akisOwner = sink;
         written = (await akisCall("open", { dir: dirName, name, only: !!only, max })).size;
