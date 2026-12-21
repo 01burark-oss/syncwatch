@@ -42,6 +42,7 @@ export interface Env {
   TMDB_BASE?: string;
   // IMDb / Rotten Tomatoes / Metacritic puanları (OMDb, ücretsiz anahtar); yoksa puanlar görünmez.
   OMDB_API_KEY?: string;
+  FANART_API_KEY?: string;
   OMDB_BASE?: string;
   // Torrentio adresi; varsayılanı dış servis, yalnızca yerel testte değiştirilir.
   TORRENTIO_BASE?: string;

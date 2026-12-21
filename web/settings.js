@@ -437,7 +437,7 @@ const stUI = (function () {
     about.append(
       mk("strong", "", "SyncWatch"),
       mk("span", "", "Uzakta da yan yana izleyin."),
-      mk("small", "", "Film bilgileri TMDB'den alınır. SyncWatch, TMDB tarafından onaylanmış ya da sertifikalandırılmış değildir."),
+      mk("small", "", "Film bilgileri TMDB'den alınır. SyncWatch, TMDB tarafından onaylanmış ya da sertifikalandırılmış değildir. Başlık logoları ve geniş görsellerin çoğu fanart.tv'den gelir."),
     );
     body.appendChild(about);
   }
