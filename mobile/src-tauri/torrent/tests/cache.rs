@@ -121,6 +121,8 @@ async fn plays_through_a_small_cache() {
     // Geri sar: baş kısmı hâlâ duruyor (sabit); ortası atılmıştı, yeniden iner.
     read_all(&e, 0, 300_000, &film).await;
     read_all(&e, 4_000_000, 5_500_000, &film).await;
+    // Hız sınırı (önbellek doluyken) bir sonraki turda kalkar.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
     let st = e.status();
     assert_eq!(st.phase, Phase::Downloading, "önbellekte dosya hiç bitmez: {st:?}");
     assert!(st.ahead_bytes > 0 && st.ahead_cap > 0, "{st:?}");

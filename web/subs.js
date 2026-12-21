@@ -1148,7 +1148,11 @@ async function subAutoAnswer(m) {
     if (!shareSubtitle(name, buf, { toast: "Türkçe altyazı bulundu ve eklendi" })) return false;
     findUrl = r.url;
     // Dosyayla birebir eşleşen altyazı zaten doğru zamanlıdır.
-    if (!r.hashMatch) setTimeout(() => { if (w.seq === subAutoSeq) autoSync(true); }, 300);
+    // TV'de sesle eşitleme kendiliğinden çalışmaz: zayıf işlemcide (ses çözme ve
+    // konuşma arama) görüntüyü dakikalarca takıltıyordu. Altyazı menüsündeki
+    // "Otomatik eşitle" ile elle yapılabilir.
+    const weak = typeof tIsTv === "function" && tIsTv();
+    if (!r.hashMatch && !weak) setTimeout(() => { if (w.seq === subAutoSeq) autoSync(true); }, 300);
     return true;
   };
   for (const r of w.results.filter((x) => !x.forced).slice(0, 4)) {
