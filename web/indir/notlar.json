@@ -1,5 +1,5 @@
-{"items":[{"t":"Güncellemelere sürüm notları: kartta \"Bu sürümde\", Ayarlar'da \"Neler yeni\"","d":"2026-12-21","android":66,"windows":null,"pr":92},
-{"t":"Filmler ve Diziler sekmesinde sonsuz kaydırma","d":"2026-12-21","android":66,"windows":null,"pr":93},
+{"items":[{"t":"Güncellemelere sürüm notları: kartta \"Bu sürümde\", Ayarlar'da \"Neler yeni\"","d":"2026-12-21","android":66,"windows":33,"pr":92},
+{"t":"Filmler ve Diziler sekmesinde sonsuz kaydırma","d":"2026-12-21","android":66,"windows":33,"pr":93},
 {"t":"Torrent kaynaklarında İzle ve İndir iki ayrı seçenek","d":"2026-12-21","android":63,"windows":30,"pr":91},
 {"t":"Torrent ev modemini kilitlemesin: bağlantı denemelerine ve DHT'ye sınır","d":"2026-12-21","android":63,"windows":30,"pr":89,"app":["android","windows"]},
 {"t":"Önerilere Trakt: bunu sevenler ve çok izlenenler","d":"2026-12-21","android":61,"windows":28,"pr":90},
