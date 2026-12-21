@@ -1,0 +1,107 @@
+/* Ön sıradaki siz (oturan.js): sol alt köşede iki küçük karakter.
+   Yalnızca transform/opacity animasyonu; tepki yokken hiçbir şey oynamaz. */
+.sitBox {
+  --sitW: clamp(40px, 4.6vw, 60px);
+  position: absolute; z-index: 3; pointer-events: none;
+  left: max(12px, env(safe-area-inset-left));
+  bottom: calc(var(--ctrlH, 76px) + 16px);
+  display: none; align-items: flex-end; gap: 4px;
+  transition: bottom .25s ease, opacity .25s ease;
+}
+.sitBox.on { display: flex; }
+.videoWrap.empty .sitBox, html.pipMode .sitBox { display: none; }
+.videoWrap.cHidden .sitBox { bottom: 10px; opacity: .85; }
+body.immersive .videoWrap.cHidden .sitBox { bottom: max(10px, env(safe-area-inset-bottom)); }
+
+.sitAv { position: relative; width: var(--sitW); flex: none; transform-origin: 50% 100%; }
+.sitAv svg, .sitAv .sitImg {
+  display: block; width: 100%; height: auto; overflow: visible;
+  image-rendering: pixelated; filter: drop-shadow(0 3px 5px rgba(0,0,0,.55));
+}
+.sitAv svg, .sitAv svg * { stroke: none !important; }
+.sitAv .eyesC, .sitAv .m, .sitAv .brow, .sitAv .tear, .sitAv .blush { display: none; }
+.sitAv .mSmile { display: inline; }
+.sitTag {
+  position: absolute; left: 50%; top: 100%; transform: translateX(-50%); margin-top: 2px;
+  font-size: 9px; font-weight: 700; line-height: 1; color: #fff; white-space: nowrap;
+  padding: 1px 5px; border-radius: 99px; background: rgba(0,0,0,.55);
+  opacity: 0; transition: opacity .25s ease;
+}
+.videoWrap:not(.cHidden) .sitTag { opacity: 1; }
+
+/* Yüz ifadeleri */
+.sitAv[data-mood="laugh"] .eyes, .sitAv[data-mood="love"] .eyes, .sitAv[data-mood="hype"] .eyes { display: none; }
+.sitAv[data-mood="laugh"] .eyesC, .sitAv[data-mood="love"] .eyesC, .sitAv[data-mood="hype"] .eyesC { display: inline; }
+.sitAv[data-mood="laugh"] .mSmile, .sitAv[data-mood="hype"] .mSmile, .sitAv[data-mood="catch"] .mSmile { display: none; }
+.sitAv[data-mood="laugh"] .mBig, .sitAv[data-mood="hype"] .mBig, .sitAv[data-mood="catch"] .mBig { display: inline; }
+.sitAv[data-mood="love"] .blush, .sitAv[data-mood="comfort"] .blush { display: inline; }
+.sitAv[data-mood="shock"] .mSmile { display: none; }
+.sitAv[data-mood="shock"] .mO { display: inline; }
+.sitAv[data-mood="sad"] .mSmile, .sitAv[data-mood="angry"] .mSmile { display: none; }
+.sitAv[data-mood="sad"] .mSad, .sitAv[data-mood="angry"] .mSad, .sitAv[data-mood="sad"] .tear, .sitAv[data-mood="angry"] .brow { display: inline; }
+
+/* Hareketler */
+.sitAv[data-mood="laugh"] { animation: sitLaugh .2s ease-in-out 7; }
+.sitAv[data-mood="shock"] { animation: sitJump .6s cubic-bezier(.2,.8,.3,1); }
+.sitAv[data-mood="sad"] { animation: sitDroop 1.6s ease forwards; }
+.sitAv[data-mood="angry"] { animation: sitShake .12s linear 8; }
+.sitAv[data-mood="nod"] { animation: sitHop .45s ease 2; }
+.sitAv[data-mood="hype"] { animation: sitHop .3s ease 4; }
+.sitAv[data-mood="throw"] { animation: sitThrow .5s ease 2; }
+.sitAv[data-mood="catch"] { animation: sitHop .4s ease .45s 2; }
+.sitAv[data-mood="love"] { animation: sitBeat .4s ease 3; }
+.sitAv[data-mood="comfort"] { animation: sitLeanIn 1.6s ease; }
+.sitAv.self[data-mood="comfort"] { --lean: -1; }
+.sitAv:not(.self)[data-mood="comfort"] { --lean: 1; }
+
+/* Kalp: ikisi birbirine doğru eğilir */
+.sitBox.duo.lean .sitAv:not(.self) { animation: sitLeanR 2.2s ease; }
+.sitBox.duo.lean .sitAv.self { animation: sitLeanL 2.2s ease; }
+
+@keyframes sitLaugh { 0%,100% { transform: translateY(0) rotate(0); } 50% { transform: translateY(-3px) rotate(-4deg); } }
+@keyframes sitJump { 0% { transform: translateY(0) scale(1); } 15% { transform: translateY(2px) scale(1.08, .9); } 45% { transform: translateY(-16px) scale(.95, 1.08); } 80% { transform: translateY(0) scale(1.05, .95); } 100% { transform: none; } }
+@keyframes sitDroop { 0% { transform: none; } 25%,80% { transform: translateY(3px) scale(1.04, .9); } 100% { transform: none; } }
+@keyframes sitShake { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-2px); } 75% { transform: translateX(2px); } }
+@keyframes sitHop { 0%,100% { transform: translateY(0); } 40% { transform: translateY(-7px); } }
+@keyframes sitThrow { 0%,100% { transform: rotate(0); } 35% { transform: rotate(-10deg); } 60% { transform: rotate(6deg); } }
+@keyframes sitBeat { 0%,100% { transform: scale(1); } 40% { transform: scale(1.1); } }
+@keyframes sitLeanIn { 0%,100% { transform: none; } 25%,75% { transform: rotate(calc(var(--lean, 1) * 12deg)); } }
+@keyframes sitLeanR { 0%,100% { transform: none; } 20%,80% { transform: translateX(4px) rotate(12deg); } }
+@keyframes sitLeanL { 0%,100% { transform: none; } 20%,80% { transform: translateX(-4px) rotate(-12deg); } }
+
+/* Başın üstündeki küçük emoji */
+.sitPop {
+  position: absolute; left: 50%; bottom: 100%; font-size: calc(var(--sitW) * .5); line-height: 1;
+  animation: sitPopUp 1.5s cubic-bezier(.2,.7,.3,1) forwards;
+}
+@keyframes sitPopUp {
+  0% { transform: translate(-50%, 8px) scale(.3); opacity: 0; }
+  20% { transform: translate(-50%, -4px) scale(1.1); opacity: 1; }
+  75% { opacity: 1; }
+  100% { transform: translate(-50%, -26px) scale(.9); opacity: 0; }
+}
+/* Fırlatılan mısır */
+.sitCorn {
+  position: absolute; bottom: 60%; font-size: calc(var(--sitW) * .3); line-height: 1; opacity: 0;
+  animation: sitCorn .9s ease-in forwards;
+}
+@keyframes sitCorn {
+  0% { transform: translate(0, 0) rotate(0); opacity: 1; }
+  45% { transform: translate(calc(var(--dx) * .5), -22px) rotate(180deg); opacity: 1; }
+  100% { transform: translate(var(--dx), 4px) rotate(360deg); opacity: 0; }
+}
+
+/* Kamera da sol alttaysa avatarların üstünde dursun; sohbet balonları da. */
+.videoWrap:has(.sitBox.on) #camLayer.posL.posB { bottom: calc(var(--ctrlH, 76px) + 16px + clamp(40px, 4.6vw, 60px) * 1.1); }
+.videoWrap.cHidden:has(.sitBox.on) #camLayer.posL.posB { bottom: calc(20px + clamp(40px, 4.6vw, 60px) * 1.1); }
+.videoWrap:has(.sitBox.on) .bubbleLayer { bottom: calc(96px + clamp(40px, 4.6vw, 60px)); }
+.videoWrap.cHidden:has(.sitBox.on) .bubbleLayer { bottom: calc(24px + clamp(40px, 4.6vw, 60px)); }
+
+@media (max-width: 820px) {
+  body:not(.immersive) .sitBox { --sitW: 32px; left: 8px; }
+}
+html.tv .sitBox { --sitW: 52px; }
+@media (prefers-reduced-motion: reduce) {
+  .sitAv, .sitBox .sitAv, .sitPop, .sitCorn { animation-duration: .01s !important; animation-iteration-count: 1 !important; }
+}
+html.calm .sitAv, html.calm .sitBox .sitAv { animation: none !important; }
