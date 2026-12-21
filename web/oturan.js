@@ -147,7 +147,7 @@ function sitBox() {
 // web/avatarlar/liste.json  {"hesapadı": {"normal": "x.png", "gulme": "...", ...}}
 // Hesap adı küçük harfle anahtardır. Olmayan ifade için "normal" kullanılır.
 // Listede olmayan hesaplara yukarıdaki üretilmiş karakter çizilir.
-const SIT_FRAME = { love: "mutlu", comfort: "mutlu", laugh: "gulme", shock: "sasirma", sad: "uzgun", angry: "kizgin", nod: "mutlu", hype: "mutlu", catch: "mutlu", throw: "normal", startle: "sasirma" };
+const SIT_FRAME = { love: "mutlu", comfort: "normal", laugh: "gulme", shock: "sasirma", sad: "uzgun", angry: "kizgin", nod: "mutlu", hype: "mutlu", catch: "mutlu", throw: "normal", startle: "sasirma" };
 let sitList = null;
 fetch("avatarlar/liste.json", { cache: "no-cache" })
   .then((r) => (r.ok ? r.json() : {}))
@@ -310,7 +310,7 @@ function sitBucket(el) {
   if (!el) return;
   const k = document.createElement("span");
   k.className = "sitBucket";
-  k.textContent = "🍿";
+  if (!el.classList.contains("img")) k.textContent = "🍿"; // hazır çizimde kova zaten elinde
   el.appendChild(k);
   setTimeout(() => k.remove(), 1900);
   const outer = el.classList.contains("self") ? 1 : -1; // boştaki el dış tarafta
