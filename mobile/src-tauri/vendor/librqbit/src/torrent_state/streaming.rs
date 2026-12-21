@@ -101,6 +101,18 @@ impl TorrentStreams {
         Interleave { all: all.into() }
     }
 
+    // SYNCWATCH: her akışın şu an beklediği parça (oynatıcı tam burada duruyor).
+    pub(crate) fn urgent_pieces(&self, lengths: &Lengths) -> Vec<ValidPieceIndex> {
+        let mut v: Vec<_> = self
+            .streams
+            .iter()
+            .filter_map(|s| s.value().current_piece(lengths).map(|p| p.id))
+            .collect();
+        v.sort_unstable_by_key(|p| p.get());
+        v.dedup();
+        v
+    }
+
     pub(crate) fn wake_streams_on_piece_completed(
         &self,
         piece_id: ValidPieceIndex,

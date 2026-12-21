@@ -168,6 +168,43 @@ impl PieceTracker {
         AcquireResult::NoneAvailable
     }
 
+    // SYNCWATCH: oynatıcının beklediği parça (ileri sarınca) yavaş bir eşte
+    // kaldıysa daha hızlı bir eş hemen devralsın. Gelmiş bloklar yeniden
+    // istenmez (bkz. is_chunk_downloaded). Normal çalma eşiği 3x/10x idi; sarınca
+    // görüntü o tek parçayı beklediği için burada eşik 1.5x ve en az 1.5 sn.
+    pub fn try_steal_urgent<P, S>(
+        &mut self,
+        peer: PeerHandle,
+        peer_avg_time: Option<Duration>,
+        urgent: &[ValidPieceIndex],
+        peer_has_piece: P,
+        can_steal: S,
+    ) -> Option<AcquireResult>
+    where
+        P: Fn(ValidPieceIndex) -> bool,
+        S: Fn(ValidPieceIndex) -> bool,
+    {
+        let my_avg = peer_avg_time?;
+        let min_elapsed = Duration::from_secs_f64((my_avg.as_secs_f64() * 1.5).max(1.5));
+        let (piece, old_peer) = urgent
+            .iter()
+            .filter_map(|p| self.inflight.get(p).map(|i| (*p, i)))
+            .filter(|(_, i)| i.peer != peer && i.started.elapsed() >= min_elapsed)
+            .filter(|(p, _)| peer_has_piece(*p))
+            .max_by_key(|(_, i)| i.started.elapsed())
+            .map(|(p, i)| (p, i.peer))?;
+        if !can_steal(piece) {
+            return None;
+        }
+        let info = self.inflight.get_mut(&piece)?;
+        info.peer = peer;
+        info.started = Instant::now();
+        Some(AcquireResult::Stolen {
+            piece,
+            from_peer: old_peer,
+        })
+    }
+
     /// Reserve a piece: remove from queue, add to inflight.
     fn reserve_piece(&mut self, piece: ValidPieceIndex, peer: PeerHandle) -> AcquireResult {
         self.chunks.reserve_needed_piece(piece);

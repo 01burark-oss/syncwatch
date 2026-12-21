@@ -17,5 +17,13 @@ connect_burst` ile verilir; verilmezse eskisi gibi sınırsızdır.
 - src/peer_connection.rs: bağlanmadan önce `connect_slot` beklenir
 - src/session.rs: seçenekler bağlayıcıya geçirilir
 
+İleri sarınca donmasın diye (2026-12): oynatıcının beklediği parça yavaş bir
+eşte kaldıysa (1.5x, en az 1.5 sn) hızlı eş devralır; devralınan parçada
+önceki eşten gelmiş bloklar yeniden istenmez.
+- src/piece_tracker.rs: `try_steal_urgent`
+- src/torrent_state/streaming.rs: `urgent_pieces`
+- src/chunk_tracker.rs: `is_chunk_downloaded`
+- src/torrent_state/live/mod.rs: `acquire_next_piece` ve parça isteme döngüsü
+
 Kullanılmayan web arayüzü (webui/) ve test kaynakları (resources/) silindi.
 Yeni librqbit sürümüne geçerken bu yamaları yeniden uygulamak gerekir.
