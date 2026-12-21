@@ -677,7 +677,9 @@ async function nextEpisode(env: TmEnv, id: number, season: number, episode: numb
   // Bölüm listesi alınamadıysa sıradaki numara varsayılır.
   if (!cur) return { season, episode: episode + 1, name: "" };
   if (!cur.episodes.some((e: any) => e.n === episode)) return null;
-  const nx = await seasonEpisodes(env, id, season + 1).catch(() => null);
+  // Sonraki sezon yoksa TMDB 404 verir; başka hatada dizi bitti sayılıp listeden silinmesin.
+  const nx = await seasonEpisodes(env, id, season + 1)
+    .catch((err) => { if (/^tmdb 404/.test(String(err?.message))) return null; throw err; });
   const b = nx?.episodes.sort((x: any, y: any) => x.n - y.n)[0];
   // Tarihi bile belli olmayan gelecek sezon sayılmaz.
   if (!b || (!b.date && !nx!.episodes.some((e: any) => e.date && e.date <= today))) return null;
