@@ -277,6 +277,29 @@ else if (!desktopApp && onWindows) {
   $("getApp").hidden = false;
 }
 
+// ---------- Gösterilen ad ----------
+// Dosya adı yerine film adı: katalog eşleşince (catalog.js filmLabelNow) TMDB adı,
+// eşleşmeden önce ya da eşleşmezse dosya adının temizlenmiş hali.
+// "Spider-Man.Brand.New.Day.2026.1080p.WEBRip.x264-[YTS].mp4" -> "Spider-Man Brand New Day (2026)"
+let filmLabelNow = "";
+let filmLabelFor = ""; // eşleşen dosyanın asıl adı (başka dosyaya eski ad yazılmasın)
+const VIDEO_EXT = /\.(mp4|mkv|webm|avi|mov|m4v|ts|m2ts|wmv|flv|mpg|mpeg|ogv)$/i;
+function niceName(raw) {
+  let n = String(raw || "").trim();
+  if (!n) return "";
+  const looksFile = VIDEO_EXT.test(n) || /[._](1080p|720p|2160p|480p|web|bluray|brrip|hdtv|x264|x265|h264|hevc)/i.test(n);
+  if (!looksFile) return n;
+  n = n.replace(VIDEO_EXT, "").replace(/\[[^\]]*\]|\([^)]*(rip|web|1080|720|2160|x26|yts|rarbg)[^)]*\)/gi, " ");
+  n = n.replace(/[._]+/g, " ").replace(/\s+/g, " ").trim();
+  const ep = n.match(/^(.*?)\s*\bS(\d{1,2})\s*E(\d{1,3})\b/i) || n.match(/^(.*?)\s*\b(\d{1,2})x(\d{1,3})\b/i);
+  if (ep && ep[1]) return `${ep[1].replace(/[\s-]+$/, "")} · ${+ep[2]}. sezon ${+ep[3]}. bölüm`;
+  const yr = n.match(/^(.+?)\s*[(-]?\b((?:19|20)\d{2})\b[)]?(\s|$)/);
+  if (yr && yr[1].length > 1) return `${yr[1].replace(/[\s-]+$/, "")} (${yr[2]})`;
+  const cut = n.search(/\b(2160p|1080p|720p|480p|4k|uhd|web[- ]?dl|webrip|web|bluray|blu-ray|brrip|bdrip|dvdrip|hdtv|hdrip|x264|x265|h ?264|h ?265|hevc|aac|ac3|dts|proper|repack|extended|unrated)\b/i);
+  return (cut > 1 ? n.slice(0, cut) : n).replace(/[\s-]+$/, "").trim() || String(raw);
+}
+const shownName = (raw) => (filmLabelNow && raw === filmLabelFor ? filmLabelNow : niceName(raw));
+
 function safeGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
 function safeSet(k, v) { try { localStorage.setItem(k, v); } catch {} }
 
@@ -758,7 +781,7 @@ function loadFile(f) {
   $("videoWrap").classList.remove("empty");
   $("placeholder").hidden = true;
   $("fileBar").hidden = false;
-  $("fileName").textContent = f.name;
+  $("fileName").textContent = shownName(f.name);
   $("fileName").title = f.name;
   if (typeof catalogMatch === "function") catalogMatch(f.name);
 
@@ -803,6 +826,7 @@ function loadFile(f) {
     fileLoaded = true;
     myFile = { name: f.name, size: f.size, duration: video.duration || 0 };
     myFileObj = f;
+    $("cTitle").textContent = shownName(f.name); // oynatıcının üstündeki ad (player.js bundan önce çalışır)
     if ($("saveLink")._file !== f) $("saveLink").hidden = true; // kaydet linki eski dosyada kalmasın
     rememberFile(f);
     // Başka bir dosyadan geçildiyse ve bu dosyayı odada izleyen yoksa odayı

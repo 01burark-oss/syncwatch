@@ -380,6 +380,7 @@ async function catalogMatch(name) {
   const my = ++matchSeq;
   nowTm = null;
   nowEp = null;
+  filmLabelNow = "";
   $("nowTm").hidden = true;
   if (!name) return;
   const d = await catApi("/api/tmdb/match?name=" + encodeURIComponent(name));
@@ -391,6 +392,11 @@ async function catalogMatch(name) {
   let label = d.item.title + (d.item.year ? ` (${d.item.year})` : "");
   if (d.season != null && d.episode != null) label += ` · ${d.season}. sezon ${d.episode}. bölüm`;
   b.append(posterEl(d.item, "thumb", "w92"), catEl("span", "", label));
+  // Oynatıcıda ve dosya çubuğunda dosya adı yerine film adı yazsın (asıl ad ipucunda kalır).
+  filmLabelNow = label;
+  filmLabelFor = name;
+  $("fileName").textContent = label;
+  if ($("cTitle").textContent) $("cTitle").textContent = label;
   b.hidden = false;
   if (typeof cwMatched === "function") cwMatched();
 }

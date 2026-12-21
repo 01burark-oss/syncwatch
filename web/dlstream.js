@@ -151,7 +151,7 @@ function dlsOpen(dl) {
   $("videoWrap").classList.remove("empty");
   $("placeholder").hidden = true;
   $("fileBar").hidden = false;
-  $("fileName").textContent = s.name;
+  $("fileName").textContent = shownName(s.name);
   $("fileName").title = s.name;
   if (typeof catalogMatch === "function") catalogMatch(s.name);
 
@@ -169,7 +169,7 @@ function dlsOpen(dl) {
     // Boyut 0 gider: bu cihaz dosyayı henüz başkasına gönderemez. Aynı dosya
     // olduğu süreden anlaşılır; indirme bitince gerçek boyut gider.
     myFile = { name: s.name, size: 0, duration: video.duration || 0 };
-    $("cTitle").textContent = s.name;
+    $("cTitle").textContent = shownName(s.name);
     send({ type: "file", file: myFile });
     $("readyOverlay").hidden = false;
     checkFiles();

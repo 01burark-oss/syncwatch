@@ -154,7 +154,7 @@ video.addEventListener("durationchange", renderTime);
 video.addEventListener("progress", renderTime);
 video.addEventListener("loadedmetadata", () => {
   renderTime();
-  $("cTitle").textContent = myFile ? myFile.name.replace(/\.[^.]+$/, "") : "";
+  $("cTitle").textContent = myFile ? shownName(myFile.name) : "";
   // Önizleme yalnızca cihazdaki dosyada: linkte ikinci kez indirmesin.
   // Telefonda ikinci bir video oynatıcı açmak bellek yetmezliğinde sekmeyi
   // çökertebiliyor: önizleme küçük resmi yalnızca bilgisayarda.
