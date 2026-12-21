@@ -76,9 +76,9 @@ async function openDownloads() {
   el.className = "endAsk dlAsk";
   el.innerHTML = `
     <div class="endAskBackdrop" data-close></div>
-    <div class="endAskCard" role="dialog" aria-modal="true" aria-labelledby="dlTitle">
+    <div class="endAskCard" role="dialog" aria-modal="true" aria-labelledby="dlsTitle">
       <div class="endAskIcon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14"/></svg></div>
-      <h2 id="dlTitle">İndirilenler</h2>
+      <h2 id="dlsTitle">İndirilenler</h2>
       <p class="endAskText dlSum">Yükleniyor…</p>
       <ul class="dlList"></ul>
       <p class="endAskNote dlOld" hidden>Uygulamayı güncelleyince torrentle inen videolar da burada görünür.</p>
