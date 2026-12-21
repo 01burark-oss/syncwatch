@@ -426,7 +426,7 @@ async function autoSync(quiet) {
       console.warn("hızlı ses okuma olmadı, gerçek zamanlı dinlenecek", err);
       syncDiag(String(err && err.message || err).slice(0, 80));
     }
-    if (!wins || !wins.length) syncDiag("yavaş yola dönüldü" + (wins ? " (parça yok)" : ""));
+    if (!wins || !wins.length) { const why = syncWhy; syncDiag("yavaş yola dönüldü"); syncWhy = why || "bilinmiyor"; }
     if (subCues !== cuesAtStart) return; // bu arada altyazı değişti
     let r;
     if (wins && wins.length) {
@@ -564,7 +564,7 @@ async function fastWindows(source, quiet) {
       }
     }
     const starts = pickWindows(isFile ? 4 : 3, lo, hi, FAST_WIN);
-    const wins = [];
+    const wins = [], gotList = [];
     for (const [k, start] of starts.entries()) {
       if (!quiet) syncStatus(`Ses okunuyor… ${k + 1}/${starts.length}`);
       const chunks = [];
@@ -579,9 +579,12 @@ async function fastWindows(source, quiet) {
         chunks.push(mono);
         got += mono.length / rate;
       }
-      if (t0 !== null && got >= FAST_WIN * 0.6) wins.push({ wav: toWav16k(chunks, rate), t0, dur: got });
+      gotList.push(Math.round(got));
+      if (t0 !== null && got >= 15) wins.push({ wav: toWav16k(chunks, rate), t0, dur: got });
     }
-    if (!wins.length) syncDiag(starts.length ? "ses parçası okunamadı" : "altyazının yoğun olduğu yer bulunamadı");
+    if (!wins.length) syncDiag(starts.length
+      ? `ses parçası okunamadı (${isFile ? "dosya" : "akış"}, ${track.codec}, okunan sn: ${gotList.join("/")}, aralık ${Math.round(lo)}-${Math.round(hi)})`
+      : `altyazının yoğun olduğu yer yok (${isFile ? "dosya" : "akış"}, aralık ${Math.round(lo)}-${Math.round(hi)}, ${subCues.length} satır)`);
     return wins;
   } finally {
     try { input.dispose(); } catch {}
@@ -590,7 +593,7 @@ async function fastWindows(source, quiet) {
 
 // [lo, hi] aralığını n parçaya böl, her birinde altyazının en yoğun olduğu yeri seç.
 function pickWindows(n, lo, hi, len) {
-  const out = [];
+  const out = [], weak = [];
   const cov = (a) => {
     let s = 0;
     for (const c of subCues) {
@@ -607,8 +610,11 @@ function pickWindows(n, lo, hi, len) {
     let best = a0, bc = -1;
     for (let a = a0; a <= a1; a += 10) { const c = cov(a); if (c > bc) { bc = c; best = a; } }
     if (bc >= 0.25) out.push(best);
+    else if (bc > 0) weak.push([bc, best]);
   }
-  return out;
+  // Hiçbir yerde yoğun konuşma yoksa en iyi birkaç yerle yine dene.
+  if (out.length < 2) for (const [, a] of weak.sort((x, y) => y[0] - x[0]).slice(0, n - out.length)) out.push(a);
+  return out.sort((x, y) => x - y);
 }
 
 // Altyazının yoğun olduğu, şu anki konuma yakın bir 45 sn'lik bölüm seç.
