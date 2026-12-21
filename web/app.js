@@ -296,7 +296,7 @@ else if (!desktopApp && onWindows) {
 // "Spider-Man.Brand.New.Day.2026.1080p.WEBRip.x264-[YTS].mp4" -> "Spider-Man Brand New Day (2026)"
 let filmLabelNow = "";
 let filmLabelFor = ""; // eşleşen dosyanın asıl adı (başka dosyaya eski ad yazılmasın)
-const VIDEO_EXT = /\.(mp4|mkv|webm|avi|mov|m4v|ts|m2ts|wmv|flv|mpg|mpeg|ogv)$/i;
+const VIDEO_EXT = /\.(mp4|mkv|webm|avi|mov|m4v|ts|m2ts|mts|wmv|flv|mpg|mpeg|vob|3gp|ogv)$/i;
 function niceName(raw) {
   let n = String(raw || "").trim();
   if (!n) return "";
@@ -1049,13 +1049,13 @@ function openDiag(f, text) {
 function openErrorMsg(ext, e) {
   if (ext === "mkv" && IS_SAFARI) return "Safari MKV dosyalarını açamıyor. Chrome ya da Edge ile açarsan oynar.";
   if (ext === "webm" && IS_SAFARI) return "Safari bu webm dosyasını açamıyor. Chrome, Edge ya da Firefox ile açarsan oynar.";
-  if (ext === "avi") return "Tarayıcılar AVI dosyalarını oynatamıyor. Dosyayı MP4'e çevirip tekrar dene.";
+  if (/^(wmv|asf|rm|rmvb)$/.test(ext)) return "Bu dosya türü (" + ext.toUpperCase() + ") açılamıyor. Dosyayı MP4'e çevirip tekrar dene.";
   if (e && e.code === 4) return "Bu dosyanın görüntü biçimi tarayıcıda desteklenmiyor. Chrome ya da Edge'in güncel sürümünü dene, olmazsa MP4'e (H.264) çevir.";
   return "Bu dosya tarayıcıda açılamadı. Dosyayı MP4'e çevirip tekrar dene.";
 }
 function videoCodecMsg(ext) {
-  return "Bu videonun görüntüsü (büyük ihtimalle HEVC/H.265) bu tarayıcıda çözülemiyor, sadece ses geliyor. "
-    + "Windows'ta Edge ya da güncel Chrome genelde açar; olmazsa dosyayı H.264'e çevir.";
+  return "Bu videonun görüntüsü bu cihazda çözülemedi (yedek oynatıcı da açamadı). "
+    + "Dosya bozuk olabilir; olmazsa dosyayı H.264 MP4'e çevir.";
 }
 
 // MKV/MP4'teki ses kodeğini dosyanın başından/sonundan bulur. Tarayıcılar
@@ -1137,7 +1137,7 @@ for (const id of ["fileInput", "fileInput2"]) {
       e.preventDefault();
       window.showOpenFilePicker({
         multiple: true,
-        types: [{ description: "Video ve altyazı", accept: { "video/*": [".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi"], "text/plain": [".srt", ".vtt", ".ass", ".ssa"] } }],
+        types: [{ description: "Video ve altyazı", accept: { "video/*": [".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".ts", ".m2ts", ".mts", ".mpg", ".mpeg", ".vob", ".flv", ".3gp", ".ogv"], "text/plain": [".srt", ".vtt", ".ass", ".ssa"] } }],
       }).then(async (hs) => {
         const files = [];
         for (const h of hs) {

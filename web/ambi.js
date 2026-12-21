@@ -80,7 +80,7 @@
     still = video.paused ? still + 1 : 0;
     try {
       xIn.globalAlpha = fresh ? 1 : 0.3; // yeni kare eskisinin üstüne yavaşça biner
-      xIn.drawImage(video, 0, 0, cIn.width, cIn.height);
+      xIn.drawImage((window.yedekKaynak && window.yedekKaynak()) || video, 0, 0, cIn.width, cIn.height);
       if (inner) fadeMask();
       if (outer) { placeOut(); xOut.globalAlpha = 1; xOut.drawImage(cIn, 0, 0); }
     } catch { show(false, false); return; }
