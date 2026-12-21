@@ -30,7 +30,14 @@ const heroPath = (kind) => "/api/tmdb/hero" + (kind === "all" ? "" : "?type=" + 
 const heroSmall = () => window.matchMedia("(max-width: 700px)").matches;
 // fanart.tv'den gelen görsel tam adrestir; TMDB'den gelen yalnızca yol.
 const heroSrc = (p, size) => /^https:\/\//.test(p) ? p : TM_IMG + size + p;
-const heroImg = (item) => heroSrc(item.backdrop, heroSmall() ? "w780" : "w1280");
+// Dik ekranda geniş görsel yüksekliği doldurmak için 3-4 kat büyütülür ve bulanıklaşır;
+// orada yazısız afiş, yatay ekranda ise ekranın gerçek piksel genişliğine yetecek boy.
+const heroTall = () => window.matchMedia("(orientation: portrait) and (max-width: 900px)").matches;
+function heroImg(item) {
+  if (heroTall() && item.tall) return heroSrc(item.tall, "w1280");
+  const px = Math.min(window.innerWidth, 1500) * (window.devicePixelRatio || 1);
+  return heroSrc(item.backdrop, px > 1280 || heroTall() ? "original" : "w1280");
+}
 const heroCalm = () => document.documentElement.classList.contains("calm") ||
   window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -49,7 +56,7 @@ function heroSetArt(item) {
   const cur = heroArt.querySelector(".heroImg.on");
   if (cur && cur.dataset.src === url) return;
   const img = new Image();
-  img.className = "heroImg";
+  img.className = "heroImg" + (heroTall() && item.tall ? " tall" : "");
   img.alt = "";
   img.decoding = "async";
   img.dataset.src = url;
@@ -65,8 +72,14 @@ function heroSetArt(item) {
       }
     }));
   };
+  // Afişte w1280 boyu yoksa özgün boya geç.
+  const retry = () => {
+    if (!/\/w1280\//.test(img.src)) return show();
+    img.onerror = show;
+    img.src = img.src.replace("/w1280/", "/original/");
+  };
   if (img.complete) show();
-  else { img.onload = show; img.onerror = show; }
+  else { img.onload = show; img.onerror = retry; }
 }
 
 function heroMeta(item) {
