@@ -150,7 +150,7 @@ function sitBox() {
 // "order": [0,1,2,3,4,3,4] gibi kare sırası (0 tabanlı); yoksa 0..n-1.
 // Hesap adı küçük harfle anahtardır. Olmayan ifade için "normal" kullanılır.
 // Listede olmayan hesaplara yukarıdaki üretilmiş karakter çizilir.
-const SIT_FRAME = { love: "mutlu", comfort: "normal", laugh: "gulme", shock: "sasirma", sad: "uzgun", angry: "kizgin", nod: "mutlu", hype: "mutlu", catch: "mutlu", throw: "normal", startle: "sasirma" };
+const SIT_FRAME = { love: "mutlu", comfort: "normal", laugh: "gulme", shock: "sasirma", sad: "uzgun", angry: "kizgin", nod: "mutlu", hype: "mutlu", catch: "mutlu", throw: "normal", startle: "sasirma", idle: "bos" };
 let sitList = null;
 fetch("avatarlar/liste.json", { cache: "no-cache" })
   .then((r) => (r.ok ? r.json() : {}))
@@ -283,6 +283,22 @@ function sitAct(el, mood, ms) {
     if (fr) im.src = "avatarlar/" + fr.normal;
   }, ms);
 }
+
+// Boşta: hazır çizimin "bos" animasyonu varsa (nefes alma, göz kırpma) birkaç
+// saniyede bir bir kez oynar; tepki sırasında ya da video arkada değilken oynamaz.
+function sitIdleLoop() {
+  setTimeout(() => {
+    const box = document.getElementById("sitBox");
+    if (box && box.classList.contains("on") && !document.hidden && !box.classList.contains("apart")) {
+      for (const el of box.querySelectorAll(".sitAv.img")) {
+        const fr = sitFrames(el.dataset.n);
+        if (!el.dataset.mood && fr && fr.seq && fr.seq.bos && Math.random() < 0.7) sitAct(el, "idle", 0);
+      }
+    }
+    sitIdleLoop();
+  }, 4000 + Math.random() * 4000);
+}
+sitIdleLoop();
 
 // Animasyon şeritlerini odada boş bir anda önceden indir (ilk tepkide beklemesin).
 function sitPreloadSeq() {
