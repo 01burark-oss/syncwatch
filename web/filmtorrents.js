@@ -239,12 +239,12 @@ function ftAddToRoom(opt) {
 // cihazın içindeki indiriciyle başlar. Oda yoksa yeni oda açılır.
 function ftInApp() { return nativeApp || desktopApp; }
 
-function ftAutoStart(magnet) {
+function ftAutoStart(magnet, mode) {
   let n = 0;
   const tick = () => {
     if (tNative === false) return;
     if (roomTorrent && roomTorrent.url === magnet && tNative === true) {
-      startTorrent();
+      startTorrent(mode);
       return;
     }
     if (n++ < 100) setTimeout(tick, 200);
@@ -255,7 +255,7 @@ function ftAutoStart(magnet) {
 // Odaya bağlanmayı bekleyip torrenti gönderir; yankı gelince indirmeyi başlatır.
 // Seçilen dosya adı da ipucu olarak verilir; çok bölümlü torrentte indirici
 // doğru bölüm dosyasını kendiliğinden seçsin.
-function ftQueueInRoom(opt) {
+function ftQueueInRoom(opt, mode) {
   const magnet = opt.magnet;
   const hint = opt.file || "";
   let sent = false, n = 0;
@@ -270,7 +270,7 @@ function ftQueueInRoom(opt) {
       }
       if (sent && roomTorrent && roomTorrent.url === magnet) {
         if (hint) roomTorrent.hint = hint;
-        ftAutoStart(magnet);
+        ftAutoStart(magnet, mode === "download" ? "download" : "watch");
         return;
       }
     }
@@ -281,7 +281,7 @@ function ftQueueInRoom(opt) {
   tick();
 }
 
-function ftStartInApp(opt) {
+function ftStartInApp(opt, mode) {
   const magnet = opt.magnet;
   closeFilm();
   if (!roomId) {
@@ -289,7 +289,7 @@ function ftStartInApp(opt) {
     enterRoom(newRoomCode(), true);
     toast("Yeni oda açıldı; torrent hazırlanıyor…");
   }
-  ftQueueInRoom(opt);
+  ftQueueInRoom(opt, mode === "download" ? "download" : "watch");
 }
 
 function ftOptionRow(opt) {
@@ -310,19 +310,31 @@ function ftOptionRow(opt) {
   if (bits.length) meta.appendChild(catEl("span", "", bits.join(" · ")));
   main.append(name, meta);
 
+  if (inApp) {
+    // Uygulamada her kaynak için iki ayrı eylem: inerken izle ya da indir.
+    const src = catEl("div", "ftSource");
+    const acts = catEl("div", "ftActs");
+    const watch = catEl("button", "ftAct ftActWatch", "İzle");
+    watch.type = "button";
+    watch.title = inRoom ? "Torrenti odaya ekle ve inerken izle" : "Yeni oda aç, torrenti indir ve inerken izle";
+    watch.addEventListener("click", () => ftStartInApp(opt, "watch"));
+    const download = catEl("button", "ftAct ftActDownload", "İndir");
+    download.type = "button";
+    download.title = "Torrenti odaya ekle ve bu cihaza indir";
+    download.addEventListener("click", () => ftStartInApp(opt, "download"));
+    acts.append(watch, download);
+    src.append(main, acts);
+    wrap.appendChild(src);
+    return wrap;
+  }
+
   let pick;
   if (inRoom) {
     pick = catEl("button", "ftPick");
     pick.type = "button";
-    pick.title = inApp ? "Torrenti odaya ekle ve bu cihaza indir" : "Torrenti odaya ekle";
-    pick.append(main, catEl("span", "ftGo", inApp ? "İndir" : "Ekle"));
-    pick.addEventListener("click", () => (inApp ? ftStartInApp(opt) : ftAddToRoom(opt)));
-  } else if (inApp) {
-    pick = catEl("button", "ftPick");
-    pick.type = "button";
-    pick.title = "Yeni oda aç ve torrenti indirmeye başla";
-    pick.append(main, catEl("span", "ftGo", "İzle"));
-    pick.addEventListener("click", () => ftStartInApp(opt));
+    pick.title = "Torrenti odaya ekle";
+    pick.append(main, catEl("span", "ftGo", "Ekle"));
+    pick.addEventListener("click", () => ftAddToRoom(opt));
   } else if (canOpen) {
     pick = catEl("a", "ftPick");
     pick.href = opt.magnet;
@@ -396,12 +408,12 @@ function ftRender() {
   for (const x of shown) list.appendChild(ftOptionRow(x));
   box.appendChild(list);
   const inApp = ftInApp();
-  box.appendChild(catEl("p", "ftNote", roomId
-    ? (inApp
-      ? "Dokununca torrent odaya eklenir ve bu cihaza inmeye başlar. İndirme bitince film kendiliğinden açılır."
-      : "Seçtiğin torrent odaya eklenir; indirmeyi herkes kendi cihazında başlatır.")
-    : (inApp
-      ? "Ana ekranda dokununca yeni bir oda açılır; torrent odaya eklenir ve bu cihaza inmeye başlar."
+  box.appendChild(catEl("p", "ftNote", inApp
+    ? (roomId
+      ? "İzle: torrent odaya eklenir, inerken açılır. İndir: odaya eklenir, bitince cihazına kaydedilir."
+      : "Ana ekranda seçince yeni bir oda açılır. İzle inerken açar; İndir bitmesini bekleyip cihazına kaydeder.")
+    : (roomId
+      ? "Seçtiğin torrent odaya eklenir; indirmeyi herkes kendi cihazında başlatır."
       : "Bir odaya girince seçenekleri tek dokunuşla odaya ekleyebilirsin. Şimdilik torrent programında açabilir ya da magnet linkini kopyalayabilirsin.")));
 }
 

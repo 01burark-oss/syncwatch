@@ -385,18 +385,31 @@ function unb64(s) {
 
 // next verilirse (devam.js, sıradaki bölüm) aynı torrentteki başka bir dosyaya
 // geçilir: { name: tahmini dosya adı, pick: dosya seçici, onNone: torrentte yoksa }.
-async function startTorrent(next) {
+// Seçenek listesinden "download" verilirse dosya oynatıcıyı açmadan indirilir.
+async function startTorrent(opts) {
   if (!roomTorrent || !tNative) return;
+  const mode = typeof opts === "string" ? opts : "watch";
+  const next = opts && typeof opts === "object" ? opts : null;
   const pick = next && typeof next.pick === "function" ? next.pick : null;
   if (pick) {
     // Önceki iş bırakılır; uygulama yeni indirmeye başlarken eskisini kendisi durdurur.
     clearInterval(tPoll);
     closeStreamView();
     tLastSent = "";
-  } else if (tJob && !["error", "idle"].includes(tJob.phase)) return;
+  } else if (tJob && !["error", "idle"].includes(tJob.phase)) {
+    // İndirme sürerken aynı kaynakta "İzle"ye basılırsa inen kısmı izlemeye aç.
+    if (mode === "watch" && tJob.downloadOnly && tJob.url === roomTorrent.url) {
+      tJob.downloadOnly = false;
+      if (tJob.st && tJob.st.phase === "downloading" && tJob.st.file && tJob.st.done_bytes > 0 && tStreamOk && !tJob.noStream) {
+        openStream(tJob);
+      }
+      renderTorrent();
+    }
+    return;
+  }
   const url = roomTorrent.url;
   tLeft = null; // yeni indirme başlarken uygulama eskisini kendisi durdurur
-  const job = tJob = { url, phase: "meta", st: null, pick, onNone: pick ? next.onNone : null };
+  const job = tJob = { url, phase: "meta", st: null, pick, onNone: pick ? next.onNone : null, downloadOnly: mode === "download" };
   renderTorrent();
   try {
     const want = pick ? { name: String(next.name || ""), size: 0 } : wantedFile();
@@ -405,11 +418,24 @@ async function startTorrent(next) {
     // (belki eski filme ait) dosyası yüzünden eski film açılmasın.
     if (want && want.size > 0 && roomTorrent.file && want === roomTorrent.file && typeof opfsCopy === "function") {
       const f = await opfsCopy(want).catch(() => null);
-      if (f && tJob === job) { tJob = null; f._src = "indirme"; toast("Film bu cihazda zaten var, açılıyor"); loadFile(f); renderTorrent(); return; }
+      if (f && tJob === job) {
+        tJob = null;
+        f._src = "indirme";
+        if (job.downloadOnly) {
+          if (typeof rememberFile === "function") rememberFile(f);
+          toast("Dosya bu cihazda zaten var; cihaza kaydediliyor…");
+          saveDownloadedFile(f);
+        } else {
+          toast("Film bu cihazda zaten var, açılıyor");
+          loadFile(f);
+        }
+        renderTorrent();
+        return;
+      }
     }
     const args = { wantName: want ? want.name : null, wantSize: want ? want.size : null, link: null, data: null };
     // TV'de her zaman önbellekle; diğer cihazlarda uygulama yere bakıp karar verir.
-    if (tIsTv()) args.cache = T_CACHE_TV;
+    if (tIsTv() && !job.downloadOnly) args.cache = T_CACHE_TV;
     const t = parseTorrentLink(url);
     if (t && t.kind === "file") {
       // .torrent dosyasını sunucu üzerinden al, içeriğini uygulamaya ver.
@@ -487,7 +513,7 @@ async function pollTorrent() {
     else sendProgress(st.total_bytes ? (st.done_bytes / st.total_bytes) * 100 : 0, "downloading");
     // İlk veriler gelince filmi inerken aç.
     if (job.streaming) streamStillOurs();
-    else if (tStreamOk && !job.noStream && st.file && st.done_bytes > 0) openStream(job);
+    else if (!job.downloadOnly && tStreamOk && !job.noStream && st.file && st.done_bytes > 0) openStream(job);
   } else if (st.phase === "done") {
     clearInterval(tPoll);
     if (job.streaming && streamStillOurs()) {
@@ -536,6 +562,25 @@ function chooseFile(f) {
   renderTorrent();
 }
 
+// "İndir" ile inen dosyayı cihazın İndirilenler klasörüne kaydet.
+function saveDownloadedFile(file) {
+  if (!file) return;
+  if (window.SyncWatchNative && typeof saveToPhone === "function") { saveToPhone(file); return; }
+  try {
+    const a = document.createElement("a");
+    const url = URL.createObjectURL(file);
+    a.href = url;
+    a.download = file.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (err) {
+    if (typeof diag === "function") diag(`dosya kaydedilemedi: ${err && err.message}`);
+    toast("Dosya kaydedilemedi; açmak için tekrar İzle'ye bas.");
+  }
+}
+
 // İnen dosyayı uygulamanın alanından tarayıcı deposuna al; sonra diğer
 // indirilen dosyalar gibi açılır ve uygulamadaki kopya silinir.
 async function copyToStore(job) {
@@ -571,9 +616,15 @@ async function copyToStore(job) {
     sendProgress(100, "done");
     bgTorrent();
     renderTorrent();
-    toast("İndirme bitti");
-    loadFile(file);
-    if (typeof offerSave === "function") offerSave(file);
+    if (job.downloadOnly) {
+      if (typeof rememberFile === "function") rememberFile(file);
+      toast("İndirme bitti; cihaza kaydediliyor…");
+      saveDownloadedFile(file);
+    } else {
+      toast("İndirme bitti");
+      loadFile(file);
+      if (typeof offerSave === "function") offerSave(file);
+    }
   } catch (err) {
     if (sink) sink.abort().catch(() => {});
     if (tJob !== job) return;
@@ -745,6 +796,8 @@ function renderTorrent() {
   } else if (rt && tNative && !job) note = desktopApp
     ? "Herkes kendi cihazına indirir; indirme bitince film kendiliğinden açılır."
     : "Herkes kendi cihazına indirir. İndirirken mobil veri kullanıyorsan kotana dikkat et.";
+  else if (job && job.phase === "downloading" && job.downloadOnly) note =
+    "Uygulamayı kapatma; indirme bitince dosya cihazına kaydedilir.";
   else if (job && job.phase === "downloading" && tCached(job)) note =
     `Cihazda yer az olduğu için film diske tam inmiyor: izlediğin yerin çevresi en çok ${fmtSize(st.cache_limit)} yer tutuyor. Önbellekte olmayan bir yere sararsan o kısım yeniden iner.`;
   else if (job && job.phase === "downloading") note = tStreamOk && !job.noStream
@@ -785,7 +838,7 @@ function onTorrentMessage(m) {
     if (tLeft && tLeft.url !== m.url) dropLeft();
     if (!m.quiet && m.by !== myName && fileLoaded) {
       showNotice(`${m.by} odaya bir torrent kaynağı ekledi.`, tNative
-        ? { label: "İndir", onClick: startTorrent }
+        ? { label: "İndir", onClick: () => startTorrent("watch") }
         : { label: "Linki kopyala", onClick: copyTorrentLink });
     }
   }
@@ -799,7 +852,7 @@ async function copyTorrentLink() {
   catch { window.prompt("Torrent linki:", roomTorrent.url); }
 }
 
-$("tGo").addEventListener("click", startTorrent);
+$("tGo").addEventListener("click", () => startTorrent("watch"));
 $("tCopy").addEventListener("click", copyTorrentLink);
 $("tStop").addEventListener("click", () => stopJob(tJob && tJob.phase === "error"));
 $("tMiniStop").addEventListener("click", () => stopJob(false));
