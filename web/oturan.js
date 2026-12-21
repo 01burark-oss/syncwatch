@@ -215,6 +215,11 @@ function sitRender() {
   box.classList.toggle("on", want.length > 0);
   box.classList.toggle("duo", want.length > 1);
   sitHands();
+  // Odadakilerin animasyon şeritleri ilk tepkiden önce insin.
+  for (const el of want) {
+    const f = sitFrames(el.dataset.n);
+    if (f && f.seq) for (const v of Object.values(f.seq)) if (v && v.src) sitStrip(v.src);
+  }
 }
 
 // Hazır çizimlerde boşta duran karede uzanan elin ucu resmin "el" oranındadır
@@ -245,7 +250,8 @@ function sitAct(el, mood, ms) {
   let seqEl = el.querySelector(".sitSeq");
   if (seqEl) seqEl.remove();
   el.classList.remove("seq");
-  if (sq && im.offsetWidth) {
+  const pic = sq && sq.src && sitStrip(sq.src);
+  if (sq && im.offsetWidth && pic.complete && pic.naturalWidth) {
     // Kare kare animasyon: tek şerit resim (kareler yan yana), CSS steps() ile oynar.
     // Kareler sırayla JS ile değiştirilir; "order" verilirse kareler o sırayla
     // (tekrarlı) oynar, ör. ayağını 4 kez vurması için 3,4,3,4...
@@ -302,14 +308,22 @@ function sitIdleLoop() {
 sitIdleLoop();
 
 // Animasyon şeritlerini odada boş bir anda önceden indir (ilk tepkide beklemesin).
+// Şeritler bir kez indirilir; inmemiş şerit oynatılmaz (yoksa karakter bir an
+// kaybolurdu), o tepkide tek kare gösterilir.
+const sitStrips = {};
+function sitStrip(src) {
+  let i = sitStrips[src];
+  if (!i) { i = sitStrips[src] = new Image(); i.decoding = "async"; i.src = "avatarlar/" + src; }
+  return i;
+}
 function sitPreloadSeq() {
   if (!sitList) return;
-  const go = () => {
-    for (const k of Object.keys(sitList)) {
-      const sq = (sitList[k] || {}).seq || {};
-      for (const v of Object.values(sq)) if (v && v.src) { const i = new Image(); i.src = "avatarlar/" + v.src; }
-    }
-  };
+  // Odadakilerinkini hemen, kalanları boşta.
+  const box = document.getElementById("sitBox");
+  const here = box ? [...box.querySelectorAll(".sitAv")].map((x) => (x.dataset.n || "").toLocaleLowerCase("tr")) : [];
+  const warm = (k) => { for (const v of Object.values((sitList[k] || {}).seq || {})) if (v && v.src) sitStrip(v.src); };
+  here.forEach(warm);
+  const go = () => Object.keys(sitList).forEach(warm);
   setTimeout(() => (window.requestIdleCallback ? requestIdleCallback(go) : go()), 3000);
 }
 
