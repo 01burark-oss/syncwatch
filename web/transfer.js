@@ -779,33 +779,41 @@ async function opfsSink(fileInfo) {
 }
 
 // ---------- İnerken okunabilen depo (akis-depo.js işçisi) ----------
-let akisW = null;
-let akisSeq = 0;
-let akisOwner = null;        // işçideki açık dosyayı kullanan sink
-const akisWaiters = new Map();
-function akisCall(op, args) {
-  if (!akisW) {
-    akisW = new Worker("akis-depo.js");
-    akisW.onmessage = (e) => {
-      const m = e.data;
-      if (m.writeError) { if (akisOwner) akisOwner.onWriteError(m.writeError); return; }
-      const w = akisWaiters.get(m.id);
-      if (!w) return;
-      akisWaiters.delete(m.id);
-      if (m.error) { const err = new Error(m.error.message); err.name = m.error.name; w.rej(err); } else w.res(m);
-    };
-    akisW.onerror = () => {
-      const err = new Error("depo işçisi çalışmadı");
-      for (const w of akisWaiters.values()) w.rej(err);
-      akisWaiters.clear();
-      akisW = null;
-    };
-  }
-  const id = ++akisSeq;
-  return new Promise((res, rej) => {
-    akisWaiters.set(id, { res, rej });
-    akisW.postMessage({ id, op, ...args });
-  });
+// İşçi tek dosya açık tutar, bu yüzden her sink'in kendi işçisi vardır: odadan
+// inen dosyayla torrentten kopyalanan dosya aynı anda yazılırsa karışmasın.
+function akisIsci(onWriteError) {
+  let w = null;
+  let seq = 0;
+  const waiters = new Map();
+  return {
+    call(op, args) {
+      if (!w) {
+        w = new Worker("akis-depo.js");
+        w.onmessage = (e) => {
+          const m = e.data;
+          if (m.writeError) { onWriteError(m.writeError); return; }
+          const x = waiters.get(m.id);
+          if (!x) return;
+          waiters.delete(m.id);
+          if (m.error) { const err = new Error(m.error.message); err.name = m.error.name; x.rej(err); } else x.res(m);
+        };
+        w.onerror = () => {
+          const err = new Error("depo işçisi çalışmadı");
+          for (const x of waiters.values()) x.rej(err);
+          waiters.clear();
+          w = null;
+        };
+      }
+      const id = ++seq;
+      return new Promise((res, rej) => {
+        waiters.set(id, { res, rej });
+        w.postMessage({ id, op, ...args });
+      });
+    },
+    write(buf, transfer) { if (w) w.postMessage({ op: "write", buf }, transfer || []); },
+    // Dosya kapandı: işçi bırakılır (gerekirse call yenisini açar).
+    end() { if (w && !waiters.size) { w.terminate(); w = null; } },
+  };
 }
 
 // OPFS'te yerinde yazan sink: yazılan kısım indirme sürerken read() ile okunur.
@@ -815,6 +823,8 @@ async function akisSink(dirName, name, handle, only) {
   if (typeof Worker === "undefined" || !navigator.storage || !navigator.storage.getDirectory) return null;
   let written = 0;
   let open = false;
+  const isci = akisIsci((err) => sink.onWriteError(err));
+  const akisCall = isci.call;
   const sink = {
     kind: "disk",
     readable: true,
@@ -822,7 +832,6 @@ async function akisSink(dirName, name, handle, only) {
       sink.failed = null;
       if (open && max == null) written = (await akisCall("flush", { resume: true })).size;
       else {
-        akisOwner = sink;
         written = (await akisCall("open", { dir: dirName, name, only: !!only, max })).size;
         open = true;
       }
@@ -835,8 +844,7 @@ async function akisSink(dirName, name, handle, only) {
       const n = buf.byteLength;
       const ab = !own ? null : buf instanceof ArrayBuffer ? buf
         : buf.buffer instanceof ArrayBuffer && buf.byteOffset === 0 && buf.byteLength === buf.buffer.byteLength ? buf.buffer : null;
-      if (ab) akisW.postMessage({ op: "write", buf }, [ab]);
-      else akisW.postMessage({ op: "write", buf });
+      isci.write(buf, ab ? [ab] : null);
       written += n;
     },
     onWriteError(err) {
@@ -858,7 +866,7 @@ async function akisSink(dirName, name, handle, only) {
     async finish() {
       await akisCall("close");
       open = false;
-      if (akisOwner === sink) akisOwner = null;
+      isci.end();
       if (sink.failed) throw sink.failed;
       const f = await handle.getFile();
       f._handle = handle;
@@ -868,13 +876,13 @@ async function akisSink(dirName, name, handle, only) {
     async abort() {
       if (!open) return;
       open = false;
-      if (akisOwner === sink) akisOwner = null;
       await akisCall("close").catch(() => {});
+      isci.end();
     },
     async remove() {
       open = false;
-      if (akisOwner === sink) akisOwner = null;
       await akisCall("remove", { dir: dirName, name }).catch(() => {});
+      isci.end();
     },
   };
   try {
