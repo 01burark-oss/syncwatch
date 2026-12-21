@@ -100,6 +100,8 @@
   // Yedek açılırken başka bir video seçildiyse (ya da video kapatıldıysa) denemeyi bırak.
   function dropIfChanged() { if (mode === 1 && srcDesc.get.call(video) !== trySrc) stop(); }
 
+  const msOf = (sec, bas) => BigInt(Math.round(sec * 1000 + bas));
+
   async function takeOver(s, why) {
     const my = ++run;
     mode = 1;
@@ -135,12 +137,22 @@
       const w = (cp && cp.width) || 0, h = (cp && cp.height) || 0;
       const dur = Number(p.getDuration()) / 1000;
       if (!w || !h || !(dur > 0)) throw new Error(`boyut/süre yok ${w}x${h} ${dur}`);
+      // MPEG-TS'de zaman 0'dan başlamaz (Blu-ray'de 10 dk, yayın kaydında saatler
+      // olabilir): libmedia'nın saatinden bu başlangıç düşülür. 1 sn'nin altını
+      // libmedia da 0 sayar.
+      let bas = Infinity;
+      for (const x of p.getStreams()) {
+        if (x.mediaType !== "Video" && x.mediaType !== "Audio") continue;
+        const v = Number(x.startTime) * 1000 * x.timeBase.num / x.timeBase.den;
+        if (v >= 0 && v < bas) bas = v; // eksi: bilinmiyor
+      }
+      if (!(bas >= 1000 && bas < Infinity)) bas = 0;
       // Çözücüyü şimdiden yükle ve ilk kareyi çiz: oda "oynat" deyince
       // beklemeden başlasın (yoksa ilk oynatmada takılma sayılıyordu).
       let warm = false;
       try {
         p.setVolume(0);
-        await Promise.race([p.play().then(() => p.pause()).then(() => p.seek(BigInt(0))).then(() => { warm = true; }),
+        await Promise.race([p.play().then(() => p.pause()).then(() => p.seek(msOf(0, bas))).then(() => { warm = true; }),
           new Promise((r) => setTimeout(r, 8000))]);
       } catch (err) { log("ısınma " + (err && err.message || err)); }
       dropIfChanged();
@@ -150,7 +162,7 @@
       const vol = video.volume, muted = video.muted, rate = video.playbackRate || 1;
       mode = 2;
       P = p;
-      st = { srcStr, w, h, dur, paused: true, ended: false, seeking: false, seekTo: 0, pos: 0, started: warm,
+      st = { srcStr, w, h, dur, bas, paused: true, ended: false, seeking: false, seekTo: 0, pos: 0, started: warm,
         vol, muted, rate, seekGen: 0, q: Promise.resolve(), frame: 0, dirty: true, raf: 0 };
       P_EL.removeAttribute.call(video, "src");
       P_MEDIA.load.call(video);
@@ -277,7 +289,7 @@
     if (st.seeking) return st.seekTo;
     if (st.ended) return st.dur;
     if (!st.started) return st.pos;
-    const t = Number(P.currentTime) / 1000;
+    const t = (Number(P.currentTime) - st.bas) / 1000;
     return isFinite(t) && t >= 0 ? Math.min(t, st.dur) : st.pos;
   };
   function op(fn) {
@@ -320,7 +332,7 @@
     const p = P;
     return op(async () => {
       if (P !== p) return;
-      if (restart) { await p.seek(BigInt(0)); st.pos = 0; st.ended = false; }
+      if (restart) { await p.seek(msOf(0, st.bas)); st.pos = 0; st.ended = false; }
       if (st.paused) return; // bu arada durduruldu
       await p.play();
       st.started = true;
@@ -356,7 +368,7 @@
     const p = P;
     op(async () => {
       if (P !== p || g !== st.seekGen) return; // daha yeni bir sarma var
-      await p.seek(BigInt(Math.round(v * 1000)));
+      await p.seek(msOf(v, st.bas));
       st.pos = v;
     }).catch((err) => log("sarma " + (err && err.message || err))).finally(() => {
       if (P !== p || g !== st.seekGen) return;
