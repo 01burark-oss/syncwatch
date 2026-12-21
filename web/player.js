@@ -630,3 +630,26 @@ $("cTime").addEventListener("click", (e) => {
   renderTime();
   if (typeof showCtrls === "function") showCtrls();
 });
+
+// ---------- Yükleniyor göstergesi ----------
+// Sarınca ya da veri gelmeyince video son karede durur; bu "dondu" gibi
+// görünüyordu. Kısa bekleyişlerde (yarım saniyeden az) hiç çıkmaz.
+(function vLoadInit() {
+  const el = $("vLoad");
+  if (!el) return;
+  let timer = 0;
+  const busy = () => !!video.currentSrc && !pWrap.classList.contains("empty") &&
+    (video.seeking || (!video.paused && video.readyState < 3));
+  const check = () => {
+    if (busy()) {
+      if (el.hidden && !timer) timer = setTimeout(() => { timer = 0; if (busy()) el.hidden = false; }, 450);
+    } else {
+      clearTimeout(timer); timer = 0;
+      el.hidden = true;
+    }
+  };
+  for (const ev of ["waiting", "seeking", "seeked", "playing", "canplay", "canplaythrough", "pause", "play", "emptied", "loadeddata", "timeupdate", "error"]) {
+    video.addEventListener(ev, check);
+  }
+  setInterval(check, 1000);
+})();

@@ -1505,7 +1505,26 @@ impl PeerHandler {
                     ..
                 } = &mut **g;
                 let pieces = pieces.as_mut().ok_or(Error::ChunkTrackerEmpty)?;
-                let result = pieces.acquire_piece(AcquireRequest {
+                // SYNCWATCH: önce oynatıcının beklediği parçayı yavaş eşten devral.
+                let urgent = self.state.streams.urgent_pieces(&self.state.lengths);
+                let urgent = if urgent.is_empty() {
+                    None
+                } else {
+                    pieces.try_steal_urgent(
+                        self.addr,
+                        self.counters.average_piece_download_time(),
+                        &urgent,
+                        |p| bf.get(p.get() as usize).map(|v| *v) == Some(true),
+                        |p| {
+                            self.state.per_piece_locks[p.get_usize()]
+                                .try_write()
+                                .is_some()
+                        },
+                    )
+                };
+                let result = match urgent {
+                    Some(r) => r,
+                    None => pieces.acquire_piece(AcquireRequest {
                     peer: self.addr,
                     peer_avg_time: self.counters.average_piece_download_time(),
                     priority_pieces: self.state.streams.iter_next_pieces(&self.state.lengths),
@@ -1517,7 +1536,8 @@ impl PeerHandler {
                             .try_write()
                             .is_some()
                     },
-                });
+                    }),
+                };
 
                 match result {
                     AcquireResult::Reserved(piece) => {
@@ -1757,6 +1777,15 @@ impl PeerHandler {
             };
 
             for chunk in self.state.lengths.iter_chunk_infos(next) {
+                // SYNCWATCH: devralınan parçada önceki eşten gelmiş blokları atla.
+                if self
+                    .state
+                    .lock_read("chunk_downloaded")
+                    .get_pieces()
+                    .is_ok_and(|p| p.chunks().is_chunk_downloaded(&chunk))
+                {
+                    continue;
+                }
                 let request = Request {
                     index: next.get(),
                     begin: chunk.offset,
