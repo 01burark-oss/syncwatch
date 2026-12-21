@@ -1363,7 +1363,7 @@ let upload = null; // { file, st, saveKey, sent, speed, lastBytes, lastT, state,
 async function api(path, body) {
   const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || "Sunucu hatası");
+  if (!res.ok) throw Object.assign(new Error(data.error || "Sunucu hatası"), { status: res.status });
   return data;
 }
 
@@ -1490,7 +1490,7 @@ async function startUpload() {
     toast("Dosya odaya yüklendi");
     renderUploadUi();
   } catch (err) {
-    if (err.expired) {
+    if (err.expired || err.status === 404) {
       // Yarım kalan yükleme sunucuda süresi dolmuş: baştan başla.
       try { localStorage.removeItem(saveKey); } catch {}
       upload = null;
