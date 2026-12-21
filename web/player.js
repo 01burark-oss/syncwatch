@@ -342,6 +342,7 @@ function onReact(m) {
   el.append(e, n);
   $("reactLayer").appendChild(el);
   setTimeout(() => el.remove(), 3200);
+  if (typeof sitReact === "function") sitReact(m);
 }
 
 // ---------- Geri sayım ----------
