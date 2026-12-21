@@ -404,11 +404,14 @@ impl Engine {
             Phase::Downloading => {
                 if let Some(h) = &g.handle {
                     let s = h.stats();
+                    // Yarım indirme sürdürülürken önce diskteki kısım denetlenir; o sayaç
+                    // inen miktar değildir (%100'e çıkıp gerçek yüzdeye düşerdi).
+                    let checking = matches!(s.state, librqbit::TorrentStatsState::Initializing { .. });
                     // Parça sınırları yüzünden toplam, dosyadan biraz büyük görünebilir.
                     if g.cache.is_some() {
                         // Önbellekte "inen" kısım: oynatılan yerden ilerideki hazır veri.
                         st.done_bytes = (g.play + g.plan.ahead).min(st.total_bytes);
-                    } else if s.total_bytes > 0 && st.total_bytes > 0 {
+                    } else if !checking && s.total_bytes > 0 && st.total_bytes > 0 {
                         let ratio = s.progress_bytes as f64 / s.total_bytes as f64;
                         st.done_bytes = ((st.total_bytes as f64) * ratio.min(1.0)) as u64;
                     }
