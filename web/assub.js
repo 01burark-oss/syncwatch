@@ -53,6 +53,7 @@ async function assShow(content) {
     const q = assQueue; assQueue = [];
     for (const ev of q) assChunk(ev);
     assApply();
+    if (!assInst._lastDemandTime) assRepaint();
     return true;
   } catch (err) {
     console.warn("ass çizici açılamadı", err);
@@ -101,7 +102,11 @@ function assApply() {
   if (assInst.timeOffset !== off) { assInst.timeOffset = off; assRepaint(); }
 }
 function assRepaint() {
-  if (assInst && assReady && assInst._lastDemandTime) assInst.manualRender(assInst._lastDemandTime, true).catch(() => {});
+  if (!assInst || !assReady) return;
+  // Video dururken açılan altyazıya hiç kare olayı gelmez: durulan yerin yazısını biz çizdiririz.
+  const at = assInst._lastDemandTime || (video.videoWidth
+    ? { mediaTime: video.currentTime, width: video.videoWidth, height: video.videoHeight, expectedDisplayTime: performance.now() } : null);
+  if (at) assInst.manualRender(at, true).catch(() => {});
 }
 
 // ---------- ASS metni ----------
