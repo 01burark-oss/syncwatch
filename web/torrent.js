@@ -490,7 +490,9 @@ async function pollTorrent() {
   }
   if (st.phase === "error") {
     clearInterval(tPoll);
-    job.error = T_ERRORS[st.error] || T_ERRORS.failed;
+    // Linux/Android 28, Windows 112: disk dolu.
+    job.error = /No space left|os error (28|112)\b/i.test(st.detail || "") ? "Cihazda yer kalmadı. Biraz yer açıp tekrar dene."
+      : T_ERRORS[st.error] || T_ERRORS.failed;
     diag(`torrent hata ${st.error}: ${String(st.detail || "").slice(0, 300)}`);
     sendProgress(0, "error");
   } else if (st.phase === "choose") {
