@@ -1545,9 +1545,9 @@ if (window.visualViewport) visualViewport.addEventListener("resize", () => {
   const input = $("chatInput");
   const vv = window.visualViewport;
   const phone = matchMedia("(max-width: 820px)");
-  let base = 0; // klavye kapalıyken görünen yükseklik
-  let open = false;
   const h = () => (vv ? vv.height : innerHeight);
+  let base = h(); // klavye kapalıyken görünen yükseklik
+  let open = false;
   function check() {
     const typing = document.activeElement === input;
     if (!typing || base === 0) base = Math.max(base, h());
