@@ -367,7 +367,5 @@ html.calm .skel { animation: none; }
   .ftAct { padding: 0 9px; }
 }
 
-/* Filmler / Diziler sonsuz kaydırma (home.js homeEndless) */
+/* Ara sayfası sonsuz kaydırma (home.js exEndless) */
 .homeTail { display: grid; justify-items: center; min-height: 48px; }
-.homeAll .tiles { grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 18px 14px; padding: 4px 0 10px; }
-@media (max-width: 640px) { .homeAll .tiles { grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 14px 10px; } }
