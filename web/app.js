@@ -1598,6 +1598,7 @@ const chatHome = { parent: chatEl.parentNode, next: chatEl.nextSibling };
 const landscapeMq = matchMedia("(orientation: landscape) and (max-height: 520px)");
 let immersive = false;
 let pseudoFs = false; // Fullscreen API olmayan cihazlar (iPhone) için
+let landDismissed = false; // yan tutarken tam ekrandan çıkıldı (düğme ya da Geri); telefon dönene kadar
 let unread = 0;
 
 function fsElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
@@ -1605,12 +1606,14 @@ function fsElement() { return document.fullscreenElement || document.webkitFulls
 function updateImmersive() {
   const wrapEl = $("videoWrap");
   const hasVideo = !wrapEl.classList.contains("empty");
-  const on = hasVideo && (fsElement() === wrapEl || pseudoFs || landscapeMq.matches);
+  const on = hasVideo && (fsElement() === wrapEl || pseudoFs || (landscapeMq.matches && !landDismissed));
   $("chatToggle").hidden = !on;
   if (on === immersive) return;
   immersive = on;
   document.body.classList.toggle("immersive", on);
   if (on) {
+    // Sayfa yana kaymışsa tam ekran görüntüsü de kayık açılıyordu.
+    if (scrollX) scrollTo(0, scrollY);
     $("chatDock").appendChild(chatEl);
     restoreChatScroll();
   } else {
@@ -1679,6 +1682,7 @@ function popBubble(from, text) {
 }
 
 $("chatToggle").addEventListener("click", () => setDock(!$("videoWrap").classList.contains("dockOpen")));
+$("chatClose").addEventListener("click", () => setDock(false));
 
 $("fsBtn").addEventListener("click", async () => {
   const wrapEl = $("videoWrap");
@@ -1686,10 +1690,12 @@ $("fsBtn").addEventListener("click", async () => {
     if (fsElement()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
     pseudoFs = false;
     if (autoRot === "on") autoRotateOff("off"); // kendiliğinden çevrilen ekranı bırak
-    else if (landscapeMq.matches) toast("Telefonu dik çevirince normal görünüme döner");
+    // Telefon yine yan duruyorsa da normal görünüme geç; telefon dönünce eski davranış.
+    if (landscapeMq.matches) landDismissed = true;
     updateImmersive();
     return;
   }
+  landDismissed = false;
   const req = wrapEl.requestFullscreen || wrapEl.webkitRequestFullscreen;
   if (req) {
     try {
@@ -1704,7 +1710,8 @@ $("fsBtn").addEventListener("click", async () => {
 
 document.addEventListener("fullscreenchange", updateImmersive);
 document.addEventListener("webkitfullscreenchange", updateImmersive);
-landscapeMq.addEventListener ? landscapeMq.addEventListener("change", updateImmersive) : landscapeMq.addListener(updateImmersive);
+const onLandChange = () => { landDismissed = false; updateImmersive(); };
+landscapeMq.addEventListener ? landscapeMq.addEventListener("change", onLandChange) : landscapeMq.addListener(onLandChange);
 video.addEventListener("loadedmetadata", updateImmersive);
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && pseudoFs) { pseudoFs = false; updateImmersive(); }

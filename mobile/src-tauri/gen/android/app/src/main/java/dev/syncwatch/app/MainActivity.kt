@@ -244,6 +244,16 @@ class MainActivity : TauriActivity() {
     // Pencere kapatıldıysa (X ya da sürükleyip atma) etkinlik durdurulmuş olur: sayfa videoyu durdurur.
     val closed = !isInPictureInPictureMode && lifecycle.currentState == Lifecycle.State.CREATED
     runJs("window.swPipMode&&window.swPipMode($isInPictureInPictureMode,$closed)")
+    // Küçük pencerede sayfa çizilmeye devam etsin (bkz. onPause).
+    if (isInPictureInPictureMode) web?.onResume()
+  }
+
+  // Wry, etkinlik duraklayınca WebView'u da duraklatıyor (WebView.onPause). Küçük pencereye
+  // geçmek de etkinliği duraklattığı için görüntü donuyor / kararıyor, yalnızca ses kalıyordu.
+  // Küçük penceredeyken WebView'u hemen yeniden çalıştırırız.
+  override fun onPause() {
+    super.onPause()
+    if (pipSupported && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode) web?.onResume()
   }
 
   override fun onDestroy() {
