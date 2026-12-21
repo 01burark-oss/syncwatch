@@ -362,6 +362,7 @@ function syncVoicePeers() {
   }
   if (!voiceOn || !myId) return;
   for (const m of inVoice) {
+    if (m.away) continue; // kopukken arama ona ulaşmaz; dönünce presence yeniden aratır
     if (!vpeers.has(m.id) && myId < m.id) callVoicePeer(m.id);
   }
 }
