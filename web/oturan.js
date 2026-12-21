@@ -199,6 +199,7 @@ function sitChar(box, id, name, self) {
 function sitRender() {
   if (typeof members === "undefined" || !$("videoWrap")) return;
   const box = sitBox();
+  if (!sitOn) { box.classList.remove("on", "duo"); return; }
   const me = members.find((m) => m.id === myId);
   const other = members.find((m) => m.id !== myId && !m.away) || members.find((m) => m.id !== myId);
   const want = [];
@@ -341,7 +342,7 @@ function sitPopcorn(from, to) {
 }
 
 function sitReact(m) {
-  if (!m || !m.emoji) return;
+  if (!m || !m.emoji || !sitOn) return;
   const box = $("sitBox");
   if (!box || !box.classList.contains("on")) sitRender();
   const b = $("sitBox");
@@ -450,3 +451,22 @@ function sitCloud(el) {
   el.appendChild(c);
   setTimeout(() => c.remove(), 2100);
 }
+
+// Aç/kapat: oynatıcının Görüntü menüsünde ve Ayarlar > Görüntü'de. Yalnız bu
+// cihazda geçerli (karşı taraf kendi ekranında ayrı seçer), varsayılan açık.
+var sitOn = (() => { try { return localStorage.getItem("sw-avatar") !== "0"; } catch { return true; } })();
+(() => {
+  const btn = document.getElementById("smAvatar");
+  if (!btn) return;
+  const show = () => btn.setAttribute("aria-checked", sitOn ? "true" : "false");
+  show();
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    sitOn = !sitOn;
+    try { localStorage.setItem("sw-avatar", sitOn ? "1" : "0"); } catch {}
+    show();
+    const box = document.getElementById("sitBox");
+    if (!sitOn && box) box.innerHTML = "";
+    sitRender();
+  });
+})();

@@ -16,6 +16,7 @@ const stUI = (function () {
 
   const I = {
     ambi: '<circle cx="12" cy="12" r="4"/><path d="M12 2.8v2M12 19.2v2M5.5 5.5l1.4 1.4M17.1 17.1l1.4 1.4M2.8 12h2M19.2 12h2M5.5 18.5l1.4-1.4M17.1 6.9l1.4-1.4"/>',
+    avatar: '<circle cx="8" cy="7.5" r="2.6"/><circle cx="16" cy="7.5" r="2.6"/><path d="M4 20v-4.5a4 4 0 0 1 8 0M12 15.5a4 4 0 0 1 8 0V20M11 15h2"/>',
     tv: '<rect x="3" y="4.5" width="18" height="12.5" rx="2.5"/><path d="M8.5 20.5h7"/>',
     auto: '<path d="M11 3.5l1.7 4.6 4.6 1.7-4.6 1.7L11 16.1l-1.7-4.6L4.7 9.8l4.6-1.7z"/><path d="M18 14.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>',
     size: '<path d="M3.5 18 8 6l4.5 12M5.2 14h5.6M14.5 18l3-7.5 3 7.5M15.6 15.6h3.8"/>',
@@ -259,6 +260,12 @@ const stUI = (function () {
       desc: (on) => on ? "Videonun renkleri kenarlara yumuşakça taşar" : "Kapalı · kenarlar düz siyah",
       get: () => checked("smAmbi"),
       set: () => press("smAmbi"),
+    });
+    toggle(g, {
+      icon: "avatar", title: "Avatarlar",
+      desc: (on) => on ? "Oynatıcının sol altında, emojilere tepki verir" : "Kapalı · yalnız bu cihazda",
+      get: () => checked("smAvatar"),
+      set: () => press("smAvatar"),
     });
     // TV kipi: TV'nin kendi uygulamasında hep açık (gizli); uygulamada ve ?tv=1 ile açılmışsa değiştirilebilir.
     const forcedTv = / SyncWatchTV/.test(UA);
