@@ -1042,10 +1042,11 @@ async function seasonRow(env: TmEnv): Promise<WithAni<TmItem>[]> {
     } catch {}
   }
   const list = await seasonList(env);
+  let bad = false;
   const found = await Promise.all(list.map(async (p) => {
     const names = [baseTitle(p.romaji), baseTitle(p.english), baseTitle(p.title), p.romaji, p.english];
     for (const q of [...new Set(names.filter((x) => x.length >= 2))].slice(0, 4)) {
-      const d = await tm(env, "/search/tv", { query: q, language: LANG }, 24 * 3600).catch(() => null);
+      const d = await tm(env, "/search/tv", { query: q, language: LANG }, 24 * 3600).catch(() => { bad = true; return null; });
       const hit = (d?.results || []).find((x: any) => isAnime(x) && posterOk(x?.poster_path));
       if (hit) { const it = norm(hit, "tv"); if (it) { delete it.overview; return { ...it, ani: p.a } as WithAni<TmItem>; } }
     }
@@ -1053,7 +1054,8 @@ async function seasonRow(env: TmEnv): Promise<WithAni<TmItem>[]> {
   }));
   const seen = new Set<string>();
   const items = found.filter((x): x is WithAni<TmItem> => !!x && !seen.has(keyOf(x)) && !!seen.add(keyOf(x)));
-  const s = { t: Date.now(), items };
+  // Bazı aramalar hata verdiyse eksik sıra yarım gün kalmasın, 10 dakika sonra yeniden kurulsun.
+  const s = { t: Date.now() - (bad ? SEASON_TTL - 10 * 60_000 : 0), items };
   seasonMem = { k, ...s };
   if (items.length) await env.FILES?.put(k, JSON.stringify(s), { httpMetadata: { contentType: "application/json" } }).catch(() => {});
   return items;
