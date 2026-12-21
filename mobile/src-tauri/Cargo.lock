@@ -4687,6 +4687,7 @@ dependencies = [
  "librqbit-core",
  "librqbit-sha1-wrapper",
  "serde",
+ "socket2",
  "tokio",
  "url",
 ]

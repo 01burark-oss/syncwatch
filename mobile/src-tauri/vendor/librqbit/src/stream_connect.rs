@@ -39,6 +39,14 @@ pub struct ConnectionOptions {
     // TCP outgoing connections are enabled by default
     pub enable_tcp: bool,
     pub peer_opts: Option<PeerConnectionOptions>,
+    // SYNCWATCH: ev modemleri her bağlantı denemesi için NAT tablosunda bir satır
+    // açar ve cevap vermeyen eşlerin satırları dakikalarca kalır. Çok hızlı
+    // denenince tablo dolar, evdeki tüm cihazlarda yeni bağlantılar zaman aşımına
+    // uğrar. Bu yüzden aynı anda yarı açık (henüz bağlanmamış) deneme sayısı ve
+    // saniyedeki yeni deneme sayısı sınırlanabilir. None: sınır yok.
+    pub max_half_open: Option<usize>,
+    pub connects_per_sec: Option<u32>,
+    pub connect_burst: Option<u32>,
 }
 
 impl Default for ConnectionOptions {
@@ -47,7 +55,64 @@ impl Default for ConnectionOptions {
             enable_tcp: true,
             proxy_url: None,
             peer_opts: None,
+            max_half_open: None,
+            connects_per_sec: None,
+            connect_burst: None,
         }
+    }
+}
+
+// SYNCWATCH: bağlantı denemelerini sınırlayan kapı (bkz. ConnectionOptions).
+#[derive(Debug)]
+pub(crate) struct ConnectGate {
+    half_open: Option<Arc<tokio::sync::Semaphore>>,
+    // Jeton kovası: (kalan jeton, son dolum anı).
+    bucket: Option<std::sync::Mutex<(f64, tokio::time::Instant)>>,
+    rate: f64,
+    burst: f64,
+}
+
+impl ConnectGate {
+    pub fn new(max_half_open: Option<usize>, per_sec: Option<u32>, burst: Option<u32>) -> Self {
+        let rate = per_sec.unwrap_or(0) as f64;
+        let burst = burst.unwrap_or(per_sec.unwrap_or(0)).max(1) as f64;
+        Self {
+            half_open: max_half_open.map(|n| Arc::new(tokio::sync::Semaphore::new(n.max(1)))),
+            bucket: (rate > 0.).then(|| std::sync::Mutex::new((burst, tokio::time::Instant::now()))),
+            rate,
+            burst,
+        }
+    }
+
+    /// Bir bağlantı denemesi için sıra bekler. Dönen değer düşene kadar deneme
+    /// "yarı açık" sayılır.
+    pub async fn acquire(&self) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        let permit = match &self.half_open {
+            Some(s) => s.clone().acquire_owned().await.ok(),
+            None => None,
+        };
+        if let Some(bucket) = &self.bucket {
+            loop {
+                let wait = {
+                    let mut b = bucket.lock().unwrap();
+                    let now = tokio::time::Instant::now();
+                    let refill = now.duration_since(b.1).as_secs_f64() * self.rate;
+                    b.0 = (b.0 + refill).min(self.burst);
+                    b.1 = now;
+                    if b.0 >= 1. {
+                        b.0 -= 1.;
+                        None
+                    } else {
+                        Some(Duration::from_secs_f64((1. - b.0) / self.rate))
+                    }
+                };
+                match wait {
+                    None => break,
+                    Some(d) => tokio::time::sleep(d).await,
+                }
+            }
+        }
+        permit
     }
 }
 
@@ -65,6 +130,10 @@ pub(crate) struct StreamConnectorArgs {
     pub utp_socket: Option<Arc<UtpSocketUdp>>,
     pub bind_device: Option<BindDevice>,
     pub ipv4_only: bool,
+    // SYNCWATCH
+    pub max_half_open: Option<usize>,
+    pub connects_per_sec: Option<u32>,
+    pub connect_burst: Option<u32>,
 }
 
 impl SocksProxyConfig {
@@ -135,6 +204,8 @@ pub(crate) struct StreamConnector {
     utp_socket: Option<Arc<librqbit_utp::UtpSocketUdp>>,
     stats: ConnectStatsAtomic,
     ipv4_only: bool,
+    // SYNCWATCH
+    gate: ConnectGate,
 }
 
 impl StreamConnector {
@@ -160,6 +231,11 @@ impl StreamConnector {
             bind_device: config.bind_device,
             stats: Default::default(),
             ipv4_only: config.ipv4_only,
+            gate: ConnectGate::new(
+                config.max_half_open,
+                config.connects_per_sec,
+                config.connect_burst,
+            ),
         })
     }
 
@@ -207,6 +283,11 @@ impl StreamConnector {
 
     pub fn stats(&self) -> &ConnectStatsAtomic {
         &self.stats
+    }
+
+    // SYNCWATCH: deneme başlamadan önce sıra al (zaman aşımı süresine sayılmaz).
+    pub async fn connect_slot(&self) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        self.gate.acquire().await
     }
 
     pub async fn connect(

@@ -24,3 +24,4 @@ librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+socket2 = "0.6"
