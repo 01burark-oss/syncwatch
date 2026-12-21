@@ -1,291 +1,296 @@
 {
- "buwwak": {
-  "normal": "buwwak-normal.png",
-  "mutlu": "buwwak-mutlu.png",
-  "gulme": "buwwak-gulme.png",
-  "sasirma": "buwwak-sasirma.png",
-  "uzgun": "buwwak-uzgun.png",
-  "kizgin": "buwwak-kizgin.png",
-  "el": 0.849,
-  "kova": [
-   0.8,
-   0.07
-  ],
-  "cizili": [
-   "buhar"
-  ],
-  "seq": {
-   "kizgin": {
-    "src": "buwwak-kizgin-anim.png",
-    "n": 8,
-    "fps": 8,
-    "order": [
-     0,
-     1,
-     2,
-     3,
-     4,
-     3,
-     4,
-     3,
-     4,
-     3,
-     4,
-     5,
-     6,
-     7
-    ]
-   },
-   "mutlu": {
-    "src": "buwwak-mutlu-anim.png",
-    "n": 8,
-    "fps": 7,
-    "order": [
-     0,
-     1,
-     2,
-     3,
-     4,
-     3,
-     4,
-     5,
-     5,
-     6,
-     7
-    ]
-   },
-   "gulme": {
-    "src": "buwwak-gulme-anim.png",
-    "n": 8,
-    "fps": 8,
-    "order": [
-     0,
-     1,
-     2,
-     3,
-     2,
-     3,
-     4,
-     3,
-     4,
-     5,
-     5,
-     6,
-     7
-    ]
-   },
-   "sasirma": {
-    "src": "buwwak-sasirma-anim.png",
-    "n": 8,
-    "fps": 7,
-    "pad": [
-     0.3,
-     0.35
+  "buwwak": {
+    "normal": "buwwak-normal.png",
+    "mutlu": "buwwak-mutlu.png",
+    "gulme": "buwwak-gulme.png",
+    "sasirma": "buwwak-sasirma.png",
+    "uzgun": "buwwak-uzgun.png",
+    "kizgin": "buwwak-kizgin.png",
+    "el": 0.849,
+    "kova": [
+      0.8,
+      0.07
     ],
-    "order": [
-     0,
-     1,
-     2,
-     3,
-     3,
-     4,
-     5,
-     5,
-     6,
-     7
-    ]
-   },
-   "uzgun": {
-    "src": "buwwak-uzgun-anim.png",
-    "n": 8,
-    "fps": 6,
-    "pad": [
-     0,
-     0.2
+    "cizili": [
+      "buhar"
     ],
-    "order": [
-     0,
-     1,
-     2,
-     3,
-     3,
-     4,
-     5,
-     5,
-     5,
-     6,
-     7
-    ]
-   },
-   "bos": {
-    "src": "buwwak-bos-anim.png",
-    "n": 8,
-    "fps": 5,
-    "order": [
-     0,
-     1,
-     2,
-     3,
-     4,
-     3,
-     2,
-     1,
-     0
-    ]
-   }
+    "seq": {
+      "kizgin": {
+        "src": "buwwak-kizgin-anim.png",
+        "n": 8,
+        "fps": 8,
+        "order": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          3,
+          4,
+          3,
+          4,
+          3,
+          4,
+          5,
+          6,
+          7
+        ]
+      },
+      "mutlu": {
+        "src": "buwwak-mutlu-anim.png",
+        "n": 8,
+        "fps": 7,
+        "order": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          3,
+          4,
+          5,
+          5,
+          6,
+          7
+        ]
+      },
+      "gulme": {
+        "src": "buwwak-gulme-anim.png",
+        "n": 8,
+        "fps": 8,
+        "order": [
+          0,
+          1,
+          2,
+          3,
+          2,
+          3,
+          4,
+          3,
+          4,
+          5,
+          5,
+          6,
+          7
+        ]
+      },
+      "sasirma": {
+        "src": "buwwak-sasirma-anim.png",
+        "n": 8,
+        "fps": 7,
+        "pad": [
+          0.3,
+          0.35
+        ],
+        "order": [
+          0,
+          1,
+          2,
+          3,
+          3,
+          4,
+          5,
+          5,
+          6,
+          7
+        ]
+      },
+      "uzgun": {
+        "src": "buwwak-uzgun-anim.png",
+        "n": 8,
+        "fps": 6,
+        "pad": [
+          0,
+          0.2
+        ],
+        "order": [
+          0,
+          1,
+          2,
+          3,
+          3,
+          4,
+          5,
+          5,
+          5,
+          6,
+          7
+        ]
+      },
+      "bos": {
+        "src": "buwwak-bos-anim.png",
+        "n": 8,
+        "fps": 5,
+        "order": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          6,
+          5,
+          4,
+          2,
+          1,
+          0
+        ]
+      }
+    }
+  },
+  "yamur": {
+    "normal": "yamur-normal.png",
+    "mutlu": "yamur-mutlu.png",
+    "gulme": "yamur-gulme.png",
+    "sasirma": "yamur-sasirma.png",
+    "uzgun": "yamur-uzgun.png",
+    "kizgin": "yamur-kizgin.png",
+    "el": 0.874,
+    "kova": [
+      0.12,
+      0.08
+    ],
+    "cizili": [
+      "buhar"
+    ],
+    "seq": {
+      "mutlu": {
+        "src": "yamur-mutlu-anim.png",
+        "n": 8,
+        "fps": 7,
+        "pad": [
+          0,
+          0.2
+        ],
+        "order": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          3,
+          4,
+          5,
+          5,
+          6,
+          7
+        ]
+      },
+      "gulme": {
+        "src": "yamur-gulme-anim.png",
+        "n": 8,
+        "fps": 8,
+        "pad": [
+          0,
+          0.2
+        ],
+        "order": [
+          0,
+          1,
+          2,
+          3,
+          2,
+          3,
+          4,
+          3,
+          4,
+          5,
+          5,
+          6,
+          7
+        ]
+      },
+      "sasirma": {
+        "src": "yamur-sasirma-anim.png",
+        "n": 8,
+        "fps": 7,
+        "pad": [
+          0.3,
+          0.35
+        ],
+        "order": [
+          0,
+          1,
+          2,
+          3,
+          3,
+          4,
+          5,
+          5,
+          6,
+          7
+        ]
+      },
+      "uzgun": {
+        "src": "yamur-uzgun-anim.png",
+        "n": 8,
+        "fps": 6,
+        "pad": [
+          0,
+          0.2
+        ],
+        "order": [
+          0,
+          1,
+          2,
+          3,
+          3,
+          4,
+          5,
+          5,
+          5,
+          6,
+          7
+        ]
+      },
+      "kizgin": {
+        "src": "yamur-kizgin-anim.png",
+        "n": 8,
+        "fps": 8,
+        "pad": [
+          0.15,
+          0.25
+        ],
+        "order": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          3,
+          4,
+          3,
+          4,
+          3,
+          4,
+          5,
+          6,
+          7
+        ]
+      },
+      "bos": {
+        "src": "yamur-bos-anim.png",
+        "n": 8,
+        "fps": 5,
+        "order": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          6,
+          5,
+          4,
+          2,
+          1,
+          0
+        ]
+      }
+    }
   }
- },
- "yamur": {
-  "normal": "yamur-normal.png",
-  "mutlu": "yamur-mutlu.png",
-  "gulme": "yamur-gulme.png",
-  "sasirma": "yamur-sasirma.png",
-  "uzgun": "yamur-uzgun.png",
-  "kizgin": "yamur-kizgin.png",
-  "el": 0.874,
-  "kova": [
-   0.12,
-   0.08
-  ],
-  "cizili": [
-   "buhar"
-  ],
-  "seq": {
-   "mutlu": {
-    "src": "yamur-mutlu-anim.png",
-    "n": 8,
-    "fps": 7,
-    "pad": [
-     0,
-     0.2
-    ],
-    "order": [
-     0,
-     1,
-     2,
-     3,
-     4,
-     3,
-     4,
-     5,
-     5,
-     6,
-     7
-    ]
-   },
-   "gulme": {
-    "src": "yamur-gulme-anim.png",
-    "n": 8,
-    "fps": 8,
-    "pad": [
-     0,
-     0.2
-    ],
-    "order": [
-     0,
-     1,
-     2,
-     3,
-     2,
-     3,
-     4,
-     3,
-     4,
-     5,
-     5,
-     6,
-     7
-    ]
-   },
-   "sasirma": {
-    "src": "yamur-sasirma-anim.png",
-    "n": 8,
-    "fps": 7,
-    "pad": [
-     0.3,
-     0.35
-    ],
-    "order": [
-     0,
-     1,
-     2,
-     3,
-     3,
-     4,
-     5,
-     5,
-     6,
-     7
-    ]
-   },
-   "uzgun": {
-    "src": "yamur-uzgun-anim.png",
-    "n": 8,
-    "fps": 6,
-    "pad": [
-     0,
-     0.2
-    ],
-    "order": [
-     0,
-     1,
-     2,
-     3,
-     3,
-     4,
-     5,
-     5,
-     5,
-     6,
-     7
-    ]
-   },
-   "kizgin": {
-    "src": "yamur-kizgin-anim.png",
-    "n": 8,
-    "fps": 8,
-    "pad": [
-     0.15,
-     0.25
-    ],
-    "order": [
-     0,
-     1,
-     2,
-     3,
-     4,
-     3,
-     4,
-     3,
-     4,
-     3,
-     4,
-     5,
-     6,
-     7
-    ]
-   },
-   "bos": {
-    "src": "yamur-bos-anim.png",
-    "n": 8,
-    "fps": 5,
-    "order": [
-     0,
-     1,
-     2,
-     3,
-     4,
-     5,
-     6,
-     7,
-     6,
-     5,
-     4,
-     2,
-     1,
-     0
-    ]
-   }
-  }
- }
 }
