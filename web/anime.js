@@ -37,7 +37,9 @@ function renderAnime(a) {
   box.textContent = "";
   box.hidden = !a;
   if (!a) return;
-  const next = aniNextLong(a.n);
+  // Dizide yeni bölüm TVmaze'den biliniyorsa (bolum.js, #filmAir) orada yazıyor.
+  const tvm = typeof airFor === "function" && filmOpen && filmOpen.type === "tv" ? airFor(filmOpen.id) : null;
+  const next = tvm && tvm.next ? "" : aniNextLong(a.n);
   if (next) {
     const p = catEl("p", "aniNext");
     p.append(catEl("b", "", "Yeni bölüm"), catEl("span", "", next));
