@@ -504,7 +504,10 @@ impl Engine {
         }
         // Ayarlar > İndirilenler hangi videonun indiğini buradan bilir (torrent
         // seçilmeyen dosyaları da yer açmak için boş ya da yarım oluşturabiliyor).
-        let _ = std::fs::write(out.join(NAME_FILE), &file.name);
+        // Önbellekle izlemede dosya cihazda kalmaz (durunca silinir), ad yazılmaz.
+        if store.is_none() {
+            let _ = std::fs::write(out.join(NAME_FILE), &file.name);
+        }
         let opts = AddTorrentOptions {
             storage_factory: store.as_ref().map(|s| s.factory()),
             only_files: Some(vec![index]),
