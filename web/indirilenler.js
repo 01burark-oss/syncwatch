@@ -1,4 +1,4 @@
-// Profil > "İndirilenler": bu cihazda duran indirilmiş videoları ve kapladıkları
+// Ayarlar > "İndirilenler": bu cihazda duran indirilmiş videoları ve kapladıkları
 // yeri gösterir, kullanıcı istediğini (ya da hepsini) kendisi siler.
 // Hiçbir şey kendiliğinden silinmez; yarım torrent indirmesi de silinmedikçe
 // kaldığı yerden sürer.
@@ -20,6 +20,9 @@ function closeDownloads() {
   dlEl = null;
   el.classList.remove("open");
   setTimeout(() => el.remove(), 200);
+  // Ayarlar açıksa "N video · boyut" satırı güncellensin.
+  const home = document.getElementById("join");
+  if (home && home.dataset.tab === "settings" && typeof drawSettings === "function") drawSettings();
 }
 
 async function opfsDownloads() {
@@ -61,7 +64,13 @@ async function deleteDownload(d) {
   await dir.removeEntry(d.id);
 }
 
-async function showDownloads() {
+// Ayarlar'daki özet için: bu cihazdaki tüm indirilenler.
+async function listDownloads() {
+  const [opfs, tor] = await Promise.all([opfsDownloads().catch(() => []), torrentDownloads()]);
+  return [...(tor || []), ...opfs];
+}
+
+async function openDownloads() {
   closeDownloads();
   const el = document.createElement("div");
   el.className = "endAsk dlAsk";
@@ -159,5 +168,4 @@ async function showDownloads() {
   draw();
 }
 
-$("pgDownloads").addEventListener("click", showDownloads);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && dlEl) closeDownloads(); });

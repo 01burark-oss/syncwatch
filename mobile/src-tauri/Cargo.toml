@@ -32,3 +32,7 @@ panic = "unwind"
 
 [workspace]
 members = ["torrent"]
+
+# Sınırlı önbellekle izleme için küçük bir yama (bkz. vendor/README.md).
+[patch.crates-io]
+librqbit = { path = "vendor/librqbit" }

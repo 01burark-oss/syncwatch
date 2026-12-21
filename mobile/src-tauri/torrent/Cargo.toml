@@ -14,6 +14,7 @@ librqbit-sha1-wrapper = { version = "9.1.0", default-features = false, features 
 tokio = { version = "1", features = ["rt", "sync", "time", "fs", "macros"] }
 serde = { version = "1", features = ["derive"] }
 anyhow = "1"
+fs4 = { version = "1", default-features = false, features = ["sync"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

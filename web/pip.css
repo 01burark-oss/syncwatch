@@ -1,0 +1,32 @@
+/* Küçük pencere (pip.js). Düğme oynatıcının alt çubuğunda, tam ekranın solunda. */
+#pipBtn.on { color: var(--accent); }
+
+/* Android uygulaması küçük penceredeyken: yalnızca video (altyazı, tepkiler ve sohbet balonlarıyla). */
+html.pipMode, html.pipMode body { overflow: hidden !important; background: #000; }
+html.pipMode .videoWrap {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 2147483000;
+  width: auto !important;
+  height: auto !important;
+  max-height: none !important;
+  aspect-ratio: auto !important;
+  border-radius: 0 !important;
+  background: #000 !important;
+  box-shadow: none !important;
+  margin: 0 !important;
+}
+html.pipMode .videoWrap > video { width: 100% !important; height: 100% !important; object-fit: contain; }
+html.pipMode .ctrls,
+html.pipMode .pttBtn,
+html.pipMode .camLayer,
+html.pipMode .driftBar,
+html.pipMode .tapFx,
+html.pipMode .dropzone { display: none !important; }
+html.pipMode .subLayer {
+  font-size: calc(clamp(11px, 5.2vw, 22px) * var(--subScale, 1)) !important;
+  bottom: 6% !important;
+  left: 4% !important;
+  right: 4% !important;
+}
+html.pipMode .bubbleLayer { transform: scale(.7); transform-origin: bottom left; }

@@ -18,7 +18,13 @@
   <link rel="stylesheet" href="catalog.css">
   <link rel="stylesheet" href="ai.css">
   <link rel="stylesheet" href="devam.css">
+  <link rel="stylesheet" href="ambi.css">
   <link rel="stylesheet" href="polish.css">
+  <link rel="stylesheet" href="room-polish.css">
+  <link rel="stylesheet" href="tv.css">
+  <link rel="stylesheet" href="pip.css">
+  <link rel="stylesheet" href="settings.css">
+  <link rel="stylesheet" href="motion.css">
 </head>
 <body>
   <!-- Giriş -->
@@ -123,15 +129,26 @@
         <span id="pgAvatar" class="avatar big"></span>
         <div><h2 id="pgName"></h2><small id="pgCount"></small></div>
         <span class="spacer"></span>
-        <button id="pgDownloads" class="ghost small" type="button">İndirilenler</button>
-        <button id="pgRecovery" class="ghost small" type="button">Kurtarma kodu</button>
-        <button id="pgLogout" class="ghost small" type="button">Çıkış yap</button>
+        <button id="pgRecovery" class="ghost small" type="button" hidden>Kurtarma kodu</button>
+        <button id="pgLogout" class="ghost small" type="button" hidden>Çıkış yap</button>
+        <button id="pgSetBtn" class="ghost small pgSetBtn" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+          <span>Ayarlar</span>
+        </button>
       </header>
       <div id="pgTabs" class="catTabs" role="tablist">
         <button class="catTab on" type="button" role="tab" data-tab="liked">Beğendiklerim</button>
         <button class="catTab" type="button" role="tab" data-tab="seen">İzlediklerim</button>
       </div>
       <div id="pgBody"></div>
+    </div>
+
+    <div id="pgSettings" class="page">
+      <header class="pageHead stHead">
+        <button id="stBack" class="stBack" type="button" aria-label="Geri"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 5.5-6.5 6.5 6.5 6.5"/></svg></button>
+        <h2>Ayarlar</h2>
+      </header>
+      <div id="stBody" class="stBody"></div>
     </div>
 
     <nav id="homeNav" class="homeNav" aria-label="Gezinme">
@@ -167,6 +184,19 @@
         <div id="peopleList"></div>
         <div id="peopleFriends"></div>
       </div>
+      <!-- Davet et: link, oda kodu ve arkadaş çağırma (app.js, friends.js) -->
+      <div id="inviteMenu" class="voiceMenu inviteMenu" role="dialog" aria-label="Davet et" hidden>
+        <p class="menuHead">Davet et</p>
+        <button id="imShare" class="vmRow imRow" type="button">
+          <span class="imIco" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></span>
+          <span><strong id="imShareTitle">Davet linkini kopyala</strong><small>Açan kişi doğrudan odaya girer</small></span>
+        </button>
+        <button id="imCode" class="vmRow imRow" type="button">
+          <span class="imIco" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></span>
+          <span><strong>Oda kodunu kopyala</strong><small id="imCodeVal"></small></span>
+        </button>
+        <div id="inviteFriends"></div>
+      </div>
       <div id="voiceMenu" class="voiceMenu" role="menu" hidden>
         <button id="vmPtt" class="vmRow" type="button" role="menuitemcheckbox" aria-checked="false">
           <span><strong>Bas konuş</strong><small id="vmPttSub"></small></span>
@@ -197,7 +227,7 @@
           <span class="barLbl">Liste</span>
           <span id="listBadge" class="badge" hidden></span>
         </button>
-        <button id="copyLink" class="ghost" type="button">
+        <button id="copyLink" class="ghost" type="button" aria-haspopup="dialog" aria-expanded="false">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>
           <span class="deskLbl">Davet et</span>
           <span class="barLbl">Davet</span>
@@ -210,7 +240,9 @@
 
     <div class="stage">
       <section class="playerCol">
+        <canvas id="ambiOut" class="ambiOut" width="32" height="18" aria-hidden="true"></canvas>
         <div id="videoWrap" class="videoWrap empty">
+          <canvas id="ambiIn" class="ambiIn" width="32" height="18" aria-hidden="true"></canvas>
           <video id="video" playsinline preload="auto"></video>
           <div id="ytBox" class="ytBox" hidden></div>
           <div id="subLayer" class="subLayer" hidden></div>
@@ -273,6 +305,9 @@
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4V5Z"/></svg>
                   <span id="chatBadge" class="badge" hidden></span>
                 </button>
+                <button id="cSet" class="cBtn" type="button" aria-label="Görüntü ayarları" title="Görüntü">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></svg>
+                </button>
                 <button id="fsBtn" class="cBtn" type="button" aria-label="Tam ekran" title="Tam ekran">
                   <svg class="fsIn" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
                   <svg class="fsOut" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>
@@ -322,6 +357,10 @@
                 <button id="smReplace" class="vmRow" type="button"><span><strong>Dosyadan altyazı seç</strong></span></button>
                 <button id="smClear" class="vmRow danger" type="button"><span><strong>Altyazıyı kaldır</strong></span></button>
               </div>
+              <button id="smAutoFind" class="vmRow" type="button" role="menuitemcheckbox" aria-checked="true">
+                <span><strong>Otomatik Türkçe altyazı</strong><small>Film açılınca bulur, ekler ve zamanlar</small></span>
+                <span class="switch" aria-hidden="true"></span>
+              </button>
               <div id="smFind" hidden>
                 <form id="sfForm" class="sfForm">
                   <input id="sfQ" type="text" placeholder="Film ya da dizi adı" autocomplete="off" enterkeyhint="search" maxlength="120">
@@ -335,6 +374,13 @@
                 <div id="sfList"></div>
                 <button id="sfBack" class="vmRow" type="button"><span><strong>‹ Geri</strong></span></button>
               </div>
+            </div>
+            <div id="setMenu" class="voiceMenu subMenu setMenu" hidden>
+              <p class="menuHead">Görüntü</p>
+              <button id="smAmbi" class="vmRow" type="button" role="menuitemcheckbox" aria-checked="true">
+                <span><strong>Ambiyans ışığı</strong><small>Videonun renkleri kenarlara yumuşakça yansır</small></span>
+                <span class="switch" aria-hidden="true"></span>
+              </button>
             </div>
           </div>
           <div id="chatDock" class="chatDock"></div>
@@ -607,6 +653,7 @@
   <script src="home.js"></script>
   <script src="subs.js"></script>
   <script src="player.js"></script>
+  <script src="ambi.js"></script>
   <script src="link.js"></script>
   <script src="buffer.js"></script>
   <script src="torrent.js"></script>
@@ -620,5 +667,9 @@
   <script src="friends.js"></script>
   <script src="ai.js"></script>
   <script src="polish.js"></script>
+  <script src="tv.js"></script>
+  <script src="pip.js"></script>
+  <script src="settings.js"></script>
+  <script src="motion.js"></script>
 </body>
 </html>

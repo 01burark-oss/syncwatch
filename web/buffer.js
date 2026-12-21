@@ -9,6 +9,7 @@
 //   have()      inmiş bayt (sıralı kaynakta baştan itibaren kesintisiz kısım)
 //   done()      indirme bitti mi
 //   progress()  isteğe bağlı: hız ölçümü için toplam inen bayt (have() sıçramalı ilerliyorsa)
+//   gate(dur, pos, speed)  isteğe bağlı: kaynağın kendi hesabı (önbellekle izleme)
 //   sequential  true ise have() baştan itibaren kesintisizdir (odadan indirme);
 //               torrentte parçalar karışık iner, motor izlenen yeri öne alır
 const BUF_WINDOW_MS = 60000;  // ortalama hız bu süre üzerinden ölçülür
@@ -63,6 +64,8 @@ function bufGate() {
   if (bufSkip) return { ok: true, eta: 0, need: 0, have, speed, skipped: true };
   if (speed < 0) return { ok: false, eta: null, need: src.size, have, speed: 0 };
   const pos = state && !state.playing ? state.position : video.currentTime;
+  // Kaynağın kendi eşiği varsa (önbellekle izleme, torrent.js) o kullanılır.
+  if (typeof src.gate === "function") return src.gate(dur, pos || 0, speed);
   const need = bufNeed(src.size, dur, pos || 0, speed, !!src.sequential);
   if (have >= need) return { ok: true, eta: 0, need, have, speed };
   return { ok: false, eta: speed > 0 ? Math.ceil((need - have) / speed) : null, need, have, speed };

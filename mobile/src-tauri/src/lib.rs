@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use base64::Engine as _;
-use syncwatch_torrent::{Engine, Saved, Source, Status, StreamError, Want};
+use syncwatch_torrent::{CacheMode, Engine, Saved, Source, Status, StreamError, Want};
 use tauri::{AppHandle, Manager, State, Url};
 use tauri_plugin_deep_link::DeepLinkExt;
 
@@ -30,6 +30,8 @@ fn open_invite(app: &AppHandle, urls: &[Url]) {
 type Torrent<'a> = State<'a, Arc<Engine>>;
 
 /// `link`: magnet ya da .torrent adresi; `data`: .torrent dosyasının içeriği (base64).
+/// `cache`: önbellekle izleme (bayt; TV'de 500 MB). Verilmezse yalnızca cihazda
+/// filme yetecek yer yoksa kullanılır; 0 verilirse hiç kullanılmaz.
 #[tauri::command]
 async fn torrent_start(
     engine: Torrent<'_>,
@@ -37,6 +39,7 @@ async fn torrent_start(
     data: Option<String>,
     want_name: Option<String>,
     want_size: Option<u64>,
+    cache: Option<u64>,
 ) -> Result<(), String> {
     let source = match (data, link) {
         (Some(d), _) => Source::Bytes(
@@ -51,7 +54,12 @@ async fn torrent_start(
         (Some(name), Some(size)) => Some(Want { name, size }),
         _ => None,
     };
-    engine.start(source, want).await;
+    let mode = match cache {
+        None => CacheMode::Auto,
+        Some(0) => CacheMode::Off,
+        Some(n) => CacheMode::Always(n),
+    };
+    engine.start_with(source, want, mode).await;
     Ok(())
 }
 

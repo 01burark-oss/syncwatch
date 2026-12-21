@@ -32,3 +32,6 @@
 -keepclassmembers class dev.syncwatch.app.ScreenBridge {
     @android.webkit.JavascriptInterface <methods>;
 }
+-keepclassmembers class dev.syncwatch.app.PipBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}

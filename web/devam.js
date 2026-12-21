@@ -64,7 +64,20 @@ function cwBody() {
   if (nowTm.type === "tv" && !nowEp) return null;
   const b = { item: { ...tmRef(nowTm), title: nowTm.title }, pos: Math.min(dur, Math.max(0, video.currentTime)), dur };
   if (nowTm.type === "tv") { b.season = nowEp.season; b.episode = nowEp.episode; }
+  const src = cwSrcNow();
+  if (src) b.src = src;
   return b;
+}
+
+// Şu an izlenen kaynak: odadaki torrent, link ya da cihazdaki dosya.
+function cwSrcNow() {
+  const lm = typeof linkMode !== "undefined" ? linkMode : null;
+  if (lm === "stream" && typeof tStream !== "undefined" && tStream && typeof roomTorrent !== "undefined" && roomTorrent) {
+    return { k: "torrent", url: roomTorrent.url, file: (roomTorrent.file && roomTorrent.file.name) || myFile.name };
+  }
+  if (lm && lm !== "stream" && linkInfo && linkInfo.url) return { k: "link", url: linkInfo.url };
+  if (myFileObj && myFileObj.size > 0) return { k: "file", name: myFileObj.name, size: myFileObj.size };
+  return null;
 }
 
 async function cwReport(force) {
@@ -175,10 +188,66 @@ function cwRenderFilm() {
     bar.appendChild(fill);
     text.appendChild(bar);
   }
+  const acts = catEl("span", "filmContActs");
+  if (x.src && !x.up) {
+    const go = catEl("button", "primary small filmContGo");
+    go.type = "button";
+    go.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5z"/></svg>';
+    go.appendChild(catEl("span", "", "Devam et"));
+    go.title = x.src.k === "torrent" ? "Aynı torrentten kaldığın yerden" : x.src.k === "link" ? "Aynı linkten kaldığın yerden" : "Aynı dosyadan kaldığın yerden";
+    go.addEventListener("click", () => cwResumeFrom(x));
+    acts.appendChild(go);
+  }
   const del = catEl("button", "filmContDel", "Sıfırla");
   del.type = "button";
   del.addEventListener("click", () => cwRemove(x));
-  box.append(text, del);
+  acts.appendChild(del);
+  box.append(text, acts);
+}
+
+// ---------- "Devam et": son kaynaktan kaldığın yere ----------
+let cwPending = null; // { key, season, episode, pos, until }
+function cwInRoom(fn) {
+  if (!roomId) enterRoom(newRoomCode(), true);
+  let n = 0;
+  const tick = () => {
+    if (roomId && connected) { fn(); return; }
+    if (n++ < 150) setTimeout(tick, 200);
+    else toast("Bağlantı yok, açılamadı");
+  };
+  tick();
+}
+async function cwResumeFrom(x) {
+  const s = x.src;
+  if (!s) return;
+  let file = null;
+  if (s.k === "file") {
+    // Bu cihazda kayıtlı kopya (indirilenler) ya da daha önce seçilmiş dosya.
+    file = await opfsCopy({ name: s.name, size: s.size });
+    if (!file) {
+      const rec = typeof findHandle === "function" ? await findHandle(s.size) : null;
+      if (rec) {
+        try {
+          let perm = await rec.handle.queryPermission({ mode: "read" });
+          if (perm !== "granted") perm = await rec.handle.requestPermission({ mode: "read" });
+          if (perm === "granted") {
+            const f = await rec.handle.getFile();
+            if (f.size === s.size) { f._handle = rec.handle; f._src = "picker"; file = f; }
+          }
+        } catch {}
+      }
+    }
+    if (!file) { toast(`“${s.name}” bu cihazda bulunamadı; dosyayı odada kendin seç`); return; }
+  }
+  cwPending = { key: tmKey(x), season: x.season, episode: x.episode, pos: x.pos, until: Date.now() + 10 * 60 * 1000 };
+  closeFilm();
+  toast(roomId ? "Kaldığın yerden açılıyor…" : "Oda açılıyor, kaldığın yerden devam edilecek…");
+  cwInRoom(() => {
+    if (s.k === "file") loadFile(file);
+    else if (s.k === "link") openLink(s.url);
+    else if (typeof ftQueueInRoom === "function") ftQueueInRoom({ magnet: s.url, file: s.file || "" });
+    else send({ type: "torrent", url: s.url });
+  });
 }
 // catalog.js film kartını açınca çağırır.
 function cwFilmOpen() {
@@ -202,6 +271,18 @@ async function cwTryResume() {
   if (!(dur > CW_MIN_DUR) || !isFinite(dur)) return;
   const key = cwFileKey();
   if (key === cwResumeKey) return;
+  const p = cwPending;
+  if (p && p.until > Date.now() && p.key === tmKey(nowTm) && (nowTm.type !== "tv" || (nowEp && p.season === nowEp.season && p.episode === nowEp.episode))) {
+    // "Devam et" ile açıldı: sormadan kaldığın yere sar.
+    cwPending = null;
+    cwResumeKey = key;
+    const at = Math.max(0, Math.min(p.pos - 5, dur - 10));
+    if (at > 0 && Math.abs(expectedPosition() - at) > 3) {
+      send({ type: "pause", position: at });
+      toast(`Kaldığın yerden: ${fmtTime(at)}`);
+    }
+    return;
+  }
   const x = cwOf(nowTm);
   if (!x || x.up || !(x.pos > 60) || x.pos >= dur * CW_DONE_AT) return;
   if (x.type === "tv" && (!nowEp || x.season !== nowEp.season || x.episode !== nowEp.episode)) return;
