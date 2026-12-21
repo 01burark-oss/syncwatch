@@ -1,0 +1,119 @@
+/* ---------- Ana sayfanın üstündeki büyük tanıtım alanı (hero.js) ----------
+   Arka plan görseli sayfanın en üstünden tanıtımın altına kadar, ekranın iki kenarına
+   uzanır; yazılar soldan ve alttan kararan geçişin üstünde durur. */
+
+.join.tabs { overflow-x: clip; }
+#pgHome { position: relative; }
+#pgHome > :not(.heroArt) { position: relative; z-index: 1; }
+#pgHome.inGenre .heroArt, #pgHome.inGenre #homeHero { display: none; }
+
+.heroArt {
+  position: absolute; z-index: 0; top: 0;
+  left: calc(50% - 50vw); width: 100vw;
+  height: 620px; overflow: hidden; pointer-events: none;
+  background: var(--bg);
+}
+.heroArt[hidden] { display: none; }
+.heroImg {
+  position: absolute; top: 0; right: 0;
+  width: min(100%, 1500px); height: 100%;
+  object-fit: cover; object-position: center 22%;
+  opacity: 0; transform: scale(1.04);
+  transition: opacity .8s ease, transform 9s linear;
+}
+.heroImg.on { opacity: 1; transform: scale(1); }
+/* Yazılar okunsun: soldan koyu, alttan zemine karışan geçiş, üstte başlık için hafif gölge. */
+.heroArt::after {
+  content: ""; position: absolute; inset: 0;
+  background:
+    linear-gradient(90deg, var(--bg) 0%, rgba(0, 0, 0, .92) calc(50% - 400px), rgba(0, 0, 0, .55) calc(50% - 40px), rgba(0, 0, 0, .1) 78%, rgba(0, 0, 0, .25) 100%),
+    linear-gradient(0deg, var(--bg) 0%, rgba(0, 0, 0, .75) 16%, rgba(0, 0, 0, 0) 45%),
+    linear-gradient(180deg, rgba(0, 0, 0, .55) 0%, rgba(0, 0, 0, 0) 22%);
+}
+
+.hero {
+  display: grid; align-content: end;
+  min-height: 400px; padding: var(--sp-6) 0 var(--sp-2);
+}
+.hero[hidden] { display: none; }
+.heroInfo { display: grid; gap: var(--sp-3); max-width: 540px; justify-items: start; }
+.heroTitle { margin: 0; font-size: 44px; line-height: 1.08; font-weight: 700; letter-spacing: -.02em; text-wrap: balance; text-shadow: 0 2px 18px rgba(0, 0, 0, .5); }
+.heroTitle.hasLogo { line-height: 0; }
+.heroLogo { display: block; max-width: min(420px, 100%); max-height: 150px; width: auto; height: auto; object-fit: contain; object-position: left bottom; filter: drop-shadow(0 4px 18px rgba(0, 0, 0, .55)); }
+.heroTag { margin: 0; font-style: italic; font-weight: 500; font-size: var(--fs-md); color: #e9ece9; }
+.heroMeta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); font-size: var(--fs-sm); color: #cfd6d1; }
+.heroRate { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px 3px 8px; border-radius: 99px; background: rgba(79, 207, 127, .16); color: var(--accent); font-weight: 600; }
+.heroRate svg { width: 14px; height: 14px; fill: currentColor; }
+.heroGenres { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.heroGenres span { padding: 4px 12px; border-radius: 99px; background: rgba(255, 255, 255, .1); font-size: var(--fs-xs); color: #e9ece9; backdrop-filter: blur(6px); }
+.heroOver {
+  margin: 0; font-size: 14px; line-height: 1.6; color: #d4dad6;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.heroActs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-top: var(--sp-1); }
+.heroActs svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.heroPlay, .heroLike { height: 46px; min-height: 0; padding-block: 0; box-sizing: border-box; font-size: var(--fs-md); }
+.heroPlay { display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2); padding-inline: 20px 26px; }
+.heroPlay svg { fill: currentColor; stroke: none; }
+.heroLike { padding-inline: 20px; background: rgba(255, 255, 255, .12); backdrop-filter: blur(8px); }
+.heroLike:hover { background: rgba(255, 255, 255, .2); }
+.heroLike.on { color: var(--accent); }
+.heroLike.on svg { fill: currentColor; }
+
+.heroNav { position: absolute; right: 0; bottom: var(--sp-2); display: flex; align-items: center; gap: var(--sp-2); }
+.heroNav[hidden] { display: none; }
+.heroArrow {
+  width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(255, 255, 255, .1); color: var(--text); backdrop-filter: blur(8px);
+  transition: background var(--dur-1, .14s) ease;
+}
+.heroArrow:hover { background: rgba(255, 255, 255, .22); }
+.heroArrow svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.heroDots { display: flex; gap: 6px; padding: 0 var(--sp-1); }
+.heroDot { width: 7px; height: 7px; padding: 0; border-radius: 99px; background: rgba(255, 255, 255, .35); transition: width .3s ease, background .3s ease; }
+.heroDot.on { width: 22px; background: var(--accent); }
+
+/* Geçişte yazılar yana kayarak gelir. */
+@keyframes heroInR { from { opacity: 0; transform: translateX(26px); } }
+@keyframes heroInL { from { opacity: 0; transform: translateX(-26px); } }
+.heroInfo.fromR { animation: heroInR .45s var(--ease-out, ease) both; }
+.heroInfo.fromL { animation: heroInL .45s var(--ease-out, ease) both; }
+html.calm .heroInfo, html.calm .heroImg { animation: none; transition: opacity .3s ease; transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  .heroInfo { animation: none !important; }
+  .heroImg { transition: opacity .3s ease; transform: none; }
+}
+
+/* ---------- Telefon ---------- */
+@media (max-width: 700px) {
+  .heroImg { width: 100%; object-position: center top; }
+  .heroArt::after {
+    background:
+      linear-gradient(0deg, var(--bg) 0%, rgba(0, 0, 0, .92) 34%, rgba(0, 0, 0, .35) 62%, rgba(0, 0, 0, .1) 80%, rgba(0, 0, 0, .5) 100%);
+  }
+  .hero { min-height: 0; padding-top: 34vw; }
+  .heroInfo { gap: 10px; max-width: none; }
+  .heroTitle { font-size: 30px; }
+  .heroLogo { max-width: 72%; max-height: 92px; }
+  .heroTag { font-size: var(--fs-sm); }
+  .heroOver { font-size: var(--fs-sm); -webkit-line-clamp: 2; }
+  .heroActs { width: 100%; }
+  .heroPlay { flex: 1; justify-content: center; }
+  .heroArrow { display: none; }
+  .heroNav { position: static; justify-content: center; padding-top: var(--sp-3); }
+}
+
+/* ---------- TV: daha az efekt, kumandayla gezinme ---------- */
+html.tv .heroImg { transition: opacity .5s ease; transform: none; }
+html.tv .heroGenres span, html.tv .heroLike, html.tv .heroArrow { backdrop-filter: none; }
+html.tv .heroInfo { animation: none; }
+html.tv .hero { min-height: 300px; }
+html.tv .heroOver { -webkit-line-clamp: 2; }
+
+/* Yan çevrilmiş telefon: ekran kısa, tanıtım sıkışık durur. */
+@media (max-height: 560px) and (min-width: 701px) {
+  html:not(.tv) .hero { min-height: 0; padding-top: var(--sp-5); }
+  html:not(.tv) .heroOver { -webkit-line-clamp: 2; }
+  html:not(.tv) .heroLogo { max-height: 90px; }
+  html:not(.tv) .heroTitle { font-size: 34px; }
+}
