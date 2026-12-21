@@ -22,6 +22,8 @@ body.immersive .videoWrap.cHidden .sitBox { bottom: max(10px, env(safe-area-inse
 .sitAv.img { width: auto; }
 .sitAv.img .sitImg { height: calc(var(--sitW) * 1.9); width: auto; }
 .sitBox.duo .sitAv.img + .sitAv.img { margin-left: calc(var(--sitW) * -.12); }
+.sitBox.duo .sitAv + .sitAv { transition: margin-left .25s ease; }
+.sitBox.duo.apart .sitAv + .sitAv, .sitBox.duo.apart .sitAv.img + .sitAv.img { margin-left: calc(var(--sitW) * .12); }
 .sitAv.img .sitBucket { left: 14%; top: 40%; animation: none; }
 .sitAv.img.self .sitBucket { left: auto; right: 14%; }
 .sitAv svg, .sitAv .sitImg {
@@ -52,10 +54,11 @@ body.immersive .videoWrap.cHidden .sitBox { bottom: max(10px, env(safe-area-inse
 
 /* Hareketler */
 .sitAv[data-mood="laugh"] { animation: sitLaugh .18s ease-in-out 10; }
-.sitAv[data-mood="shock"] { animation: sitJump .6s cubic-bezier(.2,.8,.3,1); }
+.sitAv[data-mood="shock"] { animation: sitJump .9s cubic-bezier(.2,.8,.3,1); }
 .sitAv[data-mood="sad"] { animation: sitDroop 2s ease forwards; }
 .sitAv[data-mood="sad"] > svg { filter: drop-shadow(0 3px 5px rgba(0,0,0,.55)) saturate(.4) brightness(.85); }
-.sitAv[data-mood="angry"] { animation: sitShake .1s linear 14; }
+.sitAv[data-mood="angry"] { animation: sitStomp .38s cubic-bezier(.3,.7,.4,1) 5; }
+@keyframes sitStomp { 0%,100% { transform: translateY(0) scale(1.08, .9); } 45% { transform: translateY(-20px) scale(.95, 1.06); } 80% { transform: translateY(0) scale(1.1, .88) translateX(-2px); } }
 .sitAv[data-mood="angry"] > svg { filter: drop-shadow(0 3px 5px rgba(0,0,0,.55)) sepia(1) saturate(5) hue-rotate(-40deg); }
 .sitAv[data-mood="nod"] { animation: sitHop .45s ease 2; }
 .sitAv[data-mood="hype"] { animation: sitHop .3s ease 4; }
@@ -74,13 +77,13 @@ body.immersive .videoWrap.cHidden .sitBox { bottom: max(10px, env(safe-area-inse
 .sitBox.duo.lean .sitAv.self { animation: sitLeanL 2.2s ease; }
 
 @keyframes sitLaugh { 0%,100% { transform: translateY(0) rotate(0) scale(1); } 50% { transform: translateY(-4px) rotate(-6deg) scale(1.08, .92); } }
-@keyframes sitJump { 0% { transform: translateY(0) scale(1); } 15% { transform: translateY(1px) scale(1.06, .94); } 45% { transform: translateY(-5px) scale(.97, 1.05); } 80% { transform: translateY(0) scale(1.03, .97); } 100% { transform: none; } }
+@keyframes sitJump { 0% { transform: none; } 12% { transform: translateY(3px) scale(1.12, .85); } 40% { transform: translateY(-34px) scale(.92, 1.1); } 70% { transform: translateY(0) scale(1.1, .9); } 85% { transform: translateY(-6px); } 100% { transform: none; } }
 @keyframes sitDroop { 0% { transform: none; } 25%,85% { transform: translateY(5px) scale(1.08, .82); } 100% { transform: none; } }
 @keyframes sitShake { 0%,100% { transform: translateX(0) scale(1.06); } 25% { transform: translateX(-3px) rotate(-3deg) scale(1.06); } 75% { transform: translateX(3px) rotate(3deg) scale(1.06); } }
 @keyframes sitHop { 0%,100% { transform: translateY(0); } 40% { transform: translateY(-4px); } }
 @keyframes sitThrow { 0%,100% { transform: rotate(0); } 35% { transform: rotate(-12deg) scale(1.05); } 60% { transform: rotate(8deg); } }
 @keyframes sitBeat { 0%,100% { transform: scale(1); } 40% { transform: scale(1.18); } }
-@keyframes sitStartle { 0% { transform: none; } 12% { transform: translateY(-6px) scale(.94, 1.1) rotate(calc(var(--lean, 1) * 10deg)); } 30%,70% { transform: rotate(calc(var(--lean, 1) * 9deg)); } 100% { transform: none; } }
+@keyframes sitStartle { 0% { transform: none; } 12% { transform: translateY(-14px) scale(.94, 1.1) rotate(calc(var(--lean, 1) * 14deg)); } 30%,70% { transform: rotate(calc(var(--lean, 1) * 9deg)); } 100% { transform: none; } }
 @keyframes sitLeanIn { 0%,100% { transform: none; } 25%,75% { transform: rotate(calc(var(--lean, 1) * 6deg)); } }
 @keyframes sitLeanR { 0%,100% { transform: none; } 20%,80% { transform: translateX(2px) rotate(7deg); } }
 @keyframes sitLeanL { 0%,100% { transform: none; } 20%,80% { transform: translateX(-2px) rotate(-7deg); } }

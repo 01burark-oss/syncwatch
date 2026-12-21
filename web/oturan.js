@@ -122,9 +122,9 @@ function sitSprite(name) {
 const SIT_MOODS = {
   "❤️": { me: "love", other: "love", oPop: "☺️", both: "lean", box: "love", fx: ["❤️", "💕", "💖"], n: 9 },
   "😂": { me: "laugh", other: "laugh", oPop: "🤭", box: "laugh", fx: ["HA", "HA", "😂"], n: 7, text: true },
-  "😮": { me: "shock", other: "shock", oPop: "😱", box: "jump", fx: ["!", "!", "?!"], n: 5, text: true, bucket: true },
+  "😮": { me: "shock", other: "shock", oPop: "😱", fx: ["!", "!", "?!"], n: 5, text: true, bucket: true },
   "😢": { me: "sad", other: "comfort", oPop: "🤗", box: "sad", cloud: true },
-  "😡": { me: "angry", other: "startle", oPop: "😳", box: "stomp", fx: ["💢", "💢"], n: 3, steam: true },
+  "😡": { me: "angry", other: "startle", oPop: "😳", fx: ["💢", "💢"], n: 3, steam: true },
   "👍": { me: "nod", other: "nod", oPop: "👌", box: "hop", fx: ["✨", "⭐"], n: 6 },
   "🔥": { me: "hype", other: "hype", oPop: "😎", box: "hype", fx: ["🔥", "🔥", "✨"], n: 10 },
   "🍿": { me: "throw", other: "catch", oPop: "😋", box: "hop" },
@@ -276,6 +276,10 @@ function sitReact(m) {
     b._leanT = setTimeout(() => b.classList.remove("lean"), 2200);
   }
   if (m.emoji === "🍿") sitPopcorn(sender, others[0]);
+  // Tepki sırasında eller bırakılır, her biri kendi başına hareket eder; sonra yine el ele.
+  b.classList.add("apart");
+  clearTimeout(b._apT);
+  b._apT = setTimeout(() => b.classList.remove("apart"), 2300);
   if (map.box) {
     b.classList.remove("fx-" + b.dataset.fx);
     void b.offsetWidth;
