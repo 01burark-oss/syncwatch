@@ -45,6 +45,7 @@
   URL.revokeObjectURL = function (u) { blobs.delete(u); return origRevoke(u); };
 
   let mode = 0;      // 0: kapalı, 1: yedek deneniyor, 2: yedek oynatıyor
+  let trySrc = "";   // denenen kaynağın adresi (deneme sürerken kaynak değişti mi?)
   let run = 0;       // her denemede artar (eski denemenin işleri bırakılır)
   let P = null;      // libmedia AVPlayer
   let AV = null;     // AVPlayer sınıfı
@@ -77,6 +78,7 @@
     "durationchange", "timeupdate", "play", "pause", "ratechange", "resize", "volumechange"];
   const onNative = (e) => {
     if (!e.isTrusted) return;
+    dropIfChanged();
     if (mode) { e.stopImmediatePropagation(); return; }
     if (!supported) return;
     const noPicture = e.type === "loadedmetadata" && !video.videoWidth && !video.videoHeight;
@@ -95,19 +97,25 @@
     return modP;
   }
 
+  // Yedek açılırken başka bir video seçildiyse (ya da video kapatıldıysa) denemeyi bırak.
+  function dropIfChanged() { if (mode === 1 && srcDesc.get.call(video) !== trySrc) stop(); }
+
   async function takeOver(s, why) {
     const my = ++run;
     mode = 1;
+    trySrc = srcDesc.get.call(video);
     try { P_MEDIA.pause.call(video); } catch {}
     const t0 = performance.now();
     let p = null;
     let layer = null;
     try {
       await loadLib();
+      dropIfChanged();
       if (my !== run) return;
       layer = document.createElement("div");
       layer.className = "yedekKatman";
       video.after(layer);
+      box = layer;
       p = new AV({
         container: layer,
         wasmBaseUrl: location.origin + LM_BASE,
@@ -119,6 +127,7 @@
       // torrent) her istekte en fazla 1 MB verir, takılınca 503 döner.
       const src = typeof s.src === "string" ? urlLoader(s.src, ext) : s.src;
       await p.load(src, ext ? { ext } : {});
+      dropIfChanged();
       if (my !== run) throw new Error("vazgeçildi");
       const vs = p.getStreams().find((x) => x.mediaType === "Video" && !(x.disposition & 0x400)); // kapak resmi değil
       if (!vs) throw new Error("görüntü izi yok");
@@ -134,12 +143,13 @@
         await Promise.race([p.play().then(() => p.pause()).then(() => p.seek(BigInt(0))).then(() => { warm = true; }),
           new Promise((r) => setTimeout(r, 8000))]);
       } catch (err) { log("ısınma " + (err && err.message || err)); }
+      dropIfChanged();
       if (my !== run) throw new Error("vazgeçildi");
       // Tarayıcının açamadığı kaynağı bırak (olayları zaten gizli).
       const srcStr = srcDesc.get.call(video);
       const vol = video.volume, muted = video.muted, rate = video.playbackRate || 1;
       mode = 2;
-      P = p; box = layer;
+      P = p;
       st = { srcStr, w, h, dur, paused: true, ended: false, seeking: false, seekTo: 0, pos: 0, started: warm,
         vol, muted, rate, seekGen: 0, q: Promise.resolve(), frame: 0, dirty: true, raf: 0 };
       P_EL.removeAttribute.call(video, "src");
@@ -158,8 +168,10 @@
     } catch (err) {
       if (p) p.destroy().catch(() => {});
       if (layer) layer.remove();
+      dropIfChanged();
       if (my !== run) return;
       mode = 0;
+      box = null;
       log(`açamadı (${why}) ${s.name.slice(-40)}: ${err && err.message || err}`);
       // Tarayıcının asıl olayı şimdi uygulamaya gitsin (eski uyarı çıkar).
       fire(why);
