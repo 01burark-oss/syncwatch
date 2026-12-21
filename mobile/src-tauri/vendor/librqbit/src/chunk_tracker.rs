@@ -338,6 +338,15 @@ impl ChunkTracker {
             .unwrap_or(false)
     }
 
+    // SYNCWATCH: devralınan parçada önceki eşten gelmiş blok yeniden istenmesin.
+    pub(crate) fn is_chunk_downloaded(&self, chunk: &ChunkInfo) -> bool {
+        let range = self.lengths.chunk_range(chunk.piece_index);
+        self.chunk_status
+            .get(range)
+            .and_then(|r| r.get(chunk.chunk_index as usize).map(|b| *b))
+            .unwrap_or(false)
+    }
+
     pub fn get_remaining_bytes(&self) -> u64 {
         self.hns.needed_bytes
     }

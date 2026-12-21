@@ -1121,3 +1121,16 @@ body.immersive #camLayer.posL { left: max(12px, env(safe-area-inset-left)); }
 @keyframes updFade { from { opacity: 0; } }
 @keyframes updRot { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .updOverlay { animation: none; } .updSpin { animation-duration: 2s; } }
+
+/* Yükleniyor: ileri sarınca ya da veri beklenirken görüntü donmuş gibi durmasın. */
+.vLoad { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; z-index: 2; }
+.vLoad[hidden] { display: none; }
+.vLoad > i {
+  width: 46px; height: 46px; border-radius: 50%;
+  border: 3px solid rgba(255,255,255,.18); border-top-color: var(--accent);
+  background: rgba(0,0,0,.28); box-shadow: 0 0 0 10px rgba(0,0,0,.28);
+  animation: vLoadSpin .8s linear infinite, vLoadIn .25s ease-out;
+}
+@keyframes vLoadSpin { to { transform: rotate(360deg); } }
+@keyframes vLoadIn { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .vLoad > i { animation-duration: 2s, .25s; } }

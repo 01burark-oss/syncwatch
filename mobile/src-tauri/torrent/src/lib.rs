@@ -227,7 +227,19 @@ pub struct Engine {
     session: tokio::sync::OnceCell<Arc<Session>>,
     inner: Mutex<Inner>,
     cursor: tokio::sync::Mutex<Option<Cursor>>,
+    /// Oynatıcının filmin ortasından yaptığı son okumalar: (sıra, yer).
+    /// İleri sarınca eski yerde bekleyen okuma bırakılsın diye (bkz. stream_read_as).
+    seeks: tokio::sync::watch::Sender<(u64, u64)>,
 }
+
+/// Dosyanın baş ve son kısmı dizin okumalarıdır (MP4 moov, MKV Cues); oynatıcı
+/// açılırken oralardan aynı anda okuyabilir. Sarma yalnızca ortada sayılır.
+fn mid_file(offset: u64, size: u64) -> bool {
+    offset >= 4 << 20 && offset.saturating_add((16u64 << 20).max(size / 20)) < size
+}
+
+/// İki okuma birbirinden bu kadar uzaksa yenisi sarmadır, eskisi bırakılır.
+const SEEK_GAP: u64 = 2 << 20;
 
 fn is_video(name: &str) -> bool {
     let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
@@ -248,6 +260,7 @@ impl Engine {
             limit_bps: Mutex::new(None),
             session: tokio::sync::OnceCell::new(),
             cursor: tokio::sync::Mutex::new(None),
+            seeks: tokio::sync::watch::channel((0, 0)).0,
             inner: Mutex::new(Inner {
                 gen: 0,
                 phase: Phase::Idle,
@@ -851,6 +864,34 @@ impl Engine {
                 let _ = c.stream.seek(std::io::SeekFrom::Start(offset)).await;
             }
         }
+        // İleri/geri sarma: oynatıcı yeni yeri ister, eski istek ise hâlâ eski
+        // yerin parçasını bekler (25 sn'ye kadar). O bekleyiş indirme önceliğini
+        // ikiye böler, Android'de istekler sırayla karşılanıyorsa yeni yeri de
+        // bekletir: görüntü donar. Ortadan yapılan her yeni okuma kendini duyurur;
+        // ondan uzakta hâlâ ilk baytını bekleyen eski okuma hemen bırakılır.
+        let mut seeks = (!aux && mid_file(offset, file.size)).then(|| {
+            let mut me = 0;
+            self.seeks.send_modify(|v| {
+                v.0 += 1;
+                v.1 = offset;
+                me = v.0;
+            });
+            let rx = self.seeks.subscribe();
+            (me, rx)
+        });
+        let superseded = async {
+            let Some((me, rx)) = seeks.as_mut() else { return std::future::pending().await };
+            loop {
+                if rx.changed().await.is_err() {
+                    return std::future::pending().await;
+                }
+                let (seq, at) = *rx.borrow_and_update();
+                if seq > *me && at.abs_diff(offset) > SEEK_GAP {
+                    return;
+                }
+            }
+        };
+        tokio::pin!(superseded);
         let mut s = handle.stream(file.index).await.map_err(fail)?;
         s.seek(std::io::SeekFrom::Start(offset)).await.map_err(|e| StreamError::Failed(e.to_string()))?;
         let mut buf = vec![0u8; max];
@@ -858,7 +899,16 @@ impl Engine {
         while n < max {
             // İlk bayt için bekle; sonrasında yalnızca hazır olanı al.
             let limit = if n == 0 { wait } else { Duration::from_millis(20) };
-            match tokio::time::timeout(limit, s.read(&mut buf[n..])).await {
+            let read = tokio::time::timeout(limit, s.read(&mut buf[n..]));
+            let got = if n == 0 {
+                tokio::select! {
+                    r = read => r,
+                    _ = &mut superseded => return Err(StreamError::Timeout),
+                }
+            } else {
+                read.await
+            };
+            match got {
                 Err(_) if n == 0 => return Err(StreamError::Timeout),
                 Err(_) => break,
                 Ok(Err(e)) if n == 0 => {
