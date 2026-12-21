@@ -660,7 +660,7 @@ async function seasonEpisodes(env: TmEnv, id: number, season: number) {
     n: Number(e?.episode_number),
     name: String(e?.name || "").slice(0, 160),
     date: typeof e?.air_date === "string" ? e.air_date.slice(0, 10) : "",
-  })).filter((e: { n: number }) => Number.isInteger(e.n) && e.n > 0 && e.n <= 2000).slice(0, 300);
+  })).filter((e: { n: number }) => Number.isInteger(e.n) && e.n > 0 && e.n <= 2000);
   return { episodes };
 }
 
