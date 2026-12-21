@@ -603,11 +603,24 @@ impl Engine {
         if let Some(store) = store {
             // Önbellekle izleme: dosya hiç "bitmez"; pencere oynatılan yerle ilerler.
             let mut ready = false;
+            let mut pace = Pace::default();
             loop {
                 if self.inner.lock().unwrap().gen != gen {
+                    session.ratelimits.set_download_bps(None);
                     return Ok(());
                 }
                 ready |= self.cache_tick(&handle, &store);
+                let (play, ahead, cap) = {
+                    let g = self.inner.lock().unwrap();
+                    (g.play, g.plan.ahead, g.plan.ahead_cap)
+                };
+                let limit = pace.next(play, ahead, cap);
+                // Her küçük değişimde sınırlayıcı baştan kurulmasın (%20 tolerans).
+                let cur = session.ratelimits.get_download_bps();
+                let near = matches!((limit, cur), (Some(a), Some(b)) if (a.get() as f64 - b.get() as f64).abs() < b.get() as f64 * 0.2);
+                if limit != cur && !near {
+                    session.ratelimits.set_download_bps(limit);
+                }
                 let ms = if ready { 500 } else { 50 };
                 tokio::time::sleep(Duration::from_millis(ms)).await;
             }
@@ -637,6 +650,9 @@ impl Engine {
             (g.handle.take(), g.cache.take())
         };
         *self.cursor.lock().await = None;
+        if let Some(s) = self.session.get() {
+            s.ratelimits.set_download_bps(None);
+        }
         if let (Some(h), Some(s)) = (handle, self.session.get()) {
             let _ = s.delete(h.id().into(), false).await;
         }
@@ -933,4 +949,71 @@ fn find_file(root: &Path, file: &FileEntry) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Önbellekle izlerken indirme hızı. Önbellek ilk dakikalarda tam hızla
+/// dolarken zayıf cihazlar (TV) parça doğrulama ve diske yazmayla boğuluyor,
+/// görüntü takılıyordu. İleride yeterince kısım birikince hız, filmin
+/// tüketildiği hızın iki katıyla sınırlanır; azalınca sınır kalkar.
+#[derive(Default)]
+struct Pace {
+    last_play: u64,
+    last_at: Option<std::time::Instant>,
+    last_move: Option<std::time::Instant>,
+    /// Oynatıcının okuduğu yerin toplam ilerlemesi ve bu sırada geçen süre
+    /// (sarmalar ve uzun duraklamalar sayılmaz). Oranı filmin bit hızıdır.
+    moved: f64,
+    secs: f64,
+    limited: bool,
+}
+
+impl Pace {
+    const MIN_BPS: f64 = 1024.0 * 1024.0;
+    /// Bit hızı henüz ölçülmediyken sınır.
+    const START_BPS: f64 = 2.0 * 1024.0 * 1024.0;
+
+    fn rate(&self) -> Option<f64> {
+        // Açılışta oynatıcı hızlıca biraz ileriyi okur; ölçüm biraz sürsün.
+        (self.secs >= 45.0).then(|| self.moved / self.secs)
+    }
+
+    fn next(&mut self, play: u64, ahead: u64, cap: u64) -> Option<std::num::NonZeroU32> {
+        let now = std::time::Instant::now();
+        match self.last_at {
+            Some(t) if now.duration_since(t).as_secs_f64() >= 2.0 => {
+                let dt = now.duration_since(t).as_secs_f64();
+                let d = play.wrapping_sub(self.last_play);
+                if play > self.last_play && d < (64 << 20) {
+                    self.moved += d as f64;
+                    self.last_move = Some(now);
+                }
+                // Duraklatılmışken süre sayılmaz (yoksa hız düşük ölçülür).
+                if self.last_move.is_some_and(|m| now.duration_since(m).as_secs_f64() < 10.0) {
+                    self.secs += dt;
+                }
+                self.last_play = play;
+                self.last_at = Some(now);
+            }
+            Some(_) => {}
+            None => {
+                self.last_play = play;
+                self.last_at = Some(now);
+            }
+        }
+        let hi = (cap / 4).clamp(48 << 20, 128 << 20).min(cap.saturating_mul(9) / 10);
+        let lo = hi * 3 / 5;
+        if cap == 0 || ahead < lo {
+            self.limited = false;
+        } else if ahead >= hi {
+            self.limited = true;
+        }
+        if !self.limited {
+            return None;
+        }
+        let bps = match self.rate() {
+            Some(r) => (r * 2.0).max(Self::MIN_BPS),
+            None => Self::START_BPS,
+        };
+        std::num::NonZeroU32::new(bps.min(u32::MAX as f64) as u32)
+    }
 }
