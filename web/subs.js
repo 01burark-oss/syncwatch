@@ -419,11 +419,12 @@ async function autoSync(quiet) {
   const cuesAtStart = subCues;
   try {
     let wins = null;
+    syncWhy = "";
     try {
       wins = await fastWindows(source, quiet);
     } catch (err) {
       console.warn("hızlı ses okuma olmadı, gerçek zamanlı dinlenecek", err);
-      syncDiag("hata " + (err && err.message || err));
+      syncDiag(String(err && err.message || err).slice(0, 80));
     }
     if (!wins || !wins.length) syncDiag("yavaş yola dönüldü" + (wins ? " (parça yok)" : ""));
     if (subCues !== cuesAtStart) return; // bu arada altyazı değişti
@@ -436,7 +437,8 @@ async function autoSync(quiet) {
     } else {
       const start = pickWindow();
       syncStatus(quiet ? "Altyazı arkada zamanlanıyor…" : "Ses dinleniyor… (izlemeye devam edebilirsin)");
-      const { wav, t0 } = await captureAudio(source, start, SYNC_WINDOW, (s) => syncStatus(`Ses dinleniyor… ${Math.round(s)}/${SYNC_WINDOW} sn`));
+      const why = syncWhy ? ` · hızlı okuma olmadı: ${syncWhy}` : "";
+      const { wav, t0 } = await captureAudio(source, start, SYNC_WINDOW, (s) => syncStatus(`Ses dinleniyor… ${Math.round(s)}/${SYNC_WINDOW} sn${why}`));
       syncStatus("Yapay zekâ konuşmayı çözümlüyor…");
       const [spans] = await whisperAll([{ wav, t0, dur: SYNC_WINDOW }]);
       const a = spans && alignOffset(spans, t0, t0 + SYNC_WINDOW, subCues);
@@ -524,7 +526,8 @@ function solveSync(wins, spansList) {
 // Cihazdaki dosyada filmin her yerinden; akışta yalnızca inmiş (ya da hemen
 // inecek) baş kısımdan.
 const FAST_WIN = 40;
-function syncDiag(t) { try { if (typeof diag === "function") diag("altyazı eşitleme: " + t); } catch {} }
+let syncWhy = "";      // hızlı yol neden olmadı (menüde de gösterilir)
+function syncDiag(t) { syncWhy = t; try { if (typeof diag === "function") diag("altyazı eşitleme: " + t); } catch {} }
 async function fastWindows(source, quiet) {
   if (typeof sesCozHazirla !== "function" || !window.AudioContext && !window.webkitAudioContext) { syncDiag("çözücü yok"); return null; }
   syncStatus(quiet ? "Altyazı arkada zamanlanıyor…" : "Ses okunuyor…");
@@ -538,8 +541,10 @@ async function fastWindows(source, quiet) {
   }
   const input = new Mediabunny.Input({ source: isFile ? new Mediabunny.BlobSource(source) : scUrlSource(source.url, size), formats: Mediabunny.ALL_FORMATS });
   try {
-    const track = await input.getPrimaryAudioTrack();
-    if (!track || !(await track.canDecode())) { syncDiag("ses izi çözülemiyor " + (track ? track.codec : "yok")); return null; }
+    const tracks = await input.getAudioTracks();
+    let track = null;
+    for (const t of tracks) if (await t.canDecode().catch(() => false)) { track = t; break; }
+    if (!track) { syncDiag("ses izi çözülemiyor (" + (tracks.map((t) => t.codec).join(", ") || "ses izi yok") + ")"); return null; }
     const sink = new Mediabunny.AudioBufferSink(track);
     const dur = video.duration || (await input.computeDuration());
     let lo = 0, hi = dur;
@@ -576,6 +581,7 @@ async function fastWindows(source, quiet) {
       }
       if (t0 !== null && got >= FAST_WIN * 0.6) wins.push({ wav: toWav16k(chunks, rate), t0, dur: got });
     }
+    if (!wins.length) syncDiag(starts.length ? "ses parçası okunamadı" : "altyazının yoğun olduğu yer bulunamadı");
     return wins;
   } finally {
     try { input.dispose(); } catch {}
