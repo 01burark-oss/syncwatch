@@ -70,6 +70,8 @@ pub(crate) struct ConnectGate {
     bucket: Option<std::sync::Mutex<(f64, tokio::time::Instant)>>,
     rate: f64,
     burst: f64,
+    // SYNCWATCH: bağlanan denemenin hakkı geri verilir (en çok saniyede 2 kat).
+    refunds: Option<std::sync::Mutex<(f64, tokio::time::Instant)>>,
 }
 
 impl ConnectGate {
@@ -81,7 +83,31 @@ impl ConnectGate {
             bucket: (rate > 0.).then(|| std::sync::Mutex::new((burst, tokio::time::Instant::now()))),
             rate,
             burst,
+            refunds: (rate > 0.).then(|| std::sync::Mutex::new((2. * rate, tokio::time::Instant::now()))),
         }
+    }
+
+    /// Bağlantı kuruldu: modemde cevapsız satır bırakmadı (kurulan bağlantılar
+    /// eş sınırıyla zaten sınırlı). Hakkı geri ver ki cevapsız denemeler için
+    /// saniyedeki sınır değişmeden yeni eşlere daha çabuk geçilsin. Geri verme de
+    /// saniyede `2 × rate` ile sınırlı: toplam deneme en çok 3 katına çıkar.
+    pub fn refund(&self) {
+        let (Some(bucket), Some(refunds)) = (&self.bucket, &self.refunds) else {
+            return;
+        };
+        {
+            let mut r = refunds.lock().unwrap();
+            let now = tokio::time::Instant::now();
+            let cap = 2. * self.rate;
+            r.0 = (r.0 + now.duration_since(r.1).as_secs_f64() * cap).min(cap);
+            r.1 = now;
+            if r.0 < 1. {
+                return;
+            }
+            r.0 -= 1.;
+        }
+        let mut b = bucket.lock().unwrap();
+        b.0 = (b.0 + 1.).min(self.burst);
     }
 
     /// Bir bağlantı denemesi için sıra bekler. Dönen değer düşene kadar deneme
@@ -288,6 +314,11 @@ impl StreamConnector {
     // SYNCWATCH: deneme başlamadan önce sıra al (zaman aşımı süresine sayılmaz).
     pub async fn connect_slot(&self) -> Option<tokio::sync::OwnedSemaphorePermit> {
         self.gate.acquire().await
+    }
+
+    // SYNCWATCH: deneme bağlandı (bkz. ConnectGate::refund).
+    pub fn connect_succeeded(&self) {
+        self.gate.refund()
     }
 
     pub async fn connect(

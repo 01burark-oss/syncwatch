@@ -122,26 +122,28 @@ async fn connects_gently() {
     // 10 sn boyunca izle.
     let mut max_half_open = 0;
     let mut dead_tried: HashSet<u16> = HashSet::new();
-    let mut starts_at: Vec<(f64, usize)> = Vec::new();
+    let mut starts_at: Vec<(f64, usize, usize)> = Vec::new();
     while t0.elapsed() < Duration::from_secs(10) {
         let ss = syn_sent_to(&dead_ports);
         max_half_open = max_half_open.max(ss.len());
         dead_tried.extend(ss.iter().map(|x| x.1));
         let started = accepts.lock().unwrap().len() + dead_tried.len();
-        starts_at.push((t0.elapsed().as_secs_f64(), started));
+        starts_at.push((t0.elapsed().as_secs_f64(), started, dead_tried.len()));
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let first_sec = starts_at.iter().filter(|x| x.0 <= 1.0).map(|x| x.1).max().unwrap_or(0);
-    let total = starts_at.last().unwrap().1;
-    eprintln!("en çok yarı açık: {max_half_open}, ilk 1 sn: {first_sec} deneme, 10 sn: {total} deneme");
-    for (t, n) in starts_at.iter().step_by(50) {
-        eprintln!("  {t:.1} sn: {n}");
+    let first_sec = starts_at.iter().filter(|x| x.0 <= 1.0).map(|x| x.2).max().unwrap_or(0);
+    let (total, dead_total) = { let l = starts_at.last().unwrap(); (l.1, l.2) };
+    eprintln!("en çok yarı açık: {max_half_open}, ilk 1 sn: {first_sec} cevapsız deneme, 10 sn: {total} deneme ({dead_total} cevapsız)");
+    for (t, n, d) in starts_at.iter().step_by(50) {
+        eprintln!("  {t:.1} sn: {n} ({d} cevapsız)");
     }
 
     assert!(max_half_open <= 24, "aynı anda en çok 24 cevapsız deneme olmalı: {max_half_open}");
-    // 20'lik ilk hak + saniyede 5 (ölçüm payıyla).
-    assert!(first_sec <= 27, "ilk saniyede çok deneme: {first_sec}");
-    assert!(total <= 20 + 5 * 10 + 3, "10 sn'de çok deneme: {total}");
+    // Cevapsız denemeler: 20'lik ilk hak + saniyede 5 (ölçüm payıyla). Bağlanan
+    // denemelerin hakkı geri verilir (saniyede en çok 10), toplam en çok 3 kat.
+    assert!(first_sec <= 27, "ilk saniyede çok cevapsız deneme: {first_sec}");
+    assert!(dead_total <= 20 + 5 * 10 + 3, "10 sn'de çok cevapsız deneme: {dead_total}");
+    assert!(total <= 20 + 15 * 10 + 3, "10 sn'de çok deneme: {total}");
     assert!(total >= 15, "denemeler hiç ilerlememiş: {total}");
     e.cancel(true).await;
     drop(dead);

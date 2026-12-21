@@ -19,7 +19,10 @@ pub enum ReadMetainfoResult<Rx> {
         info: TorrentMetaV1Info<ByteBufOwned>,
         info_bytes: ByteBufOwned,
         rx: Rx,
-        seen: HashSet<SocketAddr>,
+        // SYNCWATCH: bağlanılabilen eşler önce; bağlanılamayanlar (cevapsız ya da
+        // reddeden) hiç yok. İndirme bu listeyle başlar; ölü eşlere hemen yeniden
+        // denenip modem için sınırlı bağlantı hakkı boşa harcanmasın.
+        seen: Vec<SocketAddr>,
     },
     ChannelClosed {
         #[allow(dead_code)]
@@ -37,6 +40,9 @@ pub async fn read_metainfo_from_peer_receiver<A: Stream<Item = SocketAddr> + Unp
     client_name_and_version: String,
 ) -> ReadMetainfoResult<A> {
     let mut seen = HashSet::<SocketAddr>::new();
+    // SYNCWATCH
+    let mut good = Vec::<SocketAddr>::new();
+    let mut dead = HashSet::<SocketAddr>::new();
     let mut addrs = addrs_stream;
 
     let semaphore = tokio::sync::Semaphore::new(128);
@@ -46,7 +52,10 @@ pub async fn read_metainfo_from_peer_receiver<A: Stream<Item = SocketAddr> + Unp
         let connector = connector.clone();
         let client_name_and_version = client_name_and_version.clone();
         async move {
-            let token = semaphore.acquire().await?;
+            let token = match semaphore.acquire().await {
+                Ok(t) => t,
+                Err(e) => return (addr, Err(e.into())),
+            };
             let ret = peer_info_reader::read_metainfo_from_peer(
                 addr,
                 peer_id,
@@ -62,7 +71,7 @@ pub async fn read_metainfo_from_peer_receiver<A: Stream<Item = SocketAddr> + Unp
             .await
             .with_context(|| format!("error reading metainfo from {addr}"));
             drop(token);
-            ret
+            (addr, ret)
         }
     };
 
@@ -83,9 +92,19 @@ pub async fn read_metainfo_from_peer_receiver<A: Stream<Item = SocketAddr> + Unp
         tokio::select! {
             done = unordered.next(), if !unordered.is_empty() => {
                 match done {
-                    Some(Ok((info, info_bytes))) => return ReadMetainfoResult::Found { info, info_bytes, seen, rx: addrs },
-                    Some(Err(e)) => {
+                    Some((addr, Ok((info, info_bytes)))) => {
+                        good.push(addr);
+                        let mut ordered = good.clone();
+                        ordered.extend(seen.iter().copied().filter(|a| !dead.contains(a) && !good.contains(a)));
+                        return ReadMetainfoResult::Found { info, info_bytes, seen: ordered, rx: addrs };
+                    }
+                    Some((addr, Err(e))) => {
                         debug!("{:#}", e);
+                        if is_connect_failure(&e) {
+                            dead.insert(addr);
+                        } else {
+                            good.push(addr);
+                        }
                     },
                     None => unreachable!()
                 }
@@ -106,6 +125,31 @@ pub async fn read_metainfo_from_peer_receiver<A: Stream<Item = SocketAddr> + Unp
             }
         };
     }
+}
+
+// SYNCWATCH: eşten hiç işe yarar cevap gelmedi mi (bağlanılamadı ya da el sıkışma
+// gelmedi)? El sıkıştıktan sonraki hatalar sayılmaz.
+pub(crate) fn is_connect_failure(e: &anyhow::Error) -> bool {
+    use crate::Error;
+    e.chain().any(|c| {
+        matches!(
+            c.downcast_ref::<Error>(),
+            Some(
+                Error::Connect { .. }
+                    | Error::TcpConnect(_)
+                    | Error::UtpConnect(_)
+                    | Error::ConnectDisabled
+                    | Error::Timeout("connecting")
+                    | Error::Timeout("writing")
+                    | Error::Timeout("reading")
+                    | Error::WriteHandshake(_)
+                    | Error::ReadHandshake(_)
+                    | Error::PeerDisconnectedReadingHandshake
+                    | Error::DeserializeHandshake(_)
+                    | Error::WrongInfoHash
+            )
+        )
+    })
 }
 
 #[cfg(test)]

@@ -27,3 +27,9 @@ eşte kaldıysa (1.5x, en az 1.5 sn) hızlı eş devralır; devralınan parçada
 
 Kullanılmayan web arayüzü (webui/) ve test kaynakları (resources/) silindi.
 Yeni librqbit sürümüne geçerken bu yamaları yeniden uygulamak gerekir.
+
+## Açılış hızı (bağlantı hakları boşa gitmesin)
+
+- `dht_utils.rs`: magnet çözülürken cevap veren eşler listenin başına konur; bağlanılamayan ya da el sıkışmayan eşler indirmeye devredilmez (indirme başlar başlamaz aynı ölü eşlere yeniden denenip saniyede 5'lik hak harcanmasın).
+- `torrent_state/live/mod.rs`: hiç bağlanılamamış eş ilk olarak 10 sn değil ~1 dk sonra yeniden denenir.
+- `stream_connect.rs` `ConnectGate::refund`: bağlanan denemenin hakkı geri verilir (saniyede en çok 10). Cevapsız denemeler için sınır değişmez (saniyede 5, aynı anda 24); `tests/gentle.rs` ikisini ayrı denetler, `tests/startup.rs` açılış süresini ölçer.

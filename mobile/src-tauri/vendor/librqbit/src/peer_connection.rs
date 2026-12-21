@@ -234,6 +234,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
         )
         .await?;
         drop(slot);
+        self.connector.connect_succeeded();
 
         async move {
             self.handler.on_connected(now.elapsed());
