@@ -1538,6 +1538,39 @@ if (window.visualViewport) visualViewport.addEventListener("resize", () => {
   if (document.activeElement === $("chatInput")) requestAnimationFrame(restoreChatScroll);
 });
 
+// Telefonda klavye açıkken yazı kutusu klavyenin arkasında kalmasın: üst çubuk, film adı,
+// indirme kartı gibi şeyler gizlenir, oda klavyenin üstündeki alana sığdırılır (video + sohbet + yazı kutusu).
+// Klavye, kullanıcı kendisi kapatana kadar açık kalır (Gönder'e basınca kapanmaz).
+(function chatKeyboard() {
+  const input = $("chatInput");
+  const vv = window.visualViewport;
+  const phone = matchMedia("(max-width: 820px)");
+  let base = 0; // klavye kapalıyken görünen yükseklik
+  let open = false;
+  const h = () => (vv ? vv.height : innerHeight);
+  function check() {
+    const typing = document.activeElement === input;
+    if (!typing || base === 0) base = Math.max(base, h());
+    const now = phone.matches && !immersive && typing && h() < base * 0.8;
+    if (now) document.documentElement.style.setProperty("--kbH", Math.round(h()) + "px");
+    if (now === open) { if (now) window.scrollTo(0, 0); return; }
+    open = now;
+    document.body.classList.toggle("kbOpen", now);
+    if (now) window.scrollTo(0, 0);
+    requestAnimationFrame(restoreChatScroll);
+  }
+  addEventListener("resize", check);
+  if (vv) vv.addEventListener("resize", check);
+  addEventListener("orientationchange", () => { base = 0; setTimeout(check, 300); });
+  input.addEventListener("focus", () => setTimeout(check, 50));
+  input.addEventListener("blur", () => setTimeout(check, 0));
+  // Gönder düğmesine dokunmak odağı yazı kutusundan almasın; yoksa klavye her mesajda kapanır.
+  const send = $("chatForm").querySelector(".send");
+  const keep = (e) => { if (document.activeElement === input) e.preventDefault(); };
+  send.addEventListener("pointerdown", keep);
+  send.addEventListener("mousedown", keep);
+})();
+
 function appendMsg(el) {
   $("chatEmpty").hidden = true;
   const box = $("messages");
