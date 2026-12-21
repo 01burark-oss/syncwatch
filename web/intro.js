@@ -6,6 +6,9 @@
 // adıyla durur; böylece bir bölüm bir kez izlenince sonraki bölümlerde intro
 // hemen bulunur, iki dosyanın aynı anda elde olması gerekmez.
 // Atlama normal bir sarma olarak gider (video.currentTime), oda zaten bunu eşitler.
+// Animelerde önce AniSkip'in hazır verisine bakılır (sunucuda /api/aniskip): orada
+// intro varsa ses incelenmez ve ilk bölümde de çalışır; bitiş jeneriği de gelir
+// ("Jeneriği atla").
 
 const IN_SR = 5512;          // parmak izi için ses örnekleme hızı (Hz)
 const IN_WIN = 2048;         // çerçeve (≈0,37 sn)
@@ -149,7 +152,7 @@ const inTime = (t0, f) => t0 + f * IN_HOP_S;
 if (typeof document !== "undefined") {
 // ---------- Arayüz ----------
 const INTRO_CACHE = "sw-intro:";
-let intro = null;          // { key, start, end } şu anki bölümün introsu
+let intro = null;          // { key, op: {start, end} | null, ed: {start, end} | null } şu anki bölüm
 let inBusy = "";           // incelenen kaynağın anahtarı
 let inTried = "";          // bu oturumda denenmiş kaynak
 let inTimer = 0;
@@ -159,7 +162,7 @@ inBtn.id = "introSkip";
 inBtn.className = "introSkip";
 inBtn.type = "button";
 inBtn.hidden = true;
-inBtn.innerHTML = '<span>İntroyu atla</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5v13l9.5-6.5zM16 5.5h3v13h-3z" class="fill"/></svg>';
+inBtn.innerHTML = '<span class="introSkipTx">İntroyu atla</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5v13l9.5-6.5zM16 5.5h3v13h-3z" class="fill"/></svg>';
 $("videoWrap").appendChild(inBtn);
 
 function inDiag(t) { try { if (typeof diag === "function") diag("intro: " + t); } catch {} }
@@ -169,16 +172,48 @@ function inSrcKey() {
   if (!fileLoaded || !myFile || !myFile.name) return "";
   return myFile.name + "|" + (myFile.size || (typeof tStream !== "undefined" && tStream && tStream.size) || (typeof dls !== "undefined" && dls && dls.size) || 0);
 }
+// Anime yayın adı: "[Grup] Ad - 05 (1080p) [ABCD1234].mkv", "Ad S2 - 05v2.mkv".
+function inAnimeName(name) {
+  const base = String(name || "").replace(/\.[a-z0-9]{2,4}$/i, "").replace(/\[[^\]]*\]|\([^)]*\)/g, " ")
+    .replace(/_/g, " ").replace(/\s+/g, " ").trim();
+  const m = /^(.+?) - (\d{1,4})(?:v\d)?(?: |$)/.exec(base);
+  if (!m) return null;
+  let title = m[1].trim(), s = 1;
+  const sm = / S(\d{1,2})$/i.exec(title);
+  if (sm) { s = Number(sm[1]); title = title.slice(0, sm.index).trim(); }
+  return title.length >= 2 ? { title, s, e: Number(m[2]) } : null;
+}
+function inSlug(t) { return t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50); }
 function inEpisode() {
   if (typeof nowTm !== "undefined" && nowTm && nowTm.type === "tv" && nowEp) {
-    return { show: "tv" + nowTm.id, s: nowEp.season, e: nowEp.episode };
+    return { show: "tv" + nowTm.id, tv: nowTm.id, s: nowEp.season, e: nowEp.episode };
   }
+  // Film olarak eşleştiyse bölüm değildir.
+  if (typeof nowTm !== "undefined" && nowTm && nowTm.type === "movie") return null;
   // Katalogla eşleşmediyse dosya adından: "Dizi.Adi.S01E02..."
-  const m = /^(.*?)[\s._-]*\bS(\d{1,2})[\s._-]?E(\d{1,3})\b/i.exec(myFile ? myFile.name : "");
-  if (!m) return null;
-  const slug = m[1].toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50);
-  if (!slug) return null;
-  return { show: "n-" + slug, s: Number(m[2]), e: Number(m[3]) };
+  const name = myFile ? myFile.name : "";
+  const m = /^(.*?)[\s._-]*\bS(\d{1,2})[\s._-]?E(\d{1,3})\b/i.exec(name);
+  if (m) {
+    const slug = inSlug(m[1]);
+    return slug ? { show: "n-" + slug, s: Number(m[2]), e: Number(m[3]) } : null;
+  }
+  const a = inAnimeName(name);
+  const slug = a && inSlug(a.title);
+  return slug ? { show: "n-" + slug, s: a.s, e: a.e, anime: a.title } : null;
+}
+
+// AniSkip'te bu bölümün intro / bitiş jeneriği zamanları (yoksa null).
+async function inAniskip(ep, dur) {
+  const q = { e: ep.e, len: Math.round(dur) };
+  if (ep.tv) { q.tv = ep.tv; q.s = ep.s; }
+  else if (ep.anime && ep.s === 1) q.q = ep.anime;
+  else return null;
+  const r = await fetch("/api/aniskip?" + new URLSearchParams(q).toString()).catch(() => null);
+  const d = r && r.ok ? await r.json().catch(() => null) : null;
+  if (!d || !d.found) return null;
+  const ok = (x) => x && x.end > x.start && x.end <= dur + 2 ? { start: x.start < 3 ? 0 : x.start, end: Math.min(x.end, dur) } : null;
+  const op = ok(d.op), ed = ok(d.ed);
+  return op || ed ? { op, ed } : null;
 }
 
 function inCacheGet(key) {
@@ -264,16 +299,39 @@ async function introCheck() {
   const ep = inEpisode();
   if (!ep) return;
   const cached = inCacheGet(key);
-  if (cached) { inTried = key; if (!cached.none) intro = { key, start: cached.start, end: cached.end }; inRender(); return; }
+  if (cached) {
+    inTried = key;
+    // Eski kayıtlar { start, end } biçiminde.
+    const op = cached.op || (cached.end > 0 ? { start: cached.start, end: cached.end } : null);
+    if (op || cached.ed) intro = { key, op, ed: cached.ed || null };
+    inRender();
+    return;
+  }
   const dur = video.duration;
   if (!(dur > IN_MIN_DUR) || !isFinite(dur)) return;
   const len = Math.min(IN_MAX_S, dur * IN_PART);
-  // Kaldığın yerden açıldıysa ve intro çoktan geçtiyse uğraşma.
-  if (video.currentTime > len) return;
   inBusy = key;
   inTried = key;
   const still = () => inSrcKey() === key;
+  let ed = null;
   try {
+    // Anime: AniSkip'in hazır verisi. Intro oradaysa ses incelenmez.
+    const ani = await inAniskip(ep, dur).catch(() => null);
+    if (!still()) return;
+    if (ani) {
+      inDiag(`AniSkip: ${ani.op ? "intro" : "-"} ${ani.ed ? "jenerik" : "-"}`);
+      ed = ani.ed;
+      if (ani.op) {
+        intro = { key, op: ani.op, ed };
+        inCacheSet(key, { op: ani.op, ed });
+        inRender();
+        return;
+      }
+      intro = { key, op: null, ed };
+      inRender();
+    }
+    // Kaldığın yerden açıldıysa ve intro çoktan geçtiyse uğraşma.
+    if (video.currentTime > len) { if (!ani) inTried = ""; return; }
     const listP = fetch(inApi({ show: ep.show, list: "1" })).then((r) => r.ok ? r.json() : { eps: [] }).catch(() => ({ eps: [] }));
     const mine = await inReadPrint(len, still);
     const { eps = [] } = await listP;
@@ -294,12 +352,13 @@ async function introCheck() {
       if (!still()) return;
       if (m) { found = m; inDiag(`${s}x${e} ile eşleşti`); break; }
     }
-    if (!others.length) { inDiag("karşılaştıracak başka bölüm yok"); inCacheSet(key, { none: true }); return; }
-    if (!found) { inDiag("ortak parça bulunamadı"); inCacheSet(key, { none: true }); return; }
+    if (!others.length) { inDiag("karşılaştıracak başka bölüm yok"); inCacheSet(key, { none: true, ed }); return; }
+    if (!found) { inDiag("ortak parça bulunamadı"); inCacheSet(key, { none: true, ed }); return; }
     const start = Math.max(0, inTime(mine.t0, found.a0));
     const end = inTime(mine.t0, found.a1) + 0.3;
-    intro = { key, start: start < 3 ? 0 : start, end };
-    inCacheSet(key, { start: intro.start, end: intro.end });
+    const op = { start: start < 3 ? 0 : start, end };
+    intro = { key, op, ed };
+    inCacheSet(key, { op, ed });
     inRender();
   } catch (err) {
     inDiag(String(err && err.message || err).slice(0, 80));
@@ -308,11 +367,23 @@ async function introCheck() {
   }
 }
 
+// Şu an içinde olunan atlanabilir parça: "op" (intro), "ed" (bitiş jeneriği) ya da null.
+function inSeg() {
+  if (!intro || !fileLoaded) return null;
+  const t = video.currentTime;
+  const inside = (x) => x && t >= x.start - 0.5 && t < x.end - 2;
+  return inside(intro.op) ? "op" : inside(intro.ed) ? "ed" : null;
+}
+const inTx = inBtn.querySelector(".introSkipTx");
 function inRender() {
   const key = inSrcKey();
   if (intro && intro.key !== key) intro = null;
-  const t = video.currentTime;
-  const show = !!intro && fileLoaded && t >= intro.start - 0.5 && t < intro.end - 2;
+  const seg = inSeg();
+  const show = !!seg;
+  if (seg) {
+    const tx = seg === "ed" ? "Jeneriği atla" : "İntroyu atla";
+    if (inTx.textContent !== tx) inTx.textContent = tx;
+  }
   if (show === !inBtn.hidden) return;
   inBtn.hidden = !show;
   // TV'de kumandanın Tamam tuşu doğrudan atlasın (aşağıdaki keydown).
@@ -321,9 +392,11 @@ function inRender() {
 
 function introSkip() {
   if (!intro || intro.key !== inSrcKey()) return;
-  video.currentTime = Math.min(intro.end, (video.duration || Infinity) - 1);
+  const seg = inSeg();
+  if (!seg) return;
+  video.currentTime = Math.min(intro[seg].end, (video.duration || Infinity) - 1);
   inBtn.hidden = true;
-  if (typeof toast === "function") toast("İntro atlandı");
+  if (typeof toast === "function") toast(seg === "ed" ? "Jenerik atlandı" : "İntro atlandı");
 }
 
 inBtn.addEventListener("click", (e) => { e.stopPropagation(); introSkip(); });
