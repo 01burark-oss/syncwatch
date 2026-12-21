@@ -405,27 +405,55 @@ function syncSource() {
 }
 
 // quiet: otomatik altyazıdan sonra kendiliğinden çalışır; olmazsa sessizce bırakır.
+// Hızlı yol: ses izi videodan doğrudan (çalmadan) okunur, filmin birkaç yerinden
+// parça alınır ve hepsi aynı anda yapay zekâya sorulur. Parçaların bulduğu
+// kaymalar birbirini tutmalı; tutmuyorsa altyazı başka bir kare hızına (25 /
+// 23,976 fps) göre yapılmış olabilir, o zaman altyazı ölçeklenip yeniden denenir.
+// Ses izi okunamazsa eski yol: tek parça, gerçek zamanlı dinleme.
 async function autoSync(quiet) {
   if (syncBusy || !subCues.length) return;
   const source = syncSource();
   if (!source) { if (quiet) return; toast(typeof linkMode !== "undefined" && linkMode ? "Otomatik eşitleme linkten izlerken çalışmaz, ±0,5 ile ayarlayabilirsin" : "Önce video dosyasını seç"); return; }
   syncBusy = true;
   renderSubMenu();
+  const cuesAtStart = subCues;
   try {
-    const start = pickWindow();
-    syncStatus(quiet ? "Altyazı arkada zamanlanıyor…" : "Ses dinleniyor… (izlemeye devam edebilirsin)");
-    const { wav, t0 } = await captureAudio(source, start, SYNC_WINDOW, (s) => syncStatus(`Ses dinleniyor… ${Math.round(s)}/${SYNC_WINDOW} sn`));
-    syncStatus("Yapay zekâ konuşmayı çözümlüyor…");
-    const res = await fetch(`/api/subsync?room=${encodeURIComponent(roomId)}`, { method: "POST", body: wav, headers: { "content-type": "audio/wav" } });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || "Eşitleme yapılamadı");
-    const spans = (data.words && data.words.length ? data.words : data.segments || [])
-      .map((w) => ({ start: w.start + t0, end: w.end + t0 }));
-    const r = alignOffset(spans, t0, t0 + SYNC_WINDOW);
-    if (!r) throw new Error("Bu kısımda yeterli konuşma bulunamadı, başka bir sahnede tekrar dene");
-    if (r.confidence < 1.25) throw new Error("Emin olamadım. Konuşmalı bir sahnede tekrar dene ya da ±0,5 ile ayarla");
+    let wins = null;
+    try {
+      wins = await fastWindows(source, quiet);
+    } catch (err) {
+      console.warn("hızlı ses okuma olmadı, gerçek zamanlı dinlenecek", err);
+    }
+    if (subCues !== cuesAtStart) return; // bu arada altyazı değişti
+    let r;
+    if (wins && wins.length) {
+      syncStatus(quiet ? "Altyazı arkada zamanlanıyor…" : "Yapay zekâ konuşmayı çözümlüyor…");
+      const spansList = await whisperAll(wins);
+      if (subCues !== cuesAtStart) return;
+      r = solveSync(wins, spansList);
+    } else {
+      const start = pickWindow();
+      syncStatus(quiet ? "Altyazı arkada zamanlanıyor…" : "Ses dinleniyor… (izlemeye devam edebilirsin)");
+      const { wav, t0 } = await captureAudio(source, start, SYNC_WINDOW, (s) => syncStatus(`Ses dinleniyor… ${Math.round(s)}/${SYNC_WINDOW} sn`));
+      syncStatus("Yapay zekâ konuşmayı çözümlüyor…");
+      const [spans] = await whisperAll([{ wav, t0, dur: SYNC_WINDOW }]);
+      const a = spans && alignOffset(spans, t0, t0 + SYNC_WINDOW, subCues);
+      if (!a) throw new Error("Bu kısımda yeterli konuşma bulunamadı, başka bir sahnede tekrar dene");
+      if (a.confidence < 1.25) throw new Error("Emin olamadım. Konuşmalı bir sahnede tekrar dene ya da ±0,5 ile ayarla");
+      r = { scale: 1, offset: a.offset };
+    }
+    if (subCues !== cuesAtStart) return;
+    if (r.scale !== 1) {
+      // Kare hızı farkı: satırlar ölçeklenip odaya yeniden paylaşılır.
+      const scaled = subCues.map((c) => ({ start: round2(c.start * r.scale), end: round2(c.end * r.scale), text: c.text }));
+      const data = JSON.stringify(scaled.map((c) => [c.start, c.end, c.text]));
+      setSubs(subName, scaled, 0);
+      const msg = { type: "subtitle", name: subName, data, quiet: true };
+      if (subFilm) msg.film = subFilm;
+      send(msg);
+    }
     setOffset(r.offset, true);
-    toast(`Altyazı eşitlendi: ${fmtOffset(r.offset)}`);
+    toast(`Altyazı eşitlendi: ${fmtOffset(r.offset)}` + (r.scale !== 1 ? " · kare hızı da düzeltildi" : ""));
   } catch (err) {
     if (quiet) console.warn("otomatik eşitleme", err);
     else toast(String(err && err.message || err));
@@ -433,6 +461,145 @@ async function autoSync(quiet) {
     syncBusy = false;
     renderSubMenu();
   }
+}
+
+// Ses parçalarını yapay zekâya gönder (en fazla 3'ü aynı anda). Olmayan parça null.
+async function whisperAll(wins) {
+  const out = new Array(wins.length).fill(null);
+  let next = 0, lastErr = null;
+  const worker = async () => {
+    while (next < wins.length) {
+      const i = next++;
+      const w = wins[i];
+      try {
+        const res = await fetch(`/api/subsync?room=${encodeURIComponent(roomId)}`, { method: "POST", body: w.wav, headers: { "content-type": "audio/wav" } });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) { lastErr = new Error(data.error || "Eşitleme yapılamadı"); if (data.limit) break; continue; }
+        out[i] = (data.words && data.words.length ? data.words : data.segments || [])
+          .map((x) => ({ start: x.start + w.t0, end: x.end + w.t0 }));
+      } catch (err) { lastErr = err; }
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  if (!out.some(Boolean)) throw lastErr || new Error("Eşitleme yapılamadı");
+  return out;
+}
+
+// Kare hızı farkları: altyazı 23,976'ya göre, video 25 fps (ve tersi) en sık olanı.
+const SYNC_SCALES = [1, 25 / 23.976, 23.976 / 25, 25 / 24, 24 / 25, 24 / 23.976, 23.976 / 24];
+
+// Parçaların kaymaları: en kalabalık uyumlu küme (0,5 sn içinde).
+function syncCluster(found) {
+  let best = [];
+  for (const a of found) {
+    const c = found.filter((b) => Math.abs(b.offset - a.offset) <= 0.5);
+    if (c.length > best.length || (c.length === best.length && c.reduce((s, x) => s + x.score, 0) > best.reduce((s, x) => s + x.score, 0))) best = c;
+  }
+  return best;
+}
+
+function solveSync(wins, spansList) {
+  const ok = wins.map((w, i) => ({ w, spans: spansList[i] })).filter((x) => x.spans);
+  for (const scale of SYNC_SCALES) {
+    const cues = scale === 1 ? subCues : subCues.map((c) => ({ start: c.start * scale, end: c.end * scale }));
+    const found = [];
+    for (const { w, spans } of ok) {
+      const a = alignOffset(spans, w.t0, w.t0 + w.dur, cues);
+      if (a && a.confidence >= 1.1) found.push(a);
+    }
+    const c = syncCluster(found);
+    // Tek parça yalnızca başka parça yoksa ve çok net ise yeter.
+    const enough = c.length >= 2 ? c.length * 2 >= found.length : ok.length === 1 && c.length === 1 && c[0].confidence >= 1.25;
+    if (!enough) continue;
+    const offs = c.map((x) => x.offset).sort((x, y) => x - y);
+    return { scale, offset: round2(offs[Math.floor(offs.length / 2)]) };
+  }
+  if (!ok.length) throw new Error("Ses çözümlenemedi");
+  throw new Error("Emin olamadım. Konuşmalı bir sahnede ✨ Otomatik eşitle'yi tekrar dene ya da ±0,5 ile ayarla");
+}
+
+// Ses izini çalmadan, doğrudan videodan okuyup birkaç parça (16 kHz WAV) çıkar.
+// Cihazdaki dosyada filmin her yerinden; akışta yalnızca inmiş (ya da hemen
+// inecek) baş kısımdan.
+const FAST_WIN = 40;
+async function fastWindows(source, quiet) {
+  if (typeof sesCozHazirla !== "function" || !window.AudioContext && !window.webkitAudioContext) return null;
+  syncStatus(quiet ? "Altyazı arkada zamanlanıyor…" : "Ses okunuyor…");
+  await sesCozHazirla();
+  const isFile = typeof source.url !== "string";
+  let size = 0, streamState = null;
+  if (!isFile) {
+    streamState = (typeof tStream !== "undefined" && tStream) || (typeof dls !== "undefined" && dls) || null;
+    size = (streamState && streamState.size) || 0;
+    if (!size) return null;
+  }
+  const input = new Mediabunny.Input({ source: isFile ? new Mediabunny.BlobSource(source) : scUrlSource(source.url, size), formats: Mediabunny.ALL_FORMATS });
+  try {
+    const track = await input.getPrimaryAudioTrack();
+    if (!track || !(await track.canDecode())) return null;
+    const sink = new Mediabunny.AudioBufferSink(track);
+    const dur = video.duration || (await input.computeDuration());
+    let lo = 0, hi = dur;
+    if (!isFile) {
+      // Odadan indirme baştan sırayla iner: inmiş kısmın içinde kal (gerekirse biraz bekle).
+      const seqDl = streamState && streamState.buf && streamState.buf.sequential;
+      lo = Math.max(0, Math.min(video.currentTime, dur - 600));
+      hi = Math.min(dur, lo + 900);
+      if (seqDl) {
+        const availT = () => (streamState.buf.done() ? dur : streamState.buf.have() / size * dur - 15);
+        for (let i = 0; i < 80 && availT() < lo + 200; i++) {
+          syncStatus(quiet ? "Altyazı arkada zamanlanıyor (indirme bekleniyor)…" : "İndirmenin biraz ilerlemesi bekleniyor…");
+          await new Promise((r) => setTimeout(r, 3000));
+        }
+        hi = Math.min(hi, availT());
+        if (hi - lo < FAST_WIN * 2) return null;
+      }
+    }
+    const starts = pickWindows(isFile ? 4 : 3, lo, hi, FAST_WIN);
+    const wins = [];
+    for (const [k, start] of starts.entries()) {
+      if (!quiet) syncStatus(`Ses okunuyor… ${k + 1}/${starts.length}`);
+      const chunks = [];
+      let t0 = null, rate = 48000, got = 0;
+      for await (const w of sink.buffers(start, start + FAST_WIN)) {
+        const b = w.buffer;
+        if (t0 === null) t0 = w.timestamp;
+        rate = b.sampleRate;
+        const a = b.getChannelData(0), c = b.numberOfChannels > 1 ? b.getChannelData(1) : a;
+        const mono = new Float32Array(a.length);
+        for (let i = 0; i < a.length; i++) mono[i] = (a[i] + c[i]) / 2;
+        chunks.push(mono);
+        got += mono.length / rate;
+      }
+      if (t0 !== null && got >= FAST_WIN * 0.6) wins.push({ wav: toWav16k(chunks, rate), t0, dur: got });
+    }
+    return wins;
+  } finally {
+    try { input.dispose(); } catch {}
+  }
+}
+
+// [lo, hi] aralığını n parçaya böl, her birinde altyazının en yoğun olduğu yeri seç.
+function pickWindows(n, lo, hi, len) {
+  const out = [];
+  const cov = (a) => {
+    let s = 0;
+    for (const c of subCues) {
+      const x = Math.max(a, c.start + subOffset), y = Math.min(a + len, c.end + subOffset);
+      if (y > x) s += y - x;
+    }
+    return s / len;
+  };
+  // Baştaki ve sondaki jenerikten kaçın (cihazdaki dosyada).
+  const span = hi - lo;
+  const step = span / n;
+  for (let i = 0; i < n; i++) {
+    const a0 = lo + i * step, a1 = Math.max(a0, lo + (i + 1) * step - len);
+    let best = a0, bc = -1;
+    for (let a = a0; a <= a1; a += 10) { const c = cov(a); if (c > bc) { bc = c; best = a; } }
+    if (bc >= 0.25) out.push(best);
+  }
+  return out;
 }
 
 // Altyazının yoğun olduğu, şu anki konuma yakın bir 45 sn'lik bölüm seç.
@@ -460,7 +627,7 @@ function pickWindow() {
 
 // Konuşma zamanları ile altyazı satırlarını üst üste en iyi oturtan kaymayı bul.
 // Dönen confidence: en iyi skorun, ondan uzak ikinci en iyi skora oranı.
-function alignOffset(spans, w0, w1) {
+function alignOffset(spans, w0, w1, cues) {
   const n = Math.round((w1 - w0) / BIN);
   const speech = new Uint8Array(n);
   for (const s of spans) {
@@ -468,7 +635,7 @@ function alignOffset(spans, w0, w1) {
   }
   const sTotal = speech.reduce((a, b) => a + b, 0);
   if (sTotal < 30) return null; // 3 sn'den az konuşma
-  const near = subCues.filter((c) => c.end > w0 - SYNC_SEARCH && c.start < w1 + SYNC_SEARCH);
+  const near = (cues || subCues).filter((c) => c.end > w0 - SYNC_SEARCH && c.start < w1 + SYNC_SEARCH);
   const scores = [];
   for (let k = -SYNC_SEARCH / BIN; k <= SYNC_SEARCH / BIN; k++) {
     const d = k * BIN;
