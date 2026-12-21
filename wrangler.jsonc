@@ -30,5 +30,8 @@
   // Panelden eklenen değişkenler (ör. TURN anahtarları) yeni yayında silinmesin.
   "keep_vars": true,
 
+  // Saatte bir: takip edilen dizilerin yeni bölümü çıktıysa bildirim (worker/tvmaze.ts).
+  "triggers": { "crons": ["23 * * * *"] },
+
   "observability": { "enabled": true }
 }

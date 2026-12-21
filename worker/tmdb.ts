@@ -2,7 +2,7 @@
 //  /api/tmdb/search?q=<ad>            -> film/dizi araması
 //  /api/tmdb/info?type=movie|tv&id=   -> ayrıntı + Türkiye'de hangi platformlarda izlenir
 //  /api/tmdb/match?name=<dosya adı>   -> dosya adından filmi bul
-//  /api/tmdb/art?type=movie|tv&id=    -> açılış ekranı için arka plan ve başlık logosu
+//  /api/tmdb/art?type=movie|tv&id=    -> açılış ekranı için arka plan ve başlık logosu (önce fanart.tv)
 //  /api/tmdb/home[?type=movie|tv|doc|anim|anime] -> ana sayfa sıraları
 //  /api/tmdb/genres                  -> film ve dizi kategorileri (sabit liste)
 //  /api/tmdb/hero[?type=...]         -> ana sayfanın üstündeki büyük tanıtım alanı
@@ -22,6 +22,8 @@
 // Torrentio'dan getirilir (bkz. torrentOptions).
 import { guessFromName } from "./subfind";
 import { scoresFor, scoresOne, sureImdb, type OmdbEnv, type Scores } from "./omdb";
+import { aniFor, aniFull, baseTitle, seasonKey, seasonList, type AniBrief, type AniEnv, type AniRef } from "./anilist";
+import { fanartArt, FANART_LOGO_RATIO, type FanartEnv } from "./fanart";
 
 const API = "https://api.themoviedb.org/3";
 const LANG = "tr-TR";
@@ -38,7 +40,11 @@ export type ProfItem = TmRef & { title: string; liked?: number; seen?: number; t
 // up: bölüm bitti, sıradaki bölüm henüz başlamadı (pos 0).
 // src: en son hangi kaynaktan izlendiği ("Devam et" düğmesi aynı kaynağı açar).
 export type ContSrc = { k: "torrent"; url: string; file?: string } | { k: "link"; url: string } | { k: "file"; name: string; size: number };
-export type ContItem = TmRef & { title: string; season?: number; episode?: number; epName?: string; pos: number; dur: number; up?: boolean; src?: ContSrc; t: number };
+// air: sıradaki bölüm henüz yayınlanmadı, yayın günü (YYYY-AA-GG, TMDB).
+export type ContItem = TmRef & { title: string; season?: number; episode?: number; epName?: string; pos: number; dur: number; up?: boolean; air?: string; src?: ContSrc; t: number };
+// Takip edilen dizi. off: kullanıcı takibi bıraktı (bölüm izleyince yeniden eklenmesin).
+export type FolItem = { id: number; title: string; poster: string; off?: boolean; t: number };
+const MAX_FOL = 100;
 
 function cleanSrc(v: any): ContSrc | undefined {
   const str = (x: unknown, max: number) => (typeof x === "string" && x.trim() && x.length <= max ? x.trim() : "");
@@ -60,7 +66,7 @@ function cleanSrc(v: any): ContSrc | undefined {
 }
 const MAX_CONT = 30;
 
-export type TmEnv = { TMDB_API_KEY?: string; TMDB_BASE?: string; TORRENTIO_BASE?: string } & OmdbEnv;
+export type TmEnv = { TMDB_API_KEY?: string; TMDB_BASE?: string; TORRENTIO_BASE?: string } & OmdbEnv & FanartEnv & AniEnv;
 
 const json = (data: unknown, status = 200, cache = "") =>
   new Response(JSON.stringify(data), {
@@ -172,7 +178,71 @@ export class Profiles {
     if (entry) items.unshift({ ...ref, title, ...entry, t: Date.now() });
     items = items.slice(0, MAX_CONT);
     await this.st.put("cont:" + id, items);
+    // Bölümü izlenen dizi kendiliğinden takibe girer (yeni bölüm bildirimi için).
+    if (entry && ref.type === "tv" && !entry.up) await this.folAuto(id, ref, title);
     return items;
+  }
+
+  // ---------- Takip edilen diziler ("fol:<kimlik>") ----------
+  async folGet(id: string): Promise<FolItem[]> {
+    return (await this.st.get<FolItem[]>("fol:" + id)) ?? [];
+  }
+  private async folAuto(id: string, ref: TmRef, title: string) {
+    const items = await this.folGet(id);
+    if (items.some((x) => x.id === ref.id)) return;
+    items.unshift({ id: ref.id, title, poster: ref.poster, t: Date.now() });
+    await this.st.put("fol:" + id, items.slice(0, MAX_FOL));
+  }
+  async folSet(id: string, raw: any, on: boolean): Promise<FolItem[] | null> {
+    const ref = cleanTm(raw);
+    const title = typeof raw?.title === "string" ? raw.title.trim().slice(0, 120) : "";
+    if (!ref || ref.type !== "tv" || !title) return null;
+    let items = (await this.folGet(id)).filter((x) => x.id !== ref.id);
+    const it: FolItem = { id: ref.id, title, poster: ref.poster, t: Date.now() };
+    if (!on) it.off = true;
+    items.unshift(it);
+    items = items.slice(0, MAX_FOL);
+    await this.st.put("fol:" + id, items);
+    return items;
+  }
+  // Saatlik görev için: takip edilen her dizi, takip edenler ve en son bildirilen bölüm.
+  async followShows() {
+    const shows = new Map<number, { id: number; title: string; poster: string; users: string[]; note: string; checked: number }>();
+    const all = await this.st.list<FolItem[]>({ prefix: "fol:" });
+    for (const [k, items] of all) {
+      const user = k.slice(4);
+      for (const x of items || []) {
+        if (x.off) continue;
+        let s = shows.get(x.id);
+        if (!s) { s = { id: x.id, title: x.title, poster: x.poster, users: [], note: "", checked: 0 }; shows.set(x.id, s); }
+        s.users.push(user);
+      }
+    }
+    for (const s of shows.values()) {
+      const a = await this.st.get<{ note?: string; checked?: number }>("airn:" + s.id);
+      s.note = a?.note || "";
+      s.checked = a?.checked || 0;
+    }
+    return [...shows.values()];
+  }
+  async airMark(show: number, note?: string) {
+    const a = (await this.st.get<{ note?: string; checked?: number }>("airn:" + show)) ?? {};
+    a.checked = Date.now();
+    if (note) a.note = note;
+    await this.st.put("airn:" + show, a);
+  }
+  // Yeni bölüm çıktı: "İzlemeye devam et"te bekleyen kayıt yoksa o bölüm eklenir,
+  // aynı bölümü bekleyen kayıt varsa yayın günü kalkar.
+  async contAired(id: string, show: { id: number; title: string; poster: string }, s: number, e: number, name: string) {
+    const all = await this.contGet(id);
+    const old = all.find((x) => x.type === "tv" && x.id === show.id);
+    if (old) {
+      if (!old.up) return; // yarım bir bölüm var, ona dokunma
+      if (old.air && old.season === s && old.episode === e) { delete old.air; await this.st.put("cont:" + id, all); }
+      return;
+    }
+    const ref = { id: show.id, type: "tv", year: null, poster: show.poster, rating: 0, title: show.title };
+    await this.contPut(id, ref, { season: s, episode: e, epName: name, pos: 0, dur: 0, up: true });
   }
 
   async isFriend(id: string, other: string): Promise<boolean> {
@@ -225,11 +295,16 @@ async function info(env: TmEnv, type: TmType, id: number) {
     ? crew.filter((c: any) => c?.job === "Director").map((c: any) => c.name)
     : (d?.created_by || []).map((c: any) => c?.name);
   const imdb = cleanImdb(d?.external_ids?.imdb_id || d?.imdb_id);
-  const scores = await scoresOne(env, { type, id, year: item.year }, imdb).catch(() => null);
+  const original = String((type === "movie" ? d.original_title : d.original_name) || "");
+  const [scores, anime] = await Promise.all([
+    scoresOne(env, { type, id, year: item.year }, imdb).catch(() => null),
+    isAnime(d) ? aniFull(env, { type, id, year: item.year, orig: original, title: item.title }).catch(() => null) : null,
+  ]);
   return {
     ...item,
     ...(scores ? { scores } : {}),
-    original: String((type === "movie" ? d.original_title : d.original_name) || ""),
+    ...(anime ? { anime } : {}),
+    original,
     tagline: String(d.tagline || ""),
     genres: (d.genres || []).map((g: any) => String(g?.name || "")).filter(Boolean).slice(0, 4),
     runtime: Number(type === "movie" ? d.runtime : d.episode_run_time?.[0]) || 0,
@@ -588,19 +663,23 @@ async function seasonEpisodes(env: TmEnv, id: number, season: number) {
 }
 
 // Bir bölümden sonra gelen bölüm: aynı sezonda sıradaki, yoksa sonraki sezonun ilki.
-// Henüz yayınlanmamış bölümler sayılmaz. Yoksa (dizi bitti) null.
-async function nextEpisode(env: TmEnv, id: number, season: number, episode: number): Promise<{ season: number; episode: number; name: string } | null> {
+// Henüz yayınlanmamışsa yayın günüyle (air) döner. Yoksa (dizi bitti ya da yeni bölüm
+// duyurulmadı) null.
+async function nextEpisode(env: TmEnv, id: number, season: number, episode: number): Promise<{ season: number; episode: number; name: string; air?: string } | null> {
   const today = new Date().toISOString().slice(0, 10);
-  const aired = (e: { date: string }) => !e.date || e.date <= today;
+  const pick = (s: number, e: { n: number; name: string; date: string }) =>
+    !e.date || e.date <= today ? { season: s, episode: e.n, name: e.name } : { season: s, episode: e.n, name: e.name, air: e.date };
   const cur = await seasonEpisodes(env, id, season).catch((err) => { if (err instanceof NoKey) throw err; return null; });
-  const a = cur?.episodes.filter((e: any) => e.n > episode && aired(e)).sort((x: any, y: any) => x.n - y.n)[0];
-  if (a) return { season, episode: a.n, name: a.name };
+  const a = cur?.episodes.filter((e: any) => e.n > episode).sort((x: any, y: any) => x.n - y.n)[0];
+  if (a) return pick(season, a);
   // Bölüm listesi alınamadıysa sıradaki numara varsayılır.
   if (!cur) return { season, episode: episode + 1, name: "" };
   if (!cur.episodes.some((e: any) => e.n === episode)) return null;
   const nx = await seasonEpisodes(env, id, season + 1).catch(() => null);
-  const b = nx?.episodes.filter(aired).sort((x: any, y: any) => x.n - y.n)[0];
-  return b ? { season: season + 1, episode: b.n, name: b.name } : null;
+  const b = nx?.episodes.sort((x: any, y: any) => x.n - y.n)[0];
+  // Tarihi bile belli olmayan gelecek sezon sayılmaz.
+  if (!b || (!b.date && !nx!.episodes.some((e: any) => e.date && e.date <= today))) return null;
+  return pick(season + 1, b);
 }
 
 async function continueApi(req: Request, env: TmEnv, acc: ProfileStore, me: string): Promise<Response> {
@@ -620,7 +699,7 @@ async function continueApi(req: Request, env: TmEnv, acc: ProfileStore, me: stri
     // Film bitti: listeden çıkar. Dizi bölümü bitti: sıradaki bölüm bekler.
     let next: Awaited<ReturnType<typeof nextEpisode>> = null;
     if (season != null && episode != null) next = await nextEpisode(env, ref.id, season, episode);
-    const items = await acc.contPut(me, b.item, next ? { season: next.season, episode: next.episode, epName: next.name, pos: 0, dur: 0, up: true } : null);
+    const items = await acc.contPut(me, b.item, next ? { season: next.season, episode: next.episode, epName: next.name, pos: 0, dur: 0, up: true, ...(next.air ? { air: next.air } : {}) } : null);
     return json({ ok: true, next, items: items ?? [] });
   }
   const entry: Omit<ContItem, keyof TmRef | "title" | "t"> = { pos: Math.floor(pos), dur: Math.floor(dur) };
@@ -635,8 +714,18 @@ async function continueApi(req: Request, env: TmEnv, acc: ProfileStore, me: stri
 // Film açılırken arkada filmin geniş görseli, ortada kendi yazı biçimindeki
 // başlığı (şeffaf logo) durur. Logo önce Türkçe, sonra İngilizce, sonra dilsiz
 // seçilir; arka planda üstünde yazı olmayan (dilsiz) görseller öne geçer.
+// Asıl kaynak fanart.tv'dir (anahtar varsa); orada olmayan görsel TMDB'den gelir.
+// fanart.tv'den gelen görsel tam adres (https://assets.fanart.tv/...), TMDB'den
+// gelen yalnızca yol (/abc.jpg) olur; istemci ikisini de tanır.
+const tvdbOf = (env: TmEnv, type: TmType, id: number): Promise<number> =>
+  type === "movie" ? Promise.resolve(id)
+    : tm(env, `/tv/${id}/external_ids`, {}, 7 * 24 * 3600).then((x) => Number(x?.tvdb_id) || 0).catch(() => 0);
+
 async function art(env: TmEnv, type: TmType, id: number) {
-  const d = await tm(env, `/${type}/${id}/images`, { include_image_language: "tr,en,null" }, 24 * 3600);
+  const [d, fa] = await Promise.all([
+    tm(env, `/${type}/${id}/images`, { include_image_language: "tr,en,null" }, 24 * 3600),
+    env.FANART_API_KEY ? tvdbOf(env, type, id).then((fid) => fanartArt(env, type, fid)) : Promise.resolve(null),
+  ]);
   const best = (list: any[], langs: (string | null)[]) => {
     for (const l of langs) {
       const pick = (Array.isArray(list) ? list : [])
@@ -648,6 +737,13 @@ async function art(env: TmEnv, type: TmType, id: number) {
   };
   const logo = best(d?.logos, ["tr", "en", null]);
   const back = best(d?.backdrops, [null, "en", "tr"]);
+  if (fa?.logo || fa?.backdrop) {
+    return {
+      backdrop: fa.backdrop || (back ? back.path : ""),
+      logo: fa.logo || (logo ? logo.path : ""),
+      logoRatio: fa.logo ? FANART_LOGO_RATIO : logo ? Math.round(logo.ratio * 100) / 100 : 0,
+    };
+  }
   return {
     backdrop: back ? back.path : "",
     logo: logo ? logo.path : "",
@@ -845,7 +941,65 @@ function itemsOf(d: any, type?: TmType): TmItem[] {
 async function discover(env: TmEnv, d: Disc, page: number) {
   const r = await tm(env, "/discover/" + d.type, { ...discoverParams(d), page }, 6 * 3600);
   const last = Math.min(Number(r?.total_pages) || 1, DISCOVER_PAGES);
-  return { items: itemsOf(r, d.type), page, more: page < last };
+  const items = itemsOf(r, d.type);
+  if (d.lang === "ja" && d.genre === 16) await addAni(env, [{ raw: r, type: d.type, items }]);
+  return { items, page, more: page < last };
+}
+
+// ---------- Anime (AniList) ----------
+// Japon yapımı animasyon: AniList'te karşılığı aranır.
+function isAnime(d: any): boolean {
+  const ids = Array.isArray(d?.genres) ? d.genres.map((g: any) => g?.id) : d?.genre_ids || [];
+  return d?.original_language === "ja" && ids.includes(16);
+}
+type WithAni<T> = T & { ani?: AniBrief };
+// Sıradaki afişlere AniList puanı, bölüm sayısı ve yeni bölüm bilgisi eklenir.
+async function addAni(env: TmEnv, lists: { raw: any; type?: TmType; items: WithAni<TmItem>[] }[]) {
+  const refs: AniRef[] = [];
+  const byKey = new Map<string, WithAni<TmItem>[]>();
+  for (const l of lists) {
+    const orig = new Map<number, string>();
+    for (const x of l.raw?.results || []) orig.set(Number(x?.id), String(x?.original_name || x?.original_title || ""));
+    for (const it of l.items) {
+      const k = keyOf(it);
+      if (!byKey.has(k)) { byKey.set(k, []); refs.push({ type: it.type, id: it.id, year: it.year, orig: orig.get(it.id) || "", title: it.title }); }
+      byKey.get(k)!.push(it);
+    }
+  }
+  const found = await aniFor(env, refs).catch(() => new Map<string, AniBrief>());
+  for (const [k, a] of found) for (const it of byKey.get(k) || []) it.ani = a;
+}
+
+// Anime sekmesinin başı: AniList'e göre bu sezon en çok izlenen yayındaki animeler,
+// TMDB'deki karşılıklarıyla. Sonuç R2'de 12 saat saklanır.
+const SEASON_TTL = 12 * 3600_000;
+let seasonMem: { k: string; t: number; items: WithAni<TmItem>[] } | null = null;
+async function seasonRow(env: TmEnv): Promise<WithAni<TmItem>[]> {
+  const k = seasonKey();
+  if (seasonMem && seasonMem.k === k && Date.now() - seasonMem.t < SEASON_TTL) return seasonMem.items;
+  const o = await env.FILES?.get(k).catch(() => null);
+  if (o) {
+    try {
+      const s = (await o.json()) as { t: number; items: WithAni<TmItem>[] };
+      if (Date.now() - s.t < SEASON_TTL) { seasonMem = { k, ...s }; return s.items; }
+    } catch {}
+  }
+  const list = await seasonList(env);
+  const found = await Promise.all(list.map(async (p) => {
+    const names = [baseTitle(p.romaji), baseTitle(p.english), baseTitle(p.title), p.romaji, p.english];
+    for (const q of [...new Set(names.filter((x) => x.length >= 2))].slice(0, 4)) {
+      const d = await tm(env, "/search/tv", { query: q, language: LANG }, 24 * 3600).catch(() => null);
+      const hit = (d?.results || []).find((x: any) => isAnime(x) && posterOk(x?.poster_path));
+      if (hit) { const it = norm(hit, "tv"); if (it) { delete it.overview; return { ...it, ani: p.a } as WithAni<TmItem>; } }
+    }
+    return null;
+  }));
+  const seen = new Set<string>();
+  const items = found.filter((x): x is WithAni<TmItem> => !!x && !seen.has(keyOf(x)) && !!seen.add(keyOf(x)));
+  const s = { t: Date.now(), items };
+  seasonMem = { k, ...s };
+  if (items.length) await env.FILES?.put(k, JSON.stringify(s), { httpMetadata: { contentType: "application/json" } }).catch(() => {});
+  return items;
 }
 
 // ---------- Ana sayfa sıraları ----------
@@ -906,10 +1060,18 @@ async function homeRows(env: TmEnv, kind: Kind) {
       : tm(env, r.path!, { language: LANG, ...(r.params || {}) }, 6 * 3600);
     return call.catch((e) => { if (e instanceof NoKey) throw e; return null; });
   }));
-  return rows.map((r, i) => {
+  const out: { title: string; items: WithAni<TmItem>[]; disc?: any; ani?: boolean }[] = rows.map((r, i) => {
     const items = itemsOf(lists[i], r.disc ? r.disc.type : r.type);
     return r.disc ? { title: r.title, items, disc: { sort: "pop", ...r.disc } } : { title: r.title, items };
-  }).filter((r) => r.items.length >= 4);
+  });
+  if (kind === "anime") {
+    const [season] = await Promise.all([
+      seasonRow(env).catch(() => []),
+      addAni(env, out.map((r, i) => ({ raw: lists[i], type: rows[i].disc?.type, items: r.items }))),
+    ]);
+    if (season.length >= 4) out.unshift({ title: "Bu sezon yayında", items: season, ani: true });
+  }
+  return out.filter((r) => r.items.length >= 4);
 }
 
 // ---------- Ana sayfanın üstündeki büyük tanıtım alanı ----------
@@ -931,14 +1093,19 @@ async function heroItems(env: TmEnv, kind: Kind) {
     if (picks.length >= HERO_MAX + 2) break;
   }
   const full = await Promise.all(picks.map((p) =>
-    tm(env, `/${p.t}/${p.id}`, { language: LANG, append_to_response: "images", include_image_language: "tr,en,null" }, 24 * 3600)
-      .then((d) => ({ p, d })).catch(() => null)));
+    tm(env, `/${p.t}/${p.id}`, { language: LANG, append_to_response: "images,external_ids", include_image_language: "tr,en,null" }, 24 * 3600)
+      .then(async (d) => {
+        // Logo ve arka plan önce fanart.tv'den (dizide TheTVDB kimliğiyle), yoksa TMDB'den.
+        const fid = p.t === "movie" ? p.id : Number(d?.external_ids?.tvdb_id) || 0;
+        const fa = env.FANART_API_KEY ? await fanartArt(env, p.t, fid) : null;
+        return { p, d, fa };
+      }).catch(() => null)));
   const out = [];
   for (const f of full) {
     if (!f) continue;
-    const { p, d } = f;
+    const { p, d, fa } = f;
     const item = norm(d, p.t);
-    const backdrop = posterOk(d?.backdrop_path);
+    const backdrop = fa?.backdrop || posterOk(d?.backdrop_path);
     if (!item || !item.poster || !backdrop) continue;
     if (!item.overview) continue; // Türkçe özeti olmayan tanıtımda boş görünür
     const logos = Array.isArray(d?.images?.logos) ? d.images.logos : [];
@@ -948,7 +1115,7 @@ async function heroItems(env: TmEnv, kind: Kind) {
       ...item,
       overview: item.overview.slice(0, 400),
       backdrop,
-      logo: logo && ratio >= 1 && ratio <= 12 ? posterOk(logo.file_path) : "",
+      logo: fa?.logo || (logo && ratio >= 1 && ratio <= 12 ? posterOk(logo.file_path) : ""),
       tagline: String(d.tagline || "").slice(0, 140),
       genres: (d.genres || []).map((g: any) => String(g?.name || "")).filter(Boolean).slice(0, 3),
       runtime: Number(p.t === "movie" ? d.runtime : d.episode_run_time?.[0]) || 0,

@@ -105,7 +105,11 @@ function tmLine(item) {
   if (item.year) parts.push(String(item.year));
   parts.push(item.type === "tv" ? "Dizi" : "Film");
   // IMDb puanı varsa (OMDb) o, yoksa TMDB puanı.
+  // Yayındaki animede sıradaki bölümün günü (AniList).
+  const next = item.ani && item.ani.n && typeof aniNextShort === "function" ? aniNextShort(item.ani.n) : "";
+  if (next) return [item.year, next].filter(Boolean).join(" · ");
   if (item.imdb) parts.push("IMDb " + fmtScore(item.imdb));
+  else if (item.ani && item.ani.e && item.type === "tv") parts.push(item.ani.e + " bölüm");
   else if (item.rating) parts.push("★ " + fmtScore(item.rating));
   return parts.join(" · ");
 }
@@ -119,6 +123,7 @@ function renderScores(item, scores) {
   if (scores && scores.imdb) chips.push(["imdb", "IMDb", fmtScore(scores.imdb), "IMDb puanı" + (scores.votes ? ` (${scores.votes.toLocaleString("tr")} oy)` : "")]);
   if (scores && scores.rt != null) chips.push(["rt", "RT", "%" + scores.rt, "Rotten Tomatoes eleştirmen puanı"]);
   if (scores && scores.mc != null) chips.push(["mc", "MC", String(scores.mc), "Metacritic puanı"]);
+  if (scores && scores.ani) chips.push(["ani", "AniList", "%" + scores.ani, "AniList kullanıcı puanı"]);
   if (!chips.length && item.rating) chips.push(["tmdb", "★", fmtScore(item.rating), "TMDB puanı"]);
   for (const [k, label, val, title] of chips) {
     const c = catEl("span", "score " + k);
@@ -138,6 +143,10 @@ function filmTile(item, sub) {
   if (item.imdb) {
     const badge = catEl("span", "imdbBadge", fmtScore(item.imdb));
     badge.title = "IMDb puanı";
+    poster.appendChild(badge);
+  } else if (item.ani && item.ani.s) {
+    const badge = catEl("span", "imdbBadge aniBadge", "%" + item.ani.s);
+    badge.title = "AniList puanı";
     poster.appendChild(badge);
   }
   b.append(poster, catEl("strong", "", item.title), catEl("small", "", sub || tmLine(item)));
@@ -318,7 +327,8 @@ async function openFilm(item) {
   const key = tmKey(item);
   $("filmTitle").textContent = item.title;
   $("filmMeta").textContent = [item.year, item.type === "tv" ? "Dizi" : "Film"].filter(Boolean).join(" · ");
-  renderScores(item, item.imdb ? { imdb: item.imdb } : null);
+  renderScores(item, item.imdb ? { imdb: item.imdb } : item.ani && item.ani.s ? { ani: item.ani.s } : null);
+  if (typeof renderAnime === "function") renderAnime(null);
   $("filmOverview").textContent = item.overview || "";
   fitOverview();
   $("filmCast").hidden = true;
@@ -339,6 +349,7 @@ async function openFilm(item) {
   filmButtons();
   $("filmDlg").hidden = false;
   if (typeof cwFilmOpen === "function") cwFilmOpen();
+  if (typeof airFilmOpen === "function") airFilmOpen(item);
   if (typeof filmTorrentsOpen === "function") filmTorrentsOpen(item);
   if (!profLoaded) loadProfile().then(() => { if (tmKey(filmOpen) === key) filmButtons(); });
 
@@ -354,7 +365,8 @@ async function openFilm(item) {
   if (d.runtime) meta.push(d.runtime >= 60 ? `${Math.floor(d.runtime / 60)} sa ${d.runtime % 60} dk` : `${d.runtime} dk`);
   if (d.genres.length) meta.push(d.genres.slice(0, 3).join(", "));
   $("filmMeta").textContent = meta.filter(Boolean).join(" · ");
-  if (d.scores) renderScores(item, d.scores);
+  if (d.scores || (d.anime && d.anime.s)) renderScores(item, { ...(d.scores || {}), ...(d.anime && d.anime.s ? { ani: d.anime.s } : {}) });
+  if (typeof renderAnime === "function") renderAnime(d.anime || null);
   $("filmOverview").textContent = d.overview || "Bu film için özet yok.";
   if ($("filmOverview").classList.contains("clamp")) fitOverview();
   const people = [];
