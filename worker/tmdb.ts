@@ -799,6 +799,7 @@ async function withScores<T extends TmItem>(env: TmEnv, items: T[]): Promise<Map
 // Herkesin beğendiklerinden (yoksa izlediklerinden) yola çıkılır; birden fazla
 // kişinin zevkine uyan filmler öne geçer. İzlenmiş ya da beğenilmiş olanlar çıkmaz.
 async function recs(env: TmEnv, profiles: ProfItem[][]) {
+  let bad: unknown = null; // TMDB hatası: liste bu yüzden boş kaldıysa "öneri yok" yerine hata dönsün
   const known = new Set<string>();
   const seeds: { item: ProfItem; who: number }[] = [];
   profiles.forEach((items, who) => {
@@ -827,7 +828,7 @@ async function recs(env: TmEnv, profiles: ProfItem[][]) {
   const trending = async (skip: Set<string>, max: number): Promise<TmItem[]> => {
     const [pages, tk] = await Promise.all([
       Promise.all([1, 2, 3].map((page) =>
-        tm(env, "/trending/all/week", { language: LANG, page }, 6 * 3600).catch(() => null))),
+        tm(env, "/trending/all/week", { language: LANG, page }, 6 * 3600).catch((e) => { bad = e; return null; }))),
       traktTrending(env).then((refs) => hydrate(refs.filter((r) => !skip.has(keyOf(r))).slice(0, 12), 12)),
     ]);
     const a = pages.flatMap((d) => (d?.results || []).map((r: any) => slim(r)));
@@ -843,6 +844,7 @@ async function recs(env: TmEnv, profiles: ProfItem[][]) {
 
   if (!seeds.length) {
     const items: (TmItem & { imdb?: number })[] = await trending(new Set(), MAX_RECS);
+    if (!items.length && bad) throw bad;
     const sc = await withScores(env, items);
     for (const x of items) { const s = sc.get(keyOf(x)); if (s?.imdb) x.imdb = s.imdb; }
     return { basis: "trend", items };
@@ -934,6 +936,7 @@ async function recs(env: TmEnv, profiles: ProfItem[][]) {
     for (const x of fill) { const s = sc.get(keyOf(x)); if (s?.imdb) x.imdb = s.imdb; }
     items.push(...fill);
   }
+  if (!items.length && bad) throw bad;
   return { basis: "likes", items };
 }
 
@@ -1106,12 +1109,15 @@ const HOME_ROWS: Record<Kind, HomeRow[]> = {
 };
 async function homeRows(env: TmEnv, kind: Kind) {
   const rows = HOME_ROWS[kind];
+  let bad: unknown = null;
   const lists = await Promise.all(rows.map((r) => {
     const call = r.disc
       ? tm(env, "/discover/" + r.disc.type, discoverParams(r.disc), 6 * 3600)
       : tm(env, r.path!, { language: LANG, ...(r.params || {}) }, 6 * 3600);
-    return call.catch((e) => { if (e instanceof NoKey) throw e; return null; });
+    return call.catch((e) => { if (e instanceof NoKey) throw e; bad = e; return null; });
   }));
+  // TMDB'ye hiç ulaşılamadıysa boş sayfa değil hata dönsün ("Tekrar dene" çıkar).
+  if (bad && lists.every((l) => !l)) throw bad;
   const out: { title: string; items: WithAni<TmItem>[]; disc?: any; ani?: boolean }[] = rows.map((r, i) => {
     const items = itemsOf(lists[i], r.disc ? r.disc.type : r.type);
     return r.disc ? { title: r.title, items, disc: { sort: "pop", ...r.disc } } : { title: r.title, items };
@@ -1123,7 +1129,7 @@ async function homeRows(env: TmEnv, kind: Kind) {
     ]);
     if (season.length >= 4) out.unshift({ title: "Bu sezon yayında", items: season, ani: true });
   }
-  return out.filter((r) => r.items.length >= 4);
+  return { rows: out.filter((r) => r.items.length >= 4), whole: !bad };
 }
 
 // ---------- Ana sayfanın üstündeki büyük tanıtım alanı ----------
@@ -1144,6 +1150,7 @@ async function heroItems(env: TmEnv, kind: Kind) {
     picks.push({ t, id: Number(x.id) });
     if (picks.length >= HERO_MAX + 2) break;
   }
+  let bad: unknown = null;
   const full = await Promise.all(picks.map((p) =>
     tm(env, `/${p.t}/${p.id}`, { language: LANG, append_to_response: "images,external_ids", include_image_language: "tr,en,null" }, 24 * 3600)
       .then(async (d) => {
@@ -1151,7 +1158,8 @@ async function heroItems(env: TmEnv, kind: Kind) {
         const fid = p.t === "movie" ? p.id : Number(d?.external_ids?.tvdb_id) || 0;
         const fa = env.FANART_API_KEY ? await fanartArt(env, p.t, fid) : null;
         return { p, d, fa };
-      }).catch(() => null)));
+      }).catch((e) => { bad = e; return null; })));
+  if (bad && full.every((f) => !f)) throw bad;
   const out = [];
   for (const f of full) {
     if (!f) continue;
@@ -1184,7 +1192,7 @@ async function heroItems(env: TmEnv, kind: Kind) {
     });
     if (out.length >= HERO_MAX) break;
   }
-  return out;
+  return { items: out, whole: !bad };
 }
 
 // ---------- HTTP ----------
@@ -1270,12 +1278,14 @@ export async function catalogApi(req: Request, url: URL, env: TmEnv, acc: Profil
     if (p === "/api/tmdb/home") {
       const t = q.get("type") as Kind;
       const kind: Kind = KINDS.includes(t) ? t : "all";
-      return json({ rows: await homeRows(env, kind) }, 200, "private, max-age=900");
+      const h = await homeRows(env, kind);
+      return json({ rows: h.rows }, 200, h.whole ? "private, max-age=900" : "no-store"); // eksik sayfa saklanmasın
     }
     if (p === "/api/tmdb/hero") {
       const t = q.get("type") as Kind;
       const kind: Kind = KINDS.includes(t) ? t : "all";
-      return json({ items: await heroItems(env, kind) }, 200, "private, max-age=900");
+      const h = await heroItems(env, kind);
+      return json({ items: h.items }, 200, h.whole ? "private, max-age=900" : "no-store");
     }
     if (p === "/api/tmdb/genres") return json(GENRES, 200, "private, max-age=86400");
     if (p === "/api/tmdb/discover") {
