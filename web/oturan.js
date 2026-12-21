@@ -144,7 +144,9 @@ function sitBox() {
 }
 
 // Hazır çizilmiş karakterler (ör. fotoğraftan çizdirilen piksel sanat):
-// web/avatarlar/liste.json  {"hesapadı": {"normal": "x.png", "gulme": "...", ...}}
+// web/avatarlar/liste.json  {"hesapadı": {"normal": "x.png", "gulme": "...", ...,
+//   "seq": {"kizgin": {"src": "x-kizgin-anim.png", "n": 8, "fps": 10, "loop": 1}}}}
+// seq: o tepki için kare kare animasyon (kareler tek şeritte yan yana, normal kareyle aynı boyda).
 // Hesap adı küçük harfle anahtardır. Olmayan ifade için "normal" kullanılır.
 // Listede olmayan hesaplara yukarıdaki üretilmiş karakter çizilir.
 const SIT_FRAME = { love: "mutlu", comfort: "normal", laugh: "gulme", shock: "sasirma", sad: "uzgun", angry: "kizgin", nod: "mutlu", hype: "mutlu", catch: "mutlu", throw: "normal", startle: "sasirma" };
@@ -157,6 +159,7 @@ fetch("avatarlar/liste.json", { cache: "no-cache" })
     for (const k of Object.keys(sitList)) for (const f of Object.values(sitList[k] || {})) if (typeof f === "string" && f.endsWith(".png")) { const i = new Image(); i.src = "avatarlar/" + f; }
     const box = document.getElementById("sitBox");
     if (box) { box.textContent = ""; sitRender(); }
+    sitPreloadSeq();
   });
 function sitFrames(name) {
   const k = (name || "").toLocaleLowerCase("tr");
@@ -234,11 +237,46 @@ function sitAct(el, mood, ms) {
   void el.offsetWidth; // aynı tepki arka arkaya gelirse animasyon baştan başlasın
   el.dataset.mood = mood;
   const im = el.querySelector(".sitImg"), fr = im && sitFrames(el.dataset.n);
-  if (fr) im.src = "avatarlar/" + (fr[SIT_FRAME[mood]] || fr.normal);
+  const key = SIT_FRAME[mood];
+  const sq = fr && fr.seq && fr.seq[key];
+  let seqEl = el.querySelector(".sitSeq");
+  if (seqEl) seqEl.remove();
+  el.classList.remove("seq");
+  if (sq && im.offsetWidth) {
+    // Kare kare animasyon: tek şerit resim (kareler yan yana), CSS steps() ile oynar.
+    const n = sq.n || 8, fps = sq.fps || 10, loops = sq.loop || 1;
+    const dur = n / fps;
+    seqEl = document.createElement("div");
+    seqEl.className = "sitSeq";
+    seqEl.style.width = im.offsetWidth + "px";
+    seqEl.style.height = im.offsetHeight + "px";
+    seqEl.style.backgroundImage = `url("avatarlar/${sq.src}")`;
+    seqEl.style.backgroundSize = `${n * 100}% 100%`;
+    seqEl.style.setProperty("--n", n);
+    seqEl.style.animation = `sitSeq ${dur}s steps(${n}, jump-none) ${sq.hold ? 1 : loops} both`;
+    el.classList.add("seq");
+    el.insertBefore(seqEl, im);
+    ms = Math.max(ms, dur * loops * 1000 + (sq.hold || 0));
+  } else if (fr) im.src = "avatarlar/" + (fr[key] || fr.normal);
   el._sitT = setTimeout(() => {
     el.dataset.mood = "";
+    el.classList.remove("seq");
+    const q = el.querySelector(".sitSeq");
+    if (q) q.remove();
     if (fr) im.src = "avatarlar/" + fr.normal;
   }, ms);
+}
+
+// Animasyon şeritlerini odada boş bir anda önceden indir (ilk tepkide beklemesin).
+function sitPreloadSeq() {
+  if (!sitList) return;
+  const go = () => {
+    for (const k of Object.keys(sitList)) {
+      const sq = (sitList[k] || {}).seq || {};
+      for (const v of Object.values(sq)) if (v && v.src) { const i = new Image(); i.src = "avatarlar/" + v.src; }
+    }
+  };
+  setTimeout(() => (window.requestIdleCallback ? requestIdleCallback(go) : go()), 3000);
 }
 
 // Karakterin başının üstünde küçük emoji.
@@ -297,7 +335,7 @@ function sitReact(m) {
   b.classList.add("apart");
   clearTimeout(b._apT);
   b._apT = setTimeout(() => b.classList.remove("apart"), 2300);
-  if (map.box) {
+  if (map.box && !(sender && sender.classList.contains("seq"))) {
     b.classList.remove("fx-" + b.dataset.fx);
     void b.offsetWidth;
     b.dataset.fx = map.box;
