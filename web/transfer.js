@@ -108,7 +108,9 @@ function segPlan(dl, offset, segSize, ahead) {
     for (;;) {
       const s = segs.get(headA);
       if (!s) break;
-      for (const part of s.parts) { dl.sink.write(part); head += part.byteLength; }
+      // Parça yazıldıktan sonra burada kullanılmaz: depo işçisine kopyalanmadan
+      // devredilebilir (own). Boyut devirden önce alınır.
+      for (const part of s.parts) { const n = part.byteLength; dl.sink.write(part, true); head += n; }
       s.parts = [];
       if (s.got < s.b - s.a) break;
       segs.delete(headA);
@@ -433,16 +435,13 @@ async function streamFile(peerId, peerName, ch, file, offset) {
   }
 }
 
+// Karşı taraf cihazdan cihaza indirirken bizdeki gösterge. Her 4 MB'lık blokta
+// çağrılır; en fazla saniyede dört kez çizilir (önceden her çağrı zamanlayıcıyı
+// baştan kurduğu için hızlı aktarımda yazı hiç güncellenmiyordu).
 let uploadsTimer = 0;
 function renderUploads() {
-  clearTimeout(uploadsTimer);
-  uploadsTimer = setTimeout(() => {
-    const el = $("uploadInfo");
-    const list = [...uploads.values()].filter((u) => u.sent < u.size);
-    if (!list.length) { renderUploadUi(); return; }
-    el.hidden = false;
-    el.textContent = list.map((u) => `${u.name} indiriyor · %${Math.floor((u.sent / u.size) * 100)}`).join(", ");
-  }, 100);
+  if (uploadsTimer) return;
+  uploadsTimer = setTimeout(() => { uploadsTimer = 0; renderUploadUi(); }, 250);
 }
 
 // ---------- İndiren taraf ----------
@@ -552,7 +551,7 @@ async function startDownload(m, resume) {
   const offset = await sink.reopen();
   download = {
     source: "peer", oldPlan,
-    peerId: m.id, peerName: m.name, file: fileInfo, received: offset, sink,
+    peerId: m.id, peerName: m.name, file: fileInfo, received: offset, startAt: offset, sink,
     lastBytes: offset, lastT: performance.now(), speed: 0, state: "connecting",
   };
   if (typeof dlStreamAdopt === "function") dlStreamAdopt(download);
@@ -829,10 +828,16 @@ async function akisSink(dirName, name, handle, only) {
       }
       return written;
     },
-    write(buf) {
+    // own: çağıran bu veriyi bir daha kullanmayacak. O zaman işçiye kopyalanmadan
+    // devredilir; ana iş parçacığı her parçayı bir kez daha kopyalamaz.
+    write(buf, own) {
       if (!open || sink.failed) return;
-      akisW.postMessage({ op: "write", buf });
-      written += buf.byteLength;
+      const n = buf.byteLength;
+      const ab = !own ? null : buf instanceof ArrayBuffer ? buf
+        : buf.buffer instanceof ArrayBuffer && buf.byteOffset === 0 && buf.byteLength === buf.buffer.byteLength ? buf.buffer : null;
+      if (ab) akisW.postMessage({ op: "write", buf }, [ab]);
+      else akisW.postMessage({ op: "write", buf });
+      written += n;
     },
     onWriteError(err) {
       if (sink.failed) return;
@@ -1048,6 +1053,25 @@ async function saveToPhone(file) {
 }
 
 // İlerleme göstergesi
+// Mini çubuğun yazısı iki satır: üstte yüzde ve kalan süre (en önemlisi,
+// telefonda kesilmesin), altta dosya adı ya da inerken izleme notu.
+function miniText(el, main, sub) {
+  let a = el.firstElementChild, b = a && a.nextElementSibling;
+  if (!a || !b || !a.classList.contains("mMain")) {
+    el.textContent = "";
+    a = document.createElement("span"); a.className = "mMain";
+    b = document.createElement("span"); b.className = "mSub";
+    el.append(a, b);
+  }
+  if (a.textContent !== main) a.textContent = main;
+  if (b.textContent !== (sub || "")) b.textContent = sub || "";
+  b.hidden = !sub;
+  el.title = sub ? `${main}\n${sub}` : main;
+}
+
+// Henüz hiç veri gelmedi mi (bağlandı ama ilk parça yolda)?
+const dlNoData = (dl) => dl.state === "receiving" && dl.received <= (dl.startAt || 0) && !(dl.speed > 0);
+
 // Video açıkken başka videoya geçmek için indiriliyorsa ilerleme videonun altında görünür.
 function renderDlMini(dl) {
   const box = $("dlMini");
@@ -1055,22 +1079,28 @@ function renderDlMini(dl) {
   box.hidden = !show;
   if (!show) return;
   const pct = dl.file.size ? Math.min(100, (dl.received / dl.file.size) * 100) : 0;
-  $("dlMiniFill").style.width = pct.toFixed(1) + "%";
-  let t = `“${dl.file.name}” iniyor · %${Math.floor(pct)}`;
-  if (dl.state === "connecting") t = `“${dl.file.name}” için bağlanılıyor…`;
-  else if (dl.state === "saving") t = "Kaydediliyor…";
-  else if (dl.state === "failed") t = `${dl.error} (%${Math.floor(pct)} indi)`;
+  setBar($("dlMiniFill"), pct);
+  box.classList.toggle("failed", dl.state === "failed");
+  let main, sub = dl.file.name;
+  if (dl.state === "connecting") main = dl.source === "cloud" ? "Başlıyor…" : `${dl.peerName} ile bağlanılıyor…`;
+  else if (dl.state === "saving") main = "Kaydediliyor…";
+  else if (dl.state === "failed") { main = `İndirme durdu · %${Math.floor(pct)} indi`; sub = dl.error; }
+  else if (dlNoData(dl)) main = "Başlıyor…";
   else {
-    if (dl.speed > 0) t += ` · ${fmtDuration((dl.file.size - dl.received) / dl.speed)} kaldı`;
+    const eta = dl.eta != null ? fmtKalan(dl.eta) : "";
+    main = `%${Math.floor(pct)}` + (eta ? ` · ${eta} kaldı` : ` · ${fmtSize(dl.received)} / ${fmtSize(dl.file.size)}`);
     // İnerken izleniyorsa: takılmadan izlemek için ne kadar kaldığı.
     if (dl.streaming) {
       const hint = typeof bufHint === "function" ? bufHint() : "";
-      t = `İnerken izleniyor · ${hint ? hint + " · " : ""}%${Math.floor(pct)}` + (dl.speed > 0 ? ` · ${fmtDuration((dl.file.size - dl.received) / dl.speed)} kaldı` : "");
+      sub = "İnerken izleniyor" + (hint ? ` · ${hint}` : "");
     }
   }
-  $("dlMiniText").textContent = t;
-  $("dlMiniText").title = t;
-  $("dlMiniCancel").textContent = dl.state === "failed" ? "Devam et" : "Vazgeç";
+  miniText($("dlMiniText"), main, sub);
+  const btn = $("dlMiniCancel");
+  const label = dl.state === "failed" ? "Devam et" : "Vazgeç";
+  if (btn.textContent !== label) btn.textContent = label;
+  btn.classList.toggle("primary", dl.state === "failed");
+  btn.classList.toggle("ghost", dl.state !== "failed");
 }
 $("dlMiniCancel").addEventListener("click", () => {
   if (download && download.state === "failed") $("dlRetry").click();
@@ -1086,21 +1116,22 @@ function renderDownload() {
   if (!dl) { box.hidden = true; renderOffer(); return; }
   box.hidden = false;
   $("offer").hidden = true;
+  box.classList.toggle("failed", dl.state === "failed");
   const pct = dl.file.size ? Math.min(100, (dl.received / dl.file.size) * 100) : 0;
-  $("dlBar").style.width = pct.toFixed(1) + "%";
-  $("dlTitle").textContent = dl.file.name;
+  setBar($("dlBar"), pct);
+  if ($("dlTitle").textContent !== dl.file.name) { $("dlTitle").textContent = dl.file.name; $("dlTitle").title = dl.file.name; }
   $("dlRetry").hidden = dl.state !== "failed";
-  let line = "";
-  if (dl.state === "connecting") line = dl.source === "cloud" ? "Başlıyor…" : `${dl.peerName} ile bağlantı kuruluyor…`;
+  const line = $("dlLine");
+  if (dl.state === "connecting") setPlainLine(line, dl.source === "cloud" ? "Başlıyor…" : `${dl.peerName} ile bağlantı kuruluyor…`);
+  else if (dlNoData(dl)) setPlainLine(line, dl.source === "cloud" ? "Başlıyor…" : `${dl.peerName} gönderiyor, ilk parça yolda…`);
   else if (dl.state === "receiving") {
-    const left = dl.speed > 0 ? (dl.file.size - dl.received) / dl.speed : 0;
-    line = `%${Math.floor(pct)} · ${fmtSize(dl.received)} / ${fmtSize(dl.file.size)}`;
-    if (dl.speed > 0) line += ` · ${fmtSize(dl.speed)}/sn · ${fmtDuration(left)} kaldı`;
-  } else if (dl.state === "saving") line = "Kaydediliyor…";
-  else if (dl.state === "failed") line = dl.waitRefile
+    const eta = dl.eta != null ? fmtKalan(dl.eta) : "";
+    setStatLine(line, `%${Math.floor(pct)} · ${fmtSize(dl.received)} / ${fmtSize(dl.file.size)}`,
+      dl.speed > 0 ? `${fmtSize(dl.speed)}/sn` + (eta ? ` · ${eta} kaldı` : "") : "hız ölçülüyor…");
+  } else if (dl.state === "saving") setPlainLine(line, "Kaydediliyor…");
+  else if (dl.state === "failed") setPlainLine(line, dl.waitRefile
     ? `${dl.error} (%${Math.floor(pct)} indi)`
-    : `${dl.error} %${Math.floor(pct)} indi, kaldığı yerden devam edebilirsin.`;
-  $("dlLine").textContent = line;
+    : `${dl.error} %${Math.floor(pct)} indi, kaldığı yerden devam edebilirsin.`);
 }
 
 setInterval(() => {
@@ -1115,8 +1146,11 @@ setInterval(() => {
       : "İndirme durdu.");
     return;
   } else if (!dl.lastProgress) dl.lastProgress = now;
-  const inst = ((dl.received - dl.lastBytes) * 1000) / (now - dl.lastT);
-  dl.speed = dl.speed ? dl.speed * 0.7 + inst * 0.3 : inst;
+  // Hız son birkaç saniyenin ortalaması; kalan süre zıplamadan güncellenir.
+  const meter = dl.meter || (dl.meter = hizOlcer());
+  meter.add(dl.received, now);
+  dl.speed = meter.speed();
+  dl.eta = meter.eta(dl.file.size - dl.received);
   dl.lastBytes = dl.received;
   dl.lastT = now;
   renderDownload();
@@ -1177,7 +1211,7 @@ function bgState() {
     if (dl.state === "connecting") text = "Bağlanılıyor…";
     else if (dl.state === "saving") text = "Kaydediliyor…";
     else if (dl.state === "failed") text = `Bağlantı bekleniyor · %${pct}`;
-    else if (dl.speed > 0) text += ` · ${fmtDuration((dl.file.size - dl.received) / dl.speed)} kaldı`;
+    else if (dl.eta != null && fmtKalan(dl.eta)) text += ` · ${fmtKalan(dl.eta)} kaldı`;
     return { title: `İndiriliyor: ${dl.file.name}`, text, pct };
   }
   if (upload && upload.state === "uploading") {
@@ -1210,6 +1244,7 @@ if (bgNative) setInterval(bgSync, 2000);
 
 // ---------- Biçimlendirme ----------
 function fmtSize(b) {
+  if (!(b > 0)) return "0 KB"; // henüz hiç inmemişken "1 KB" yazmasın
   if (b >= 1e9) return (b / 1e9).toFixed(2).replace(".", ",") + " GB";
   if (b >= 1e6) return (b / 1e6).toFixed(1).replace(".", ",") + " MB";
   return Math.max(1, Math.round(b / 1e3)) + " KB";
@@ -1221,6 +1256,93 @@ function fmtDuration(s) {
   const m = Math.round(s / 60);
   if (m < 60) return `${m} dk`;
   return `${Math.floor(m / 60)} sa ${m % 60} dk`;
+}
+
+// Kalan süre: rakam her saniye zıplamasın diye kaba adımlarla yazılır.
+function fmtKalan(s) {
+  if (!(s >= 0) || !isFinite(s)) return "";
+  if (s < 10) return "birkaç sn";
+  if (s < 60) return `${Math.round(s / 5) * 5} sn`;
+  const m = Math.ceil(s / 60);
+  if (m < 60) return `${m} dk`;
+  const r = Math.round((m % 60) / 5) * 5;
+  const h = Math.floor(m / 60) + (r === 60 ? 1 : 0);
+  return r && r !== 60 ? `${h} sa ${r} dk` : `${h} sa`;
+}
+
+// Hız ve kalan süre ölçer. Şeritler veriyi parça parça, aralıklı getirdiği
+// için anlık hız çok dalgalanıyordu (7 MB/sn → 800 KB/sn → 4 MB/sn). Hız son
+// birkaç saniyedeki toplam inenden ölçülür; kalan süre her ölçümde kendiliğinden
+// geri sayar ve yeni tahmine yavaşça yaklaşır.
+function hizOlcer(pencere) {
+  const win = pencere || 8000;
+  let samples = [];   // [zaman, bayt]
+  let eta = null, etaT = 0;
+  return {
+    add(bytes, now) {
+      now = now || performance.now();
+      samples.push([now, bytes]);
+      while (samples.length > 2 && now - samples[0][0] > win) samples.shift();
+    },
+    // bayt/sn; henüz ölçülemediyse 0.
+    speed() {
+      if (samples.length < 2) return 0;
+      const a = samples[0], b = samples[samples.length - 1];
+      const dt = (b[0] - a[0]) / 1000;
+      return dt < 1.5 ? 0 : Math.max(0, (b[1] - a[1]) / dt);
+    },
+    // Kalan saniye (yumuşatılmış); bilinmiyorsa null.
+    eta(left) {
+      const now = performance.now();
+      const sp = this.speed();
+      if (!(left > 0)) { eta = 0; etaT = now; return 0; }
+      if (!(sp > 0)) { eta = null; return null; }
+      const raw = left / sp;
+      if (eta == null) eta = raw;
+      else {
+        const pred = Math.max(0, eta - (now - etaT) / 1000);
+        // Tahmin çok saptıysa (ör. hız yarıya indi) beklemeden ona geç.
+        eta = raw > pred * 2 || raw < pred / 2 ? raw : pred + (raw - pred) * 0.2;
+      }
+      etaT = now;
+      return eta;
+    },
+    reset() { samples = []; eta = null; },
+  };
+}
+
+// İlerleme çubuğu: genişlik yerine kaydırma (transform) ile dolar; tarayıcı
+// her karede yerleşimi yeniden hesaplamaz, dolum akıcı görünür (kaynak.css).
+function setBar(el, pct) {
+  if (!el) return;
+  const v = Math.max(0, Math.min(100, pct || 0));
+  el.style.width = "";
+  el.style.transform = `translateX(${(v - 100).toFixed(2)}%)`;
+}
+
+// İlerleme satırı iki parça: solda yüzde ve boyut, sağda hız ve kalan süre.
+// Telefonda satır sözcük ortasından değil, parçalar arasından kırılır.
+// extra verilirse altta ayrı bir satır olur (ör. torrentte "Ayşe: %40").
+function setStatLine(el, left, right, extra) {
+  if (!el) return;
+  let a = el.firstElementChild;
+  if (!a || !a.classList.contains("stL")) {
+    el.textContent = "";
+    a = document.createElement("span"); a.className = "stL";
+    const b = document.createElement("span"); b.className = "stR";
+    const c = document.createElement("span"); c.className = "stX";
+    el.append(a, b, c);
+  }
+  const b = a.nextElementSibling, c = b.nextElementSibling;
+  const put = (x, t) => { t = t || ""; if (x.textContent !== t) x.textContent = t; x.hidden = !t; };
+  put(a, left); put(b, right); put(c, extra);
+  el.classList.add("stLine");
+}
+// Düz yazıya dön (hata, "Kaydediliyor…" gibi).
+function setPlainLine(el, text) {
+  if (!el) return;
+  el.classList.remove("stLine");
+  if (el.textContent !== text) el.textContent = text;
 }
 
 // ======================================================================
@@ -1240,37 +1362,51 @@ function sharedMatchesMine() {
   return shared && myFileObj && shared.name === myFileObj.name && shared.size === myFileObj.size;
 }
 
+// Odaya yüklenen bayt: biten parçalar + şu an yüklenen parçaların gönderilen kısmı.
+function uploadBytes(up) {
+  let bytes = up.sent;
+  for (const v of up.live.values()) bytes += v;
+  return Math.min(bytes, up.file.size);
+}
+
 function renderUploadUi() {
   const btn = $("uploadBtn");
   const info = $("uploadInfo");
   const bar = $("upProgress");
-  bar.hidden = !upload;
-  if (upload) bar.firstElementChild.style.width = Math.min(100, (upload.sent / upload.file.size) * 100).toFixed(1) + "%";
-  bar.classList.toggle("paused", !!upload && upload.state !== "uploading");
+  const setInfo = (t) => { if (info.textContent !== t) info.textContent = t; info.hidden = !t; };
+  const setBtn = (t) => { if (btn.textContent !== t) btn.textContent = t; };
   if (upload) {
+    const pct = (uploadBytes(upload) / upload.file.size) * 100;
+    bar.hidden = false;
+    setBar(bar.firstElementChild, pct);
+    bar.classList.toggle("paused", upload.state !== "uploading");
     btn.hidden = false;
     if (upload.state === "uploading") {
-      btn.textContent = "Duraklat";
-      const pct = Math.floor((upload.sent / upload.file.size) * 100);
-      let t = `Odaya yükleniyor · %${pct}`;
-      if (upload.speed > 0) t += ` · ${fmtDuration((upload.file.size - upload.sent) / upload.speed)} kaldı`;
-      info.textContent = t;
+      setBtn("Duraklat");
+      const eta = upload.eta != null ? fmtKalan(upload.eta) : "";
+      setInfo(`Odaya yükleniyor · %${Math.floor(pct)}` + (eta ? ` · ${eta} kaldı` : ""));
     } else {
-      btn.textContent = "Devam et";
-      info.textContent = upload.error ? `${upload.error} (%${Math.floor((upload.sent / upload.file.size) * 100)})` : `Duraklatıldı · %${Math.floor((upload.sent / upload.file.size) * 100)}`;
+      setBtn("Devam et");
+      setInfo(upload.error ? `${upload.error} (%${Math.floor(pct)})` : `Duraklatıldı · %${Math.floor(pct)}`);
     }
-    info.hidden = false;
     return;
+  }
+  // Cihazdan cihaza gönderirken de aynı ince çubuk dolar.
+  const peerUps = [...uploads.values()].filter((u) => u.sent < u.size && Date.now() - u.at < 60000);
+  bar.hidden = !peerUps.length;
+  if (peerUps.length) {
+    bar.classList.remove("paused");
+    setBar(bar.firstElementChild, Math.max(...peerUps.map((u) => (u.sent / u.size) * 100)));
+    setInfo(peerUps.map((u) => `${u.name} indiriyor · %${Math.floor((u.sent / u.size) * 100)}`).join(", "));
   }
   if (storageAvailable && sharedMatchesMine()) {
     btn.hidden = true;
-    info.hidden = false;
-    info.textContent = "Odaya yüklendi";
+    if (!peerUps.length) setInfo("Odaya yüklendi");
     return;
   }
   btn.hidden = !(storageAvailable && myFileObj);
-  btn.textContent = "Odaya yükle";
-  if (!uploads.size) info.hidden = true;
+  setBtn("Odaya yükle");
+  if (!peerUps.length) setInfo("");
 }
 
 $("uploadBtn").addEventListener("click", () => {
@@ -1377,21 +1513,20 @@ function putPart(up, st, n, blob) {
   }).finally(() => { up.xhrs.delete(xhr); up.live.delete(n); });
 }
 
+// XHR ilerleme olayları her kolda saniyede onlarca kez gelir; ekran en fazla
+// saniyede dört kez çizilir.
 function renderUploadProgress(up) {
-  // Biten parçalar + şu an yüklenen parçaların gönderilen kısmı.
-  let bytes = up.sent;
-  for (const v of up.live.values()) bytes += v;
-  const now = performance.now();
-  if (now - up.lastT >= 1000) {
-    const inst = ((bytes - up.lastBytes) * 1000) / (now - up.lastT);
-    up.speed = up.speed ? up.speed * 0.7 + Math.max(0, inst) * 0.3 : Math.max(0, inst);
-    up.lastBytes = bytes;
-    up.lastT = now;
-  }
-  const keep = up.sent;
-  up.sent = bytes;
-  renderUploadUi();
-  up.sent = keep;
+  if (up.drawT) return;
+  up.drawT = setTimeout(() => {
+    up.drawT = 0;
+    if (upload !== up) return;
+    const bytes = uploadBytes(up);
+    const meter = up.meter || (up.meter = hizOlcer());
+    meter.add(bytes);
+    up.speed = meter.speed();
+    up.eta = meter.eta(up.file.size - bytes);
+    renderUploadUi();
+  }, 250);
 }
 
 // Odadaki dosyayı R2'den indir; kesilirse Range ile kaldığı yerden devam et.
@@ -1412,7 +1547,7 @@ async function startCloudDownload(sh, resume) {
   const offset = await sink.reopen();
   const ctrl = new AbortController();
   const dl = {
-    source: "cloud", oldPlan, shared: sh, ctrl, file: fileInfo, received: offset, sink,
+    source: "cloud", oldPlan, shared: sh, ctrl, file: fileInfo, received: offset, startAt: offset, sink,
     lastBytes: offset, lastT: performance.now(), speed: 0, state: "connecting",
   };
   download = dl;

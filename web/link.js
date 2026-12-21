@@ -402,6 +402,8 @@ $("linkDlgForm").addEventListener("submit", (e) => {
   closeLinkDlg();
   openLink(v, false);
 });
+// Yazmaya başlayınca eski hata yazısı kalksın.
+$("linkDlgInput").addEventListener("input", () => { $("linkDlgErr").hidden = true; });
 $("linkDlgCancel").addEventListener("click", closeLinkDlg);
 $("linkDlg").addEventListener("click", (e) => { if (e.target === $("linkDlg")) closeLinkDlg(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("linkDlg").hidden) closeLinkDlg(); });
