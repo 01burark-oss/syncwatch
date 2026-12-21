@@ -474,9 +474,11 @@
     if (st && st.raf) cancelAnimationFrame(st.raf);
     if (ro) { ro.disconnect(); ro = null; }
     if (pipVid && document.pictureInPictureElement === pipVid) document.exitPictureInPicture().catch(() => {});
-    const p = P, b = box;
+    const p = P, b = box, s = st;
     P = null; box = null; st = null;
     uninstall();
+    // Yedekteyken değişen ses düzeyi sonraki videoda da geçerli kalsın.
+    if (s) { video.volume = s.vol; video.muted = s.muted; }
     if (p) p.destroy().catch(() => {});
     if (b) b.remove();
     if (wasPlaying) fire("pause");
