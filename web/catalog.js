@@ -467,15 +467,20 @@ document.addEventListener("keydown", (e) => {
 // ---------- Açılan dosyanın filmle eşleşmesi ----------
 // app.js loadFile() çağırır. Bulunursa dosya adının yanında filmin adı görünür.
 let matchSeq = 0;
-async function catalogMatch(name) {
+// quiet: video zaten açıldıktan sonra çağrılıyorsa açılış ekranı gösterilmez.
+async function catalogMatch(name, quiet) {
   const my = ++matchSeq;
   nowTm = null;
   nowEp = null;
   filmLabelNow = "";
   $("nowTm").hidden = true;
+  const splash = typeof acilisStart === "function" && name && !quiet;
+  if (splash) acilisStart(name);
   if (!name) return;
   const d = await catApi("/api/tmdb/match?name=" + encodeURIComponent(name));
-  if (my !== matchSeq || !d.item) return;
+  if (my !== matchSeq) return;
+  if (splash) acilisMatched(d.item ? d : null);
+  if (!d.item) return;
   nowTm = d.item;
   nowEp = Number.isInteger(d.season) && Number.isInteger(d.episode) ? { season: d.season, episode: d.episode } : null;
   const b = $("nowTm");

@@ -1,0 +1,92 @@
+/* Film açılış ekranı (acilis.js): arkada filmin görseli, ortada başlığı. */
+.acilis {
+  position: absolute; inset: 0; z-index: 5; overflow: hidden;
+  background: #000; pointer-events: none;
+  opacity: 1; transition: opacity .55s ease;
+}
+.acilis[hidden] { display: none; }
+.acilis.acOut { opacity: 0; }
+/* Açılış ekranı dururken "Hazırım" görünmez; ekran kaybolurken yumuşakça belirir. */
+#readyOverlay { transition: opacity .45s ease; }
+.videoWrap.acOn #readyOverlay { opacity: 0; pointer-events: none; }
+
+.acBack {
+  position: absolute; inset: -2%;
+  background: center / cover no-repeat;
+  opacity: 0; transform: scale(1.06);
+  transition: opacity 1s ease, transform 9s cubic-bezier(.2, .6, .2, 1);
+}
+.acBack.on { opacity: 1; transform: scale(1); }
+/* Geniş görsel yoksa afiş bulanık olarak arka planı doldurur. */
+.acBack.poster { filter: blur(28px) saturate(1.15); inset: -8%; }
+.acBack.poster.on { opacity: .7; }
+
+.acShade {
+  position: absolute; inset: 0;
+  background:
+    radial-gradient(ellipse at 50% 55%, rgba(0, 0, 0, .15) 0%, rgba(0, 0, 0, .55) 70%, rgba(0, 0, 0, .85) 100%),
+    linear-gradient(to top, rgba(0, 0, 0, .75), rgba(0, 0, 0, 0) 45%);
+}
+
+.acMid {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: clamp(10px, 2.2vh, 18px); padding: 0 8%;
+  text-align: center;
+}
+.acTitle {
+  display: flex; align-items: center; justify-content: center;
+  width: 100%; min-height: 1px;
+}
+.acilis.acArt .acTitle { animation: acUp .7s cubic-bezier(.2, .7, .2, 1) both; }
+.acLogo {
+  display: block; width: auto; height: auto;
+  max-width: min(62%, 520px); max-height: clamp(70px, 26%, 190px);
+  object-fit: contain;
+  filter: drop-shadow(0 4px 22px rgba(0, 0, 0, .6));
+  animation: acFade .6s ease both;
+}
+.acLogo.tall { max-height: clamp(90px, 34%, 240px); }
+.acText {
+  color: #fff; font-weight: 800; letter-spacing: -.02em; line-height: 1.05;
+  font-size: clamp(26px, 5.2vw, 64px);
+  text-shadow: 0 3px 24px rgba(0, 0, 0, .7);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.acSub {
+  color: rgba(255, 255, 255, .78); font-size: clamp(12px, 1.5vw, 16px); font-weight: 600;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, .7);
+}
+.acSub:empty { display: none; }
+.acilis.acArt .acSub { animation: acUp .7s .08s cubic-bezier(.2, .7, .2, 1) both; }
+
+/* Yükleniyor halkası: video hazır olunca kaybolur. */
+.acSpin {
+  width: 34px; height: 34px; margin-top: 6px;
+  transition: opacity .35s ease, transform .35s ease;
+}
+.acSpin i {
+  display: block; width: 100%; height: 100%; border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, .16); border-top-color: var(--accent);
+  animation: acRot .85s linear infinite;
+}
+.acilis.acReady .acSpin { opacity: 0; transform: scale(.6); }
+
+@keyframes acRot { to { transform: rotate(360deg); } }
+@keyframes acUp { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes acFade { from { opacity: 0; } to { opacity: 1; } }
+
+/* Telefonda dikey oynatıcı küçük: logo ve halka küçülür. */
+@media (max-width: 600px) {
+  .acLogo { max-width: 70%; max-height: 34%; }
+  .acSpin { width: 26px; height: 26px; }
+}
+html.tv .acLogo { max-width: 46%; max-height: 28%; }
+html.tv .acSpin { width: 44px; height: 44px; }
+
+html.calm .acBack { transition: opacity .4s ease; transform: none; }
+html.calm .acilis.acArt .acTitle, html.calm .acilis.acArt .acSub, html.calm .acLogo { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .acBack { transition: opacity .4s ease; transform: none; }
+  .acilis.acArt .acTitle, .acilis.acArt .acSub, .acLogo { animation: none; }
+}
