@@ -101,7 +101,7 @@ ICE/TURN: `GET /api/ice`. Dosya uçları: `POST /api/upload/start`, `PUT /api/up
 | `{type:"system", text}` | Katıldı / ayrıldı bildirimi |
 | `{type:"presence", members:[{name,file}]}` | Odadakiler ve dosyaları |
 | `{type:"pong", t, serverTime}` | Ping cevabı |
-| `{type:"welcome", id, storage, shared}` | Bağlanınca: kimliğin, depolama açık mı, odadaki dosya |
+| `{type:"welcome", id, storage, shared, resumed, alone}` | Bağlanınca: kimliğin, depolama açık mı, odadaki dosya; `resumed`: kısa kopmadan sonra aynı kimlikle dönüldü, `alone`: odada başka kimse yok |
 | `{type:"shared", shared:{key,name,size,by}}` | Odaya yeni dosya yüklendi |
 | `{type:"signal", fromId, from, data}` | WebRTC mesajı |
 
