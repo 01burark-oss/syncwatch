@@ -28,7 +28,9 @@ heroPg.querySelector(".pageHead").after(heroBox);
 
 const heroPath = (kind) => "/api/tmdb/hero" + (kind === "all" ? "" : "?type=" + kind);
 const heroSmall = () => window.matchMedia("(max-width: 700px)").matches;
-const heroImg = (item) => TM_IMG + (heroSmall() ? "w780" : "w1280") + item.backdrop;
+// fanart.tv'den gelen görsel tam adrestir; TMDB'den gelen yalnızca yol.
+const heroSrc = (p, size) => /^https:\/\//.test(p) ? p : TM_IMG + size + p;
+const heroImg = (item) => heroSrc(item.backdrop, heroSmall() ? "w780" : "w1280");
 const heroCalm = () => document.documentElement.classList.contains("calm") ||
   window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -94,7 +96,7 @@ function heroDraw(dir) {
     logo.className = "heroLogo";
     logo.alt = item.title;
     logo.decoding = "async";
-    logo.src = TM_IMG + "w500" + item.logo;
+    logo.src = heroSrc(item.logo, "w500");
     // Logo gelmezse adı yazı olarak göster.
     logo.onerror = () => { h.classList.remove("hasLogo"); h.textContent = item.title; };
     h.appendChild(logo);
