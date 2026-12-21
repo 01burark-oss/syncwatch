@@ -339,6 +339,7 @@ async function openFilm(item) {
   filmButtons();
   $("filmDlg").hidden = false;
   if (typeof cwFilmOpen === "function") cwFilmOpen();
+  if (typeof airFilmOpen === "function") airFilmOpen(item);
   if (typeof filmTorrentsOpen === "function") filmTorrentsOpen(item);
   if (!profLoaded) loadProfile().then(() => { if (tmKey(filmOpen) === key) filmButtons(); });
 

@@ -33,6 +33,7 @@ const cwEpLabel = (x) => `${x.season}. sezon ${x.episode}. bölüm`;
 function cwSet(items) {
   cwItems = Array.isArray(items) ? items : [];
   cwLoaded = true;
+  if (typeof airWant === "function") airWant(cwItems);
   cwRenderHome();
   cwRenderFilm();
 }
@@ -133,6 +134,28 @@ function cwFlush() {
 window.addEventListener("pagehide", cwFlush);
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") cwFlush(); });
 
+// ---------- Yeni bölüm: yayınlanmadı / yeni çıktı ----------
+// Saatli bilgi TVmaze'den gelir (bolum.js airFor); yoksa sunucunun TMDB yayın günü (x.air).
+function cwAirAt(x) {
+  const a = typeof airFor === "function" ? airFor(x.id) : null;
+  for (const e of a ? [a.next, a.prev] : []) if (e && e.s === x.season && e.e === x.episode) return { at: e.at, exact: true };
+  if (x.air) return { at: Date.parse(x.air + "T00:00:00"), exact: false };
+  return null;
+}
+// "soon": henüz yayınlanmadı, "new": son bir haftada yayınlandı.
+function cwAirState(x) {
+  const t = cwAirAt(x);
+  if (!t || !isFinite(t.at)) return "";
+  const now = Date.now();
+  // Saat bilinmiyorsa yayın günü bitene kadar "yakında" sayılır.
+  if (t.at + (t.exact ? 0 : 86400e3) > now) return "soon";
+  return now - t.at < 7 * 86400e3 ? "new" : "";
+}
+function cwAirText(x) {
+  const t = cwAirAt(x);
+  return t && typeof airWhen === "function" ? airWhen(t.at, t.exact) : x.air || "";
+}
+
 // ---------- Ana sayfa: "İzlemeye devam et" ----------
 function cwLeft(x) {
   const m = Math.max(1, Math.round((x.dur - x.pos) / 60));
@@ -148,7 +171,11 @@ function cwTile(x) {
   const wrap = catEl("div", "cwTile");
   const isEp = x.type === "tv" && x.season != null && x.episode != null;
   const tile = filmTile(x, isEp ? cwEpLabel(x) : cwLeft(x));
-  tile.appendChild(catEl("small", "cwSub", isEp ? (x.up ? "Sıradaki bölüm" : cwLeft(x)) : ""));
+  const air = isEp && x.up ? cwAirState(x) : "";
+  const sub = catEl("small", "cwSub" + (air ? " cwAir-" + air : ""),
+    !isEp ? "" : !x.up ? cwLeft(x) : air === "soon" ? `Yeni bölüm ${cwAirText(x)}` : air === "new" ? "Yeni bölüm çıktı" : "Sıradaki bölüm");
+  tile.appendChild(sub);
+  if (air === "new") tile.querySelector(".poster").appendChild(catEl("span", "cwNewBadge", "Yeni"));
   const bar = catEl("span", "cwBar");
   const fill = catEl("i");
   fill.style.width = (x.dur > 0 ? Math.min(100, Math.max(3, (x.pos / x.dur) * 100)) : 0).toFixed(1) + "%";
@@ -168,7 +195,7 @@ function cwRenderHome() {
   if (!box) return;
   // Ana sayfaya her dönüşte liste yeniden gelir; değişmediyse sıra yerinde kalsın
   // (kaydırma konumu korunur, afişler yeniden yüklenip titremez).
-  const sig = JSON.stringify(cwItems);
+  const sig = JSON.stringify(cwItems) + (typeof airSig === "function" ? airSig() : "");
   if (box._cwSig === sig) return;
   box._cwSig = sig;
   box.textContent = "";
@@ -193,7 +220,8 @@ function cwRenderFilm() {
   if (!x) return;
   const isEp = x.type === "tv" && x.season != null && x.episode != null;
   const text = catEl("span", "filmContText");
-  text.appendChild(catEl("small", "", x.up ? "Sıradaki bölüm" : isEp ? "Kaldığın bölüm" : "Kaldığın yer"));
+  const air = isEp && x.up ? cwAirState(x) : "";
+  text.appendChild(catEl("small", "", air === "soon" ? `Yeni bölüm ${cwAirText(x)}` : air === "new" ? "Yeni bölüm çıktı" : x.up ? "Sıradaki bölüm" : isEp ? "Kaldığın bölüm" : "Kaldığın yer"));
   let line = isEp ? cwEpLabel(x) : "";
   if (x.up && x.epName) line += ` · ${x.epName}`;
   if (!x.up) line += `${line ? " · " : ""}${fmtTime(x.pos)} / ${fmtTime(x.dur)}`;
@@ -379,7 +407,7 @@ function cwCloseCard() {
 function cwAdvancing() {
   if (cwCard) return cwCard.mode !== "manual";
   const n = cwNext;
-  return !!n && !n.none && n.key === cwFileKey() && !!nowTm && nowTm.type === "tv" && (!!cwLocalNext(n) || cwTorrentCan());
+  return !!n && !n.none && !n.air && n.key === cwFileKey() && !!nowTm && nowTm.type === "tv" && (!!cwLocalNext(n) || cwTorrentCan());
 }
 
 function cwCardDraw() {
@@ -389,7 +417,9 @@ function cwCardDraw() {
   el.textContent = "";
   el.dataset.mode = c.mode;
   const head = catEl("div", "cwCardText");
-  head.appendChild(catEl("small", "", c.mode === "load" ? "Sıradaki bölüm hazırlanıyor…" : c.mode === "manual" ? "Bölüm bitti · sıradaki" : `Sıradaki bölüm · ${c.left} sn`));
+  const top = c.mode === "load" ? "Sıradaki bölüm hazırlanıyor…" : c.mode === "manual" ? "Bölüm bitti · sıradaki"
+    : c.mode === "wait" ? `Bölüm bitti · yeni bölüm ${cwAirText(c.next)}` : `Sıradaki bölüm · ${c.left} sn`;
+  head.appendChild(catEl("small", "", top));
   head.appendChild(catEl("strong", "", cwEpLabel(c.next) + (c.next.name ? ` · ${c.next.name}` : "")));
   if (c.mode === "manual" && c.why) head.appendChild(catEl("small", "cwWhy", c.why));
   el.appendChild(head);
@@ -404,7 +434,8 @@ function cwCardDraw() {
   else if (c.mode === "manual") {
     btn("primary small", "Bölümü aç", () => { const tm = c.next.tm; cwCloseCard(); openFilm(tm); });
     btn("ghost small", "Kapat", cwCloseCard);
-  } else btn("ghost small", "Gizle", () => { c.el.hidden = true; });
+  } else if (c.mode === "wait") btn("ghost small", "Kapat", cwCloseCard);
+  else btn("ghost small", "Gizle", () => { c.el.hidden = true; });
   el.appendChild(acts);
 }
 
@@ -446,6 +477,7 @@ async function cwOnEnd() {
   }
   const next = cwNext;
   if (!next || next.key !== key || next.none || cwFileKey() !== key) return;
+  if (next.air) { cwShowCard(next, "wait"); return; }
   if (cwLocalNext(next) || cwTorrentCan()) cwShowCard(next, "count");
   else cwShowCard(next, "manual");
 }
