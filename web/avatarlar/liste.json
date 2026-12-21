@@ -1,4 +1,42 @@
 {
-  "buwwak": { "normal": "buwwak-normal.png", "mutlu": "buwwak-mutlu.png", "gulme": "buwwak-gulme.png", "sasirma": "buwwak-sasirma.png", "uzgun": "buwwak-uzgun.png", "kizgin": "buwwak-kizgin.png", "el": 0.849, "kova": [0.8, 0.07], "cizili": ["buhar"] },
-  "yamur": { "normal": "yamur-normal.png", "mutlu": "yamur-mutlu.png", "gulme": "yamur-gulme.png", "sasirma": "yamur-sasirma.png", "uzgun": "yamur-uzgun.png", "kizgin": "yamur-kizgin.png", "el": 0.874, "kova": [0.12, 0.08], "cizili": ["buhar"] }
+ "buwwak": {
+  "normal": "buwwak-normal.png",
+  "mutlu": "buwwak-mutlu.png",
+  "gulme": "buwwak-gulme.png",
+  "sasirma": "buwwak-sasirma.png",
+  "uzgun": "buwwak-uzgun.png",
+  "kizgin": "buwwak-kizgin.png",
+  "el": 0.849,
+  "kova": [
+   0.8,
+   0.07
+  ],
+  "cizili": [
+   "buhar"
+  ],
+  "seq": {
+   "kizgin": {
+    "src": "buwwak-kizgin-anim.png",
+    "n": 8,
+    "fps": 7,
+    "loop": 1
+   }
+  }
+ },
+ "yamur": {
+  "normal": "yamur-normal.png",
+  "mutlu": "yamur-mutlu.png",
+  "gulme": "yamur-gulme.png",
+  "sasirma": "yamur-sasirma.png",
+  "uzgun": "yamur-uzgun.png",
+  "kizgin": "yamur-kizgin.png",
+  "el": 0.874,
+  "kova": [
+   0.12,
+   0.08
+  ],
+  "cizili": [
+   "buhar"
+  ]
+ }
 }
