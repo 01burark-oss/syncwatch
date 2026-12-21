@@ -1,0 +1,47 @@
+# Sürüm notları: main'e her giren değişiklikten sonra web/indir/notlar.json'ı
+# git geçmişinden yeniden üretir (scripts/surum-notlari.mjs). Uygulama içi güncelleme
+# kartı ve Ayarlar > "Neler yeni" bu dosyayı okur. APK / Windows iş akışları da
+# derleme commit'inden sonra aynı betiği çalıştırır.
+name: Sürüm notları
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "web/indir/**"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: surum-notlari
+  cancel-in-progress: false
+
+jobs:
+  notes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Notları üret ve işle
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for i in 1 2 3 4; do
+            git fetch origin main
+            git reset --hard origin/main
+            node scripts/surum-notlari.mjs
+            git add web/indir/notlar.json
+            if git diff --cached --quiet; then exit 0; fi
+            git commit -m "Sürüm notları güncellendi"
+            if git push origin HEAD:main; then exit 0; fi
+            sleep 5
+          done
+          exit 1

@@ -32,6 +32,9 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Sürüm notları (scripts/surum-notlari.mjs) tam geçmişe bakar.
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
@@ -83,6 +86,8 @@ jobs:
             echo '{"build":${{ github.run_number }}}' > web/indir/windows.json
             git add web/indir/syncwatch-kurulum.exe web/indir/windows.json
             git commit -m "Windows uygulaması güncellendi (derleme ${{ github.run_number }})"
+            # Bu derlemeye giren değişikliklerin numarası sürüm notlarına yazılsın.
+            node scripts/surum-notlari.mjs && git add web/indir/notlar.json && git commit --amend --no-edit -q || true
             if git push origin HEAD:main; then exit 0; fi
             sleep 5
           done

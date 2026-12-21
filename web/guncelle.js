@@ -25,11 +25,17 @@
 
   // Bu uygulamanın derleme numarası; bilinmiyorsa null (uyarı gösterilmez).
   let canSelfUpdate = false;
+  let curBuild = 0; // kartın sürüm notları için
   // Windows: yeni uygulamalar güncellemeyi kendisi arka planda indirir ve sessiz kurar
   // ("fetch"). Önceki sürüm dosyayı sayfadan parça parça alır ve kurulum penceresi
   // gösterir ("chunks").
   let winMode = "chunks";
   async function currentBuild() {
+    const b = await readBuild();
+    if (b !== null) curBuild = b;
+    return b;
+  }
+  async function readBuild() {
     if (nativeApp) {
       if (!UP || typeof UP.build !== "function") return 0;
       canSelfUpdate = true;
@@ -67,6 +73,7 @@
       <div class="updText">
         <b>Yeni sürüm hazır</b>
         <span class="updMsg"></span>
+        <div class="updNotes" hidden></div>
         <div class="updBar" hidden><i></i></div>
       </div>
       <div class="updBtns">
@@ -85,6 +92,27 @@
     });
     btn.addEventListener("click", () => { go().catch(() => fail()); });
     document.body.appendChild(card);
+    notes(card.querySelector(".updNotes"), latest);
+  }
+
+  // Sürüm notları (notlar.js): senin derlemenden bu yana gelenler, uygulamaya
+  // dokunanlar önce. En fazla 4 satır, gerisi "Neler yeni" penceresinde.
+  async function notes(box, latest) {
+    if (typeof rnForUpdate !== "function") return;
+    let list = [];
+    try { list = await rnForUpdate(plat, curBuild, latest); } catch {}
+    if (!list.length || !box.isConnected) return;
+    const SHOW = 4;
+    box.appendChild(Object.assign(document.createElement("small"), { className: "updNotesHead", textContent: "Bu sürümde" }));
+    const ul = box.appendChild(document.createElement("ul"));
+    for (const it of list.slice(0, SHOW)) ul.appendChild(Object.assign(document.createElement("li"), { textContent: it.t }));
+    if (list.length > SHOW && typeof openReleaseNotes === "function") {
+      const more = box.appendChild(Object.assign(document.createElement("button"), {
+        type: "button", className: "updMore", textContent: `ve ${list.length - SHOW} değişiklik daha`,
+      }));
+      more.addEventListener("click", () => openReleaseNotes());
+    }
+    box.hidden = false;
   }
 
   function setProgress(done, total) {

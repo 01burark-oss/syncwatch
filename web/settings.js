@@ -380,6 +380,15 @@ const stUI = (function () {
       pill: "Yenile",
       onClick: () => location.reload(),
     });
+    if (typeof openReleaseNotes === "function") {
+      // Sürüm notları (notlar.js): her değişiklik, görülmemişler "N yeni".
+      const rn = action(a, {
+        icon: "auto", title: "Neler yeni",
+        desc: "Son değişiklikler, güne göre",
+        onClick: () => openReleaseNotes(),
+      });
+      rnUnseen().then((n) => { if (n) rn.desc.textContent = `${n} yeni değişiklik · son değişiklikler`; });
+    }
     if (nativeApp || desktopApp) {
       // Uygulamanın kendisi (APK / kurulum dosyası) için yeni sürüm var mı, şimdi sor.
       let checking = false;
