@@ -223,6 +223,9 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
             .connect_timeout
             .unwrap_or_else(|| Duration::from_secs(10));
 
+        // SYNCWATCH: modemi boğmamak için sıra bekle; deneme bitince (başarılı ya da
+        // değil) yer boşalır.
+        let slot = self.connector.connect_slot().await;
         let now = Instant::now();
         let (ckind, mut read, mut write) = with_timeout(
             "connecting",
@@ -230,6 +233,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
             self.connector.connect(self.addr),
         )
         .await?;
+        drop(slot);
 
         async move {
             self.handler.on_connected(now.elapsed());

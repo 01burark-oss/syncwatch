@@ -35,7 +35,26 @@ const META_TIMEOUT: Duration = Duration::from_secs(150);
 /// DHT'nin bildiği düğümler (sonraki açılışta eş bulma hızlı başlasın).
 const DHT_FILE: &str = ".dht.json";
 /// Bir torrentte aynı anda bağlı kalınabilecek eş sayısı (kütüphanede 128).
-const PEER_LIMIT: usize = 200;
+/// Ev hattını doldurmaya 40-60 iyi eş yeter; fazlası modemin bağlantı tablosunu
+/// şişirir.
+const PEER_LIMIT: usize = 80;
+
+// Ev modemlerini korumak için bağlantı sınırları. Modem her yeni bağlantı
+// denemesi için NAT tablosuna bir satır yazar; cevap vermeyen eşlerin satırları
+// 1-2 dakika kalır. Saniyede onlarca deneme tabloyu doldurur ve evdeki bütün
+// cihazlarda yeni bağlantılar (siteler, speedtest) zaman aşımına uğrar.
+// (2026-12-21: 2,9 GB'lık torrentten birkaç dakika sonra burak'ın modemi kilitlendi.)
+/// Aynı anda en çok bu kadar eşe bağlanmaya çalışılır (henüz bağlanmamış olanlar).
+const MAX_HALF_OPEN: usize = 24;
+/// Saniyede en çok bu kadar yeni eş bağlantısı denenir...
+const CONNECTS_PER_SEC: u32 = 5;
+/// ...başta (ve bir süre denenmeyince) bu kadarı birden denenebilir.
+const CONNECT_BURST: u32 = 20;
+/// Cevap vermeyen eş için beklenecek süre.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// DHT'nin saniyedeki sorgu sınırı. Kütüphanede 250: her sorgu farklı bir
+/// düğüme gider ve modemde ayrı bir UDP satırı açar. Eş bulmak için 25 yeter.
+const DHT_QUERIES_PER_SECOND: &str = "25";
 
 /// Her torrente eklenen herkese açık izleyiciler. Yalnızca eş adresi verirler;
 /// linkin kendi izleyicileri de kullanılmaya devam eder.
@@ -292,6 +311,10 @@ impl Engine {
                 // Gerçek kullanımda (DHT açıkken) eş bulmayı hızlandıran ekler; testte
                 // (DHT kapalı, yerel kaynak) internete çıkılmasın.
                 let online = self.dht;
+                // librqbit-dht sınırı yalnızca bu ortam değişkeninden okur.
+                if std::env::var_os("DHT_QUERIES_PER_SECOND").is_none() {
+                    std::env::set_var("DHT_QUERIES_PER_SECOND", DHT_QUERIES_PER_SECOND);
+                }
                 let make = |ipv4_only: bool, listen: bool| SessionOptions {
                     // DHT açık; bildiği düğümler klasöre yazılır ki sonraki açılışta
                     // eşler sıfırdan aranmadan hemen bulunsun.
@@ -321,10 +344,12 @@ impl Engine {
                     }),
                     connect: Some(librqbit::ConnectionOptions {
                         peer_opts: Some(librqbit::PeerConnectionOptions {
-                            // Cevap vermeyen eş yeri 10 sn tutmasın; sıradakine geçilsin.
-                            connect_timeout: Some(Duration::from_secs(4)),
+                            connect_timeout: Some(CONNECT_TIMEOUT),
                             ..Default::default()
                         }),
+                        max_half_open: Some(MAX_HALF_OPEN),
+                        connects_per_sec: Some(CONNECTS_PER_SEC),
+                        connect_burst: Some(CONNECT_BURST),
                         ..Default::default()
                     }),
                     peer_limit: Some(PEER_LIMIT),

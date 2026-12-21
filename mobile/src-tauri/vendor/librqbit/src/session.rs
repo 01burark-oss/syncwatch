@@ -738,6 +738,10 @@ impl Session {
                     utp_socket: listen_result.as_ref().and_then(|l| l.utp_socket.clone()),
                     bind_device: bind_device.clone(),
                     ipv4_only: opts.ipv4_only,
+                    // SYNCWATCH
+                    max_half_open: opts.connect.as_ref().and_then(|c| c.max_half_open),
+                    connects_per_sec: opts.connect.as_ref().and_then(|c| c.connects_per_sec),
+                    connect_burst: opts.connect.as_ref().and_then(|c| c.connect_burst),
                 })
                 .await
                 .context("error creating stream connector")?,

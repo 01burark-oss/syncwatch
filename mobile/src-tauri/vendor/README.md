@@ -9,6 +9,14 @@ Değişen yerler `SYNCWATCH:` diye işaretli:
 - src/chunk_tracker.rs: `set_window`, `forget_piece`
 - src/torrent_state/live/mod.rs: `syncwatch_set_window`, `syncwatch_forget`
 
+İkinci değişiklik (ev modemini korumak): eş bağlantı denemelerine sınır. Aynı
+anda en çok N "yarı açık" deneme ve saniyede en çok M yeni deneme (jeton
+kovası). Sınırlar `ConnectionOptions.max_half_open / connects_per_sec /
+connect_burst` ile verilir; verilmezse eskisi gibi sınırsızdır.
+- src/stream_connect.rs: `ConnectGate`, `StreamConnector::connect_slot`
+- src/peer_connection.rs: bağlanmadan önce `connect_slot` beklenir
+- src/session.rs: seçenekler bağlayıcıya geçirilir
+
 İleri sarınca donmasın diye (2026-12): oynatıcının beklediği parça yavaş bir
 eşte kaldıysa (1.5x, en az 1.5 sn) hızlı eş devralır; devralınan parçada
 önceki eşten gelmiş bloklar yeniden istenmez.
