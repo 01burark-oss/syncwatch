@@ -1600,13 +1600,21 @@ let immersive = false;
 let pseudoFs = false; // Fullscreen API olmayan cihazlar (iPhone) için
 let landDismissed = false; // yan tutarken tam ekrandan çıkıldı (düğme ya da Geri); telefon dönene kadar
 let unread = 0;
+// Kısa telefonda klavye açılınca kalan alan enine uzun olur ve "yan çevrildi" sanılıyordu:
+// genişlik dik haldekiyle aynıysa telefon dönmemiştir, sohbet yazılırken yerinden oynamasın.
+let uprightW = innerHeight > innerWidth ? innerWidth : 0;
+addEventListener("resize", () => { if (innerHeight > innerWidth) uprightW = innerWidth; });
+function keyboardOnly() {
+  const el = document.activeElement;
+  return innerWidth === uprightW && !!el && /^(INPUT|TEXTAREA)$/.test(el.tagName);
+}
 
 function fsElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
 
 function updateImmersive() {
   const wrapEl = $("videoWrap");
   const hasVideo = !wrapEl.classList.contains("empty");
-  const on = hasVideo && (fsElement() === wrapEl || pseudoFs || (landscapeMq.matches && !landDismissed));
+  const on = hasVideo && (fsElement() === wrapEl || pseudoFs || (landscapeMq.matches && !landDismissed && !keyboardOnly()));
   $("chatToggle").hidden = !on;
   if (on === immersive) return;
   immersive = on;
