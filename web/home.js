@@ -175,6 +175,7 @@ function setHomeKind(kind) {
 async function drawKindBar() {
   const pg = $("pgHome");
   pg.dataset.kind = homeKind;
+  if (typeof cwRenderHome === "function") cwRenderHome(); // "İzlemeye devam et" sekmeye göre süzülür
   for (const b of $("homeKinds").children) {
     const on = b.dataset.kind === homeKind;
     b.classList.toggle("on", on);

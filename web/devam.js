@@ -22,6 +22,7 @@ const CW_COUNT_S = 10;       // sıradaki bölüme geçmeden önceki geri sayım
 let cwItems = [];
 let cwLoaded = false;
 let cwLoading = null;
+let cwRetry = 0;
 let cwSentAt = 0;
 let cwDoneKey = "";          // bittiği bildirilen dosya
 let cwNext = null;           // { key, tm, season, episode, name } | { key, none: true }
@@ -41,7 +42,9 @@ function cwLoad() {
   if (cwLoading) return cwLoading;
   cwLoading = catApi("/api/continue").then((d) => {
     cwLoading = null;
-    if (d.items) cwSet(d.items);
+    if (d.items) { cwRetry = 0; cwSet(d.items); }
+    // Liste hiç gelmediyse sıra ana sayfada eksik kalmasın: yeniden denenir (giriş yapılmışsa).
+    else if (!cwLoaded && !$("joinForm").hidden && cwRetry < 6) setTimeout(cwLoad, 2000 * 2 ** cwRetry++);
   });
   return cwLoading;
 }
@@ -205,17 +208,20 @@ function cwRenderHome() {
   if (!box) return;
   // Ana sayfaya her dönüşte liste yeniden gelir; değişmediyse sıra yerinde kalsın
   // (kaydırma konumu korunur, afişler yeniden yüklenip titremez).
-  const sig = JSON.stringify(cwItems) + (typeof airSig === "function" ? airSig() : "");
+  // Filmler'de yalnızca filmler, Diziler'de yalnızca diziler; diğer sekmelerde hepsi.
+  const kind = typeof homeKind !== "undefined" ? homeKind : "all";
+  const items = kind === "movie" || kind === "tv" ? cwItems.filter((x) => x.type === kind) : cwItems;
+  const sig = JSON.stringify(items) + (typeof airSig === "function" ? airSig() : "");
   if (box._cwSig === sig) return;
   box._cwSig = sig;
   box.textContent = "";
-  box.hidden = !cwItems.length;
-  if (!cwItems.length) return;
+  box.hidden = !items.length;
+  if (!items.length) return;
   const sec = catEl("section", "homeRow");
   const head = catEl("div", "roomRecsHead");
   head.appendChild(catEl("strong", "", "İzlemeye devam et"));
   const row = catEl("div", "recsRow");
-  for (const x of cwItems) row.appendChild(cwTile(x));
+  for (const x of items) row.appendChild(cwTile(x));
   sec.append(head, row);
   box.appendChild(sec);
 }
