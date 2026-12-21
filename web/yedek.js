@@ -18,6 +18,7 @@
   const video = document.getElementById("video");
   if (!video) return;
   const P_MEDIA = HTMLMediaElement.prototype;
+  const P_VIDEO = HTMLVideoElement.prototype;
   const P_EL = Element.prototype;
   const srcDesc = Object.getOwnPropertyDescriptor(P_MEDIA, "src");
 
@@ -140,7 +141,7 @@
       mode = 2;
       P = p; box = layer;
       st = { srcStr, w, h, dur, paused: true, ended: false, seeking: false, seekTo: 0, pos: 0, started: warm,
-        vol, muted, rate, seekGen: 0, q: Promise.resolve(), frame: 0, dirty: true, rvfc: new Map(), rvfcId: 0, raf: 0 };
+        vol, muted, rate, seekGen: 0, q: Promise.resolve(), frame: 0, dirty: true, raf: 0 };
       P_EL.removeAttribute.call(video, "src");
       P_MEDIA.load.call(video);
       install();
@@ -356,17 +357,38 @@
   }
 
   // requestVideoFrameCallback (JASSUB altyazıları bununla çizer): oynarken her
-  // karede, dururken sarmadan sonra bir kez.
+  // karede, dururken sarmadan sonra bir kez. İstekler yedek kapalıyken de burada
+  // tutulur: kaynak yedeğe geçince ya da yedekten çıkınca bekleyen istek kaybolup
+  // altyazı donmasın.
+  const frames = new Map();
+  let frameId = 0;
+  function nativeFrame(id) {
+    P_VIDEO.requestVideoFrameCallback.call(video, (now, meta) => {
+      const cb = frames.get(id);
+      if (mode === 2 || !cb) return;
+      frames.delete(id);
+      cb(now, meta);
+    });
+  }
+  if ("requestVideoFrameCallback" in P_VIDEO) {
+    video.requestVideoFrameCallback = (cb) => {
+      const id = ++frameId;
+      frames.set(id, cb);
+      if (mode === 2) kickRvfc(); else nativeFrame(id);
+      return id;
+    };
+    video.cancelVideoFrameCallback = (id) => { frames.delete(id); };
+  }
   function kickRvfc() {
-    if (!st || st.raf || !st.rvfc.size) return;
+    if (!st || st.raf || !frames.size) return;
     st.raf = requestAnimationFrame((now) => {
       if (!st) return;
       st.raf = 0;
-      if (!st.rvfc.size) return;
+      if (!frames.size) return;
       if (st.paused && !st.dirty) return;
       st.dirty = false;
-      const cbs = [...st.rvfc.values()];
-      st.rvfc.clear();
+      const cbs = [...frames.values()];
+      frames.clear();
       const meta = { presentationTime: now, expectedDisplayTime: now, width: st.w, height: st.h,
         mediaTime: curTime(), presentedFrames: ++st.frame, processingDuration: 0 };
       for (const cb of cbs) { try { cb(now, meta); } catch (err) { console.error(err); } }
@@ -428,8 +450,6 @@
     load() { stop(); return P_MEDIA.load.call(video); },
     removeAttribute(n) { if (String(n).toLowerCase() === "src") stop(); return P_EL.removeAttribute.call(video, n); },
     setAttribute(n, v) { if (String(n).toLowerCase() === "src") stop(); return P_EL.setAttribute.call(video, n, v); },
-    requestVideoFrameCallback(cb) { if (!st) return 0; const id = ++st.rvfcId; st.rvfc.set(id, cb); kickRvfc(); return id; },
-    cancelVideoFrameCallback(id) { if (st) st.rvfc.delete(id); },
     requestPictureInPicture: pip,
   };
   function install() {
@@ -441,6 +461,7 @@
     for (const k of Object.keys(props)) delete video[k];
     for (const k of Object.keys(methods)) delete video[k];
     video.classList.remove("yedekte");
+    for (const id of frames.keys()) nativeFrame(id);
   }
 
   // Yedeği kapat (yeni kaynak verildi ya da video kapatıldı).
