@@ -745,11 +745,18 @@ impl Engine {
             Some(f) => want.min(f.saturating_sub(150 << 20)).max(want.min(64 << 20)),
             None => want,
         };
+        // Dosyanın inmiş kısmı yerini zaten kaplıyor; yalnızca kalanı için yer aranır.
+        // Yoksa bitmiş ya da yarım film yeniden açılınca silinip önbelleğe geçilirdi.
+        let left = {
+            use fs4::FileExt;
+            let have = std::fs::File::open(file_path(out, file)).and_then(|f| f.allocated_size()).unwrap_or(0);
+            file.size.saturating_sub(have)
+        };
         match mode {
             CacheMode::Off => None,
             CacheMode::Always(limit) => (file.size > limit).then(|| cap(limit)),
             CacheMode::Auto => match free {
-                Some(f) if f < file.size.saturating_add(FREE_MARGIN) && file.size > CACHE_DEFAULT => Some(cap(CACHE_DEFAULT)),
+                Some(f) if left > 0 && f < left.saturating_add(FREE_MARGIN) && file.size > CACHE_DEFAULT => Some(cap(CACHE_DEFAULT)),
                 _ => None,
             },
         }
@@ -1042,8 +1049,13 @@ fn dir_summary(root: &Path) -> (u64, String) {
     (total, best.1)
 }
 
+/// Dosyanın indirme klasöründeki yeri.
+fn file_path(root: &Path, file: &FileEntry) -> PathBuf {
+    file.path.split('/').fold(root.to_path_buf(), |p, c| p.join(c))
+}
+
 fn find_file(root: &Path, file: &FileEntry) -> Option<PathBuf> {
-    let direct = file.path.split('/').fold(root.to_path_buf(), |p, c| p.join(c));
+    let direct = file_path(root, file);
     if std::fs::metadata(&direct).map(|m| m.len() == file.size).unwrap_or(false) {
         return Some(direct);
     }
