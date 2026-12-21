@@ -533,6 +533,20 @@ async function autoOpenCopy(info) {
   loadFile(f);
 }
 
+// İndirme sürerken kullanıcı başka bir video açtıysa inen film onu kapatıp
+// odayı durdurmaz: yalnızca haber verilir, isterse ona geçer.
+function openSource() {
+  if (linkMode && linkInfo) return linkInfo.dl ? "" : `${linkInfo.kind}|${linkInfo.url || linkInfo.name}`;
+  return myFileObj ? `dosya|${myFileObj.name}|${myFileObj.size}` : "";
+}
+function openDownloaded(file, before, open) {
+  const now = openSource();
+  if (!now || now === before) { open(); return; }
+  if (now === `dosya|${file.name}|${file.size}`) return; // aynı film zaten açık
+  rememberFile(file);
+  showNotice(`“${file.name}” indirildi.`, { label: "Ona geç", onClick: open });
+}
+
 async function startDownload(m, resume) {
   const fileInfo = { name: m.file.name, size: m.file.size };
   let sink;
@@ -548,9 +562,10 @@ async function startDownload(m, resume) {
   }
 
   const oldPlan = resume && download && download.sink === sink ? download.plan : null;
+  const before = resume && download ? download.before : openSource();
   const offset = await sink.reopen();
   download = {
-    source: "peer", oldPlan,
+    source: "peer", oldPlan, before,
     peerId: m.id, peerName: m.name, file: fileInfo, received: offset, startAt: offset, sink,
     lastBytes: offset, lastT: performance.now(), speed: 0, state: "connecting",
   };
@@ -694,8 +709,9 @@ async function finishDownload(dl) {
     renderDownload();
     toast("İndirme bitti");
     // Film inerken izleniyorsa oynatma kaldığı yerden bu dosyaya geçer.
-    if (!(typeof dlStreamFinish === "function" && dlStreamFinish(dl, file))) loadFile(file);
-    if (dl.sink.kind !== "disk") offerSave(file);
+    const save = () => { if (dl.sink.kind !== "disk") offerSave(file); };
+    if (typeof dlStreamFinish === "function" && dlStreamFinish(dl, file)) save();
+    else openDownloaded(file, dl.before, () => { loadFile(file); save(); });
   } catch (err) {
     console.warn(err);
     diag(`kaydetme hatası ${err && err.name}: ${err && err.message}`);
@@ -1553,10 +1569,11 @@ async function startCloudDownload(sh, resume) {
     }
   }
   const oldPlan = resume && download && download.sink === sink ? download.plan : null;
+  const before = resume && download ? download.before : openSource();
   const offset = await sink.reopen();
   const ctrl = new AbortController();
   const dl = {
-    source: "cloud", oldPlan, shared: sh, ctrl, file: fileInfo, received: offset, startAt: offset, sink,
+    source: "cloud", oldPlan, before, shared: sh, ctrl, file: fileInfo, received: offset, startAt: offset, sink,
     lastBytes: offset, lastT: performance.now(), speed: 0, state: "connecting",
   };
   download = dl;

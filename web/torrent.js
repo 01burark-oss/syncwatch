@@ -409,7 +409,8 @@ async function startTorrent(opts) {
   }
   const url = roomTorrent.url;
   tLeft = null; // yeni indirme başlarken uygulama eskisini kendisi durdurur
-  const job = tJob = { url, phase: "meta", st: null, pick, onNone: pick ? next.onNone : null, downloadOnly: mode === "download" };
+  const before = typeof openSource === "function" ? openSource() : "";
+  const job = tJob = { url, before, phase: "meta", st: null, pick, onNone: pick ? next.onNone : null, downloadOnly: mode === "download" };
   renderTorrent();
   try {
     const want = pick ? { name: String(next.name || ""), size: 0 } : wantedFile();
@@ -622,8 +623,7 @@ async function copyToStore(job) {
       saveDownloadedFile(file);
     } else {
       toast("İndirme bitti");
-      loadFile(file);
-      if (typeof offerSave === "function") offerSave(file);
+      openDownloaded(file, job.before, () => { loadFile(file); if (typeof offerSave === "function") offerSave(file); });
     }
   } catch (err) {
     if (sink) sink.abort().catch(() => {});
