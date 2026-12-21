@@ -1,34 +1,14 @@
-// Küçük arayüz cilaları: yüklenirken afiş iskeleti, bilgisayarda afiş sıralarına
-// kaydırma okları, telefonda kısa link ipucu. Diğer dosyalara dokunmadan çalışır.
+// Küçük arayüz cilaları: bilgisayarda afiş sıralarına kaydırma okları, telefonda
+// kısa link ipucu (ana sayfa iskeleti home.js'te). Diğer dosyalara dokunmadan çalışır.
 "use strict";
 
 (function () {
   const el = (tag, cls) => { const e = document.createElement(tag); if (cls) e.className = cls; return e; };
 
-  // ---- Ana sayfa yüklenirken "Yükleniyor…" yerine afiş iskeleti ----
-  function skeleton() {
-    const box = el("div", "homeRows skelBox");
-    box.setAttribute("aria-hidden", "true");
-    for (let r = 0; r < 2; r++) {
-      const sec = el("div", "homeRow");
-      sec.appendChild(el("div", "skel line"));
-      const row = el("div", "skelRow");
-      for (let i = 0; i < 8; i++) row.appendChild(el("div", "skel"));
-      sec.appendChild(row);
-      box.appendChild(sec);
-    }
-    return box;
-  }
-  const homeRows = document.getElementById("homeRows");
-  function swapLoading() {
-    const only = homeRows.children.length === 1 ? homeRows.firstElementChild : null;
-    if (only && only.classList.contains("listEmpty") && /^Yükleniyor/.test(only.textContent)) only.replaceWith(skeleton());
-  }
-
   // ---- Afiş sıralarına ok düğmeleri (fareyle kaydırmak zor) ----
   const ARROW = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>';
   function addArrows(row) {
-    if (row.dataset.arrows || !row.parentNode) return;
+    if (row.dataset.arrows || !row.parentNode || row.classList.contains("skelRow")) return;
     row.dataset.arrows = "1";
     const wrap = el("div", "rowWrap");
     row.parentNode.insertBefore(wrap, row);
@@ -45,9 +25,12 @@
     };
     const prev = mk("prev", "Geri kaydır", -1);
     const next = mk("next", "İleri kaydır", 1);
+    // Kenarda değilse o kenar hafifçe solar (catalog.css, .rowWrap.fadeL / .fadeR).
     const sync = () => {
       prev.disabled = row.scrollLeft < 8;
       next.disabled = row.scrollLeft + row.clientWidth > row.scrollWidth - 8;
+      wrap.classList.toggle("fadeL", !prev.disabled);
+      wrap.classList.toggle("fadeR", !next.disabled);
     };
     row.addEventListener("scroll", sync, { passive: true });
     new ResizeObserver(sync).observe(row);
@@ -61,12 +44,15 @@
     for (const r of root.querySelectorAll(".recsRow")) addArrows(r);
   }
 
-  if (homeRows) {
-    new MutationObserver((muts) => {
-      swapLoading();
+  // Ana sayfa sıraları ve "İzlemeye devam et" yeniden çizildikçe yeni sıralara da ok.
+  if (fine) {
+    const mo = new MutationObserver((muts) => {
       for (const m of muts) for (const n of m.addedNodes) scan(n);
-    }).observe(homeRows, { childList: true });
-    swapLoading();
+    });
+    for (const id of ["homeRows", "homeCont"]) {
+      const box = document.getElementById(id);
+      if (box) mo.observe(box, { childList: true });
+    }
   }
   scan(document);
 

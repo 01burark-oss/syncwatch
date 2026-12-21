@@ -236,35 +236,33 @@
 .kindRow::-webkit-scrollbar, .genreRow::-webkit-scrollbar { display: none; }
 .genreRow[hidden] { display: none; }
 .kindBtn { flex: none; padding: 10px 18px; border-radius: 99px; background: var(--surface); color: var(--muted); font-size: 14px; font-weight: 600; white-space: nowrap; transition: background .2s ease, color .2s ease, transform .12s ease; }
-.kindBtn:hover { color: var(--text); }
 .kindBtn.on { background: var(--accent); color: #000; }
 .kindBtn:active { transform: scale(.95); }
 .genreChips { display: flex; gap: 8px; }
 .exCats .genreChips { flex-wrap: wrap; }
 .genreChip { flex: none; padding: 8px 15px; border-radius: 99px; background: var(--surface-2); color: var(--text); font-size: 13px; font-weight: 500; white-space: nowrap; transition: background .2s ease, color .2s ease, transform .12s ease; }
-.genreChip:hover { background: rgba(79, 207, 127, .16); color: var(--accent); }
 .genreChip:active { transform: scale(.95); }
 #pgHome:not([data-kind="all"]) #homeCont, #pgHome.inGenre #homeCont, #pgHome.inGenre #aiBox, #pgHome.inGenre #frInvites { display: none; }
-.rowAll { margin-left: auto; align-self: center; padding: 5px 12px; border-radius: 99px; font-size: 13px; color: var(--accent); }
-.rowAll:hover { background: rgba(79, 207, 127, .12); }
+.rowAll { margin: -4px -6px -4px auto; align-self: center; padding: 9px 12px; border-radius: 99px; font-size: 13px; font-weight: 500; color: var(--accent); }
 .genreHead { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .genreHead h3 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -.01em; }
 .genreHead small { color: var(--muted); font-size: 13px; }
-.genreBack { padding: 8px 14px; }
+.genreBack { display: inline-flex; align-items: center; gap: 4px; padding: 8px 16px 8px 10px; }
+.genreBack svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .genreSorts { max-width: 380px; background: var(--surface); }
 .genreMore { justify-self: center; padding: 11px 22px; }
 .genreMore[hidden] { display: none; }
 #exGenre[hidden] { display: none; }
 .exTypeTabs { max-width: 420px; }
-.exCats, .exTrend { display: grid; gap: 10px; }
-.exTrend { margin-top: 10px; }
-.exCats .menuHead, .exTrend .menuHead { margin: 0; }
+#exIdle { display: grid; gap: 24px; min-width: 0; }
+#exIdle[hidden] { display: none; }
+.exCats, .exTrend { display: grid; gap: 12px; min-width: 0; }
+.exTrend:empty { display: none; }
+.exHead { margin: 0; font-size: 18px; font-weight: 700; }
 .genreList { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
 .genreItem { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 52px; padding: 0 16px 0 18px; border-radius: 16px; background: var(--surface); color: var(--text); font-size: 15px; font-weight: 500; text-align: left; transition: background .2s ease, color .2s ease, transform .12s ease; }
 .genreItem span { line-height: 1.25; padding: 8px 0; }
 .genreItem i { font-style: normal; font-size: 20px; line-height: 1; color: var(--muted); }
-.genreItem:hover { background: var(--surface-2); }
-.genreItem:hover i { color: var(--accent); }
 .genreItem:active { transform: scale(.97); }
 @media (max-width: 520px) {
   .genreList { grid-template-columns: 1fr 1fr; }
@@ -283,3 +281,58 @@
 .filmOverview.clamp:not(:empty) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; line-clamp: 5; overflow: hidden; }
 .filmMore { justify-self: start; align-self: flex-start; width: auto; margin-top: -8px; padding: 4px 0; background: none; color: var(--accent); font-size: 13.5px; font-weight: 600; }
 .filmMore:hover { text-decoration: underline; }
+
+/* Dokunmatikte basılı kalan "hover" görünümü olmasın: yalnızca fareyle. */
+@media (hover: hover) {
+  .kindBtn:hover { color: var(--text); }
+  .kindBtn.on:hover { color: #000; }
+  .genreChip:hover { background: rgba(79, 207, 127, .16); color: var(--accent); }
+  .rowAll:hover { background: rgba(79, 207, 127, .12); }
+  .genreItem:hover { background: var(--surface-2); }
+  .genreItem:hover i { color: var(--accent); }
+}
+
+/* Film kartı uzunsa içindekiler sıkışıp kesilmesin (özet görünmez oluyordu): kart kayar. */
+.filmCard > * { flex-shrink: 0; }
+/* Bilgi gelene kadar oyuncular ve platformlar için yer tutucu */
+.filmPh { display: grid; gap: 10px; padding-top: 2px; }
+.filmPh .skelLine { height: 12px; margin: 0; }
+.filmPh .skelLine.full { width: 100%; }
+.filmPh .skelLine.short { margin-top: 10px; }
+/* Pencere zemini --surface; iskelet orada bir ton açık olsun ki görünsün. */
+.linkDlgCard .skel { background: var(--surface-2); }
+.skel.filmPhChips { width: 62%; height: 36px; aspect-ratio: auto; border-radius: 99px; margin-top: 6px; }
+@media (max-width: 520px) {
+  /* "Devam et" yoksa "Sıfırla" yazının yanında dursun, alta tek başına düşmesin. */
+  .filmCont:not(:has(.filmContGo)) { flex-wrap: nowrap; }
+  .filmCont:not(:has(.filmContGo)) .filmContActs { width: auto; }
+}
+
+/* ---------- Yüklenirken iskelet (catSkelTiles) ---------- */
+.skelTile { pointer-events: none; }
+.tile.skelTile > .poster.skel { width: 100%; aspect-ratio: 2 / 3; margin-bottom: 4px; border-radius: 14px; }
+.skel.skelLine { display: block; width: 78%; height: 12px; aspect-ratio: auto; margin: 5px 0 4px; border-radius: 99px; }
+.skel.skelLine.short { width: 52%; height: 10px; margin: 4px 0; }
+.skel.skelHead { display: block; width: 180px; height: 20px; aspect-ratio: auto; border-radius: 99px; }
+.genreItem.skel { width: auto; aspect-ratio: auto; }
+.recsRow.skelRow { overflow: hidden; }
+html.calm .skel { animation: none; }
+
+/* Yenilenirken eski içerik soluk kalır (sıralama değişince, aramada). */
+#exResults, .genreGrid, #profSearch, #listSearch { transition: opacity var(--dur-2, .2s) ease; }
+.catBusy { opacity: .45; pointer-events: none; }
+
+/* Ana sayfa yüklenemedi: yazı ve "Tekrar dene" */
+.homeErr { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 16px 20px; border-radius: var(--radius); background: var(--surface); color: var(--muted); font-size: 14px; }
+.homeErr .ghost { background: var(--surface-2); color: var(--text); }
+
+/* Bilgisayarda afiş sırası kenarda kesik bitmesin: devamı varsa o kenar hafifçe solar
+   (polish.js .rowWrap'e fadeL / fadeR koyar). */
+@media (hover: hover) and (pointer: fine) {
+  .rowWrap.fadeR .recsRow { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 64px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 64px), transparent); }
+  .rowWrap.fadeL .recsRow { -webkit-mask-image: linear-gradient(to right, transparent, #000 64px); mask-image: linear-gradient(to right, transparent, #000 64px); }
+  .rowWrap.fadeL.fadeR .recsRow { -webkit-mask-image: linear-gradient(to right, transparent, #000 64px, #000 calc(100% - 64px), transparent); mask-image: linear-gradient(to right, transparent, #000 64px, #000 calc(100% - 64px), transparent); }
+}
+@media (min-width: 900px) {
+  .exHead { font-size: 20px; }
+}

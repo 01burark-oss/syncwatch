@@ -29,6 +29,33 @@ async function catApi(path, body) {
   }
 }
 
+// Katalog okumaları için kısa bellek önbelleği: aynı adres aynı anda iki kez
+// istenmez, yakın zamanda gelen yanıt beklemeden yeniden kullanılır (sekme ve
+// sıralama değiştirince, aynı filmi yeniden açınca boş ekran ve titreme olmasın).
+// Hatalı yanıt saklanmaz.
+const catMemo = new Map(); // adres -> { t, p }
+function catGet(path, ttl = 10 * 60 * 1000) {
+  const hit = catMemo.get(path);
+  if (hit && Date.now() - hit.t < ttl) return hit.p;
+  const rec = { t: Date.now(), p: null, done: false };
+  rec.p = catApi(path).then((d) => {
+    rec.done = true;
+    if (d.error && catMemo.get(path) === rec) catMemo.delete(path);
+    return d;
+  });
+  catMemo.set(path, rec);
+  if (catMemo.size > 120) catMemo.delete(catMemo.keys().next().value);
+  return rec.p;
+}
+// Önbellekte hazır (bitmiş) yanıt var mı? Varsa beklemeden çizmek için.
+function catReady(path, ttl = 10 * 60 * 1000) {
+  const hit = catMemo.get(path);
+  return !!(hit && hit.done && Date.now() - hit.t < ttl);
+}
+function catForget(prefix) {
+  for (const k of [...catMemo.keys()]) if (k.startsWith(prefix)) catMemo.delete(k);
+}
+
 function catEl(tag, cls, text) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -36,12 +63,30 @@ function catEl(tag, cls, text) {
   return e;
 }
 function catNote(text) { return catEl("p", "listEmpty", text); }
+// Yüklenirken afiş iskeleti: gerçek kutucukla aynı ölçüde (afiş + iki satır),
+// içerik gelince sayfa kaymasın.
+function catSkelTiles(n) {
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const t = catEl("div", "tile skelTile");
+    t.setAttribute("aria-hidden", "true");
+    t.append(catEl("span", "poster skel"), catEl("span", "skel skelLine"), catEl("span", "skel skelLine short"));
+    out.push(t);
+  }
+  return out;
+}
+function catSkelGrid(n) {
+  const g = catEl("div", "tiles skelGrid");
+  g.append(...catSkelTiles(n));
+  return g;
+}
 
 function posterEl(item, cls, size) {
   const box = catEl("span", "poster" + (cls ? " " + cls : ""));
   if (item.poster) {
     const img = new Image();
     img.loading = "lazy";
+    img.decoding = "async";
     img.alt = "";
     img.referrerPolicy = "no-referrer";
     img.src = TM_IMG + (size || "w185") + item.poster;
@@ -98,14 +143,25 @@ async function setProfile(item, change) {
 // ---------- Arama ----------
 // Yazdıkça sonuçlar "box" içinde listelenir; kutu boşalınca gizlenir.
 function bindSearch(input, box, onToggle, draw) {
-  let timer = 0, seq = 0;
+  let timer = 0, seq = 0, waiting = false;
   const show = (on) => { box.hidden = !on; if (onToggle) onToggle(on); };
   const run = async () => {
+    waiting = false;
     const q = input.value.trim();
     const my = ++seq;
     if (q.length < 2) { show(false); return; }
-    const d = await catApi("/api/tmdb/search?q=" + encodeURIComponent(q));
+    const path = "/api/tmdb/search?q=" + encodeURIComponent(q);
+    // İlk aramada boş alan yerine iskelet; sonuçlar varken eskisi soluklaşır.
+    if (!catReady(path, 5 * 60 * 1000)) {
+      if (box.hidden) {
+        box.textContent = "";
+        box.appendChild(draw ? catSkelGrid(6) : catNote("Aranıyor…"));
+        show(true);
+      } else box.classList.add("catBusy");
+    }
+    const d = await catGet(path, 5 * 60 * 1000);
     if (my !== seq) return;
+    box.classList.remove("catBusy");
     box.textContent = "";
     if (d.nokey) box.appendChild(catNote("Film kataloğu henüz ayarlanmadı. Adı yazıp Ekle'ye basarak listeye yine ekleyebilirsin."));
     else if (d.error) box.appendChild(catNote(d.error));
@@ -116,10 +172,15 @@ function bindSearch(input, box, onToggle, draw) {
   };
   input.addEventListener("input", () => {
     clearTimeout(timer);
-    if (input.value.trim().length < 2) { seq++; show(false); return; }
+    if (input.value.trim().length < 2) { seq++; box.classList.remove("catBusy"); show(false); return; }
+    waiting = true;
     timer = setTimeout(run, 280);
   });
-  return { clear() { clearTimeout(timer); seq++; input.value = ""; show(false); } };
+  return {
+    clear() { clearTimeout(timer); seq++; input.value = ""; box.classList.remove("catBusy"); show(false); },
+    // Enter: beklemeden ara (yazma arası beklemesi sürüyorsa).
+    now() { if (waiting) { clearTimeout(timer); run(); } },
+  };
 }
 
 function inRoomList(item) {
@@ -234,6 +295,16 @@ async function openFilm(item) {
   fitOverview();
   $("filmCast").hidden = true;
   $("filmWhere").textContent = "";
+  const infoPath = `/api/tmdb/info?type=${item.type}&id=${item.id}`;
+  // Bilgi gelene kadar oyuncular ve platformlar için yer tutucu: kart birden uzamasın.
+  if (!catReady(infoPath)) {
+    const ph = catEl("div", "filmPh");
+    ph.setAttribute("aria-hidden", "true");
+    // Özet de henüz yoksa (ana sayfa afişleri özetsiz gelir) onun satırları da.
+    if (!item.overview) ph.append(catEl("span", "skel skelLine full"), catEl("span", "skel skelLine full"), catEl("span", "skel skelLine"));
+    ph.append(catEl("span", "skel skelLine short"), catEl("span", "skel filmPhChips"));
+    $("filmWhere").appendChild(ph);
+  }
   const poster = posterEl(item, "big", "w342");
   poster.id = "filmPoster";
   $("filmPoster").replaceWith(poster);
@@ -243,9 +314,10 @@ async function openFilm(item) {
   if (typeof filmTorrentsOpen === "function") filmTorrentsOpen(item);
   if (!profLoaded) loadProfile().then(() => { if (tmKey(filmOpen) === key) filmButtons(); });
 
-  const d = await catApi(`/api/tmdb/info?type=${item.type}&id=${item.id}`);
+  const d = await catGet(infoPath);
   if (tmKey(filmOpen) !== key || $("filmDlg").hidden) return;
   if (d.error) {
+    $("filmWhere").textContent = "";
     if (!item.overview) $("filmOverview").textContent = d.error;
     if (typeof filmTorrentsInfo === "function") filmTorrentsInfo(item, d);
     return;
@@ -287,8 +359,10 @@ for (const [id, field] of [["filmLike", "liked"], ["filmSeen", "seen"]]) {
 // ---------- Öneriler ----------
 async function renderRecs(box, withNames) {
   box.textContent = "";
-  box.appendChild(catNote("Öneriler hazırlanıyor…"));
+  box.appendChild(catSkelGrid(6));
+  const my = (box._recsSeq = (box._recsSeq || 0) + 1);
   const d = await catApi("/api/tmdb/recs" + (withNames.length ? "?with=" + encodeURIComponent(withNames.join(",")) : ""));
+  if (my !== box._recsSeq) return; // bu arada yeniden istendi
   box.textContent = "";
   if (d.nokey) { box.appendChild(catNote("Film kataloğu henüz ayarlanmadı.")); return; }
   if (d.error) { box.appendChild(catNote(d.error)); return; }
@@ -310,6 +384,7 @@ function renderProfile() {
   const v = profView;
   for (const b of $("profTabs").children) b.classList.toggle("on", b.dataset.tab === v.tab);
   if (v.tab === "recs") { renderRecs(body, []); return; }
+  body._recsSeq = (body._recsSeq || 0) + 1; // yolda olan öneriler bu sekmenin üstüne yazılmasın
   body.textContent = "";
   const items = v.items.filter((x) => x[v.tab]).sort((a, b) => b[v.tab] - a[v.tab]);
   if (!items.length) {
