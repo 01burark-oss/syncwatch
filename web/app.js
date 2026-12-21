@@ -93,8 +93,18 @@ function showAuth(needCode) {
     $("authPass").placeholder = reg || forgot ? "En az 6 karakter" : "Şifren";
     $("authCodeField").hidden = !(reg && needCode);
     $("authCode").required = !!(reg && needCode);
+    showPass(false);
     err("");
   };
+  // Şifreyi göster / gizle (telefonda yanlış yazmayı azaltır). Mod değişince yeniden gizlenir.
+  const eye = $("authEye");
+  const showPass = (on) => {
+    $("authPass").type = on ? "text" : "password";
+    eye.setAttribute("aria-pressed", String(on));
+    eye.setAttribute("aria-label", on ? "Şifreyi gizle" : "Şifreyi göster");
+  };
+  eye.addEventListener("pointerdown", (e) => e.preventDefault()); // odak yazı kutusunda kalsın
+  eye.addEventListener("click", () => showPass($("authPass").type === "password"));
   $("tabLogin").addEventListener("click", () => setMode("login"));
   $("tabRegister").addEventListener("click", () => setMode("register"));
   $("authForgot").addEventListener("click", () => {
@@ -107,6 +117,7 @@ function showAuth(needCode) {
     e.preventDefault();
     const btn = $("authBtn");
     btn.disabled = true;
+    btn.classList.add("busy");
     try {
       const forgot = mode === "forgot";
       const r = await fetch("/api/auth/" + (forgot ? "reset" : mode), {
@@ -130,6 +141,7 @@ function showAuth(needCode) {
       err("Sunucuya ulaşılamadı. İnternetini kontrol et.");
     } finally {
       btn.disabled = false;
+      btn.classList.remove("busy");
     }
   });
 }

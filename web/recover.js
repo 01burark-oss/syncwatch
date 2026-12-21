@@ -1,7 +1,7 @@
 // Kurtarma kodu: şifresini unutan kişi giriş ekranındaki "Şifreni mi unuttun?"
 // ile kullanıcı adı + bu kod + yeni şifre yazar (form app.js içinde, showAuth).
 // Hesaplarda e-posta olmadığı için başka bir yol yoktur; bu yüzden kod kayıttan
-// hemen sonra gösterilir ve Profil sayfasından istenince yenisi alınır.
+// hemen sonra gösterilir ve Ayarlar > Hesap > "Kurtarma kodu" ile yenisi alınır.
 // Sunucu yalnızca kodun özetini tutar: kod bir kez gösterilir, tekrar okunamaz.
 //
 // Diğer betiklerden kullandıkları: $, toast.
@@ -46,7 +46,7 @@ function showRecoveryCode(code, kind) {
       <p class="recCode" translate="no"></p>
       <button type="button" class="primary big endAskDel recCopy">Kodu kopyala</button>
       <button type="button" class="endAskKeep recDone">Kaydettim</button>
-      <p class="endAskNote">Kodu güvenli bir yere yaz. Bir daha gösterilmez, ama Profil sayfasından yenisini alabilirsin.</p>`);
+      <p class="endAskNote">Kodu güvenli bir yere yaz. Bir daha gösterilmez, ama Ayarlar'dan yenisini alabilirsin.</p>`);
   el.querySelector(".recCode").textContent = code;
   el.querySelector(".recCopy").addEventListener("click", async () => {
     try {

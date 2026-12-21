@@ -1,0 +1,18 @@
+# Cloudflare statik dosya başlıkları (yalnızca web/ dosyalarına uygulanır, /api'ye değil).
+# JS, CSS ve index.html bilerek varsayılanda kalır (her açılışta "değişti mi?" diye
+# sorulur, değişmediyse 304 döner): dosya adlarında sürüm yok, uzun önbellek eski ve
+# yeni betiklerin karışmasına yol açardı.
+
+# Yazı tipi dosyaları hiç değişmez; içerik değişirse dosya adı da değişmeli.
+/fonts/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# Simgeler ve uygulama bildirimi seyrek değişir: bir gün sormadan kullanılabilir.
+/icon.svg
+  Cache-Control: public, max-age=86400
+/icon-192.png
+  Cache-Control: public, max-age=86400
+/icon-512.png
+  Cache-Control: public, max-age=86400
+/badge.png
+  Cache-Control: public, max-age=86400

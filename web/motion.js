@@ -153,6 +153,33 @@
     place();
   }
 
+  // ---------- Bildirim (toast) her ekranda görünsün ----------
+  // app.js'teki toast() odanın içindeki #toast'u kullanır. Oda kapalıyken (ana sayfa,
+  // Ayarlar, Profil, kurtarma kodu penceresi) "Kod kopyalandı" gibi yazılar hiç
+  // görünmüyordu. Oda açık değilse aynı görünümde, sayfanın üstünde sabit bir kopya çıkar.
+  if (typeof window.toast === "function") {
+    const roomToast = window.toast;
+    let gEl = null, gTimer = 0;
+    window.toast = function (text) {
+      const app = document.getElementById("app");
+      if (app && !app.hidden) return roomToast(text);
+      if (!gEl) {
+        gEl = document.createElement("div");
+        gEl.className = "toast gToast";
+        gEl.setAttribute("role", "status");
+        gEl.setAttribute("aria-live", "polite");
+        gEl.hidden = true;
+        document.body.appendChild(gEl);
+      }
+      gEl.hidden = true;
+      void gEl.offsetWidth; // animasyonu baştan başlat
+      gEl.textContent = text;
+      gEl.hidden = false;
+      clearTimeout(gTimer);
+      gTimer = setTimeout(() => { gEl.hidden = true; }, 2400);
+    };
+  }
+
   // ---------- Yeşil düğmelerde basılan yerden dalga ----------
   document.addEventListener("pointerdown", (e) => {
     if (calm() || isTv() || e.button > 0) return;
