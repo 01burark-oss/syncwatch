@@ -317,7 +317,7 @@ function showTab(tab) {
   if (tab === "profile") { drawProfilePage(); loadProfile().then(drawProfilePage); }
   if (tab === "search") {
     if (!$("exIdle").children.length) fillSearchIdle();
-    if (matchMedia("(pointer: fine)").matches) $("exInput").focus();
+    if (matchMedia("(pointer: fine)").matches && !document.documentElement.classList.contains("tv")) $("exInput").focus();
   }
   if (tab === "friends" && typeof loadFriends === "function") loadFriends();
   if (tab === "settings" && typeof drawSettings === "function") drawSettings();
