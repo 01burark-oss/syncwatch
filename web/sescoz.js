@@ -88,10 +88,14 @@ function scFold(buf) {
 
 // Akış adresinden (uygulamanın swstream'i ya da /akis/v) bayt aralığı okur.
 // Uygulama her yanıtta en fazla 1 MB verir; istenen aralık dolana kadar sürer.
+function swAuxUrl(url) {
+  try { const u = new URL(url, location.href); u.searchParams.set("aux", "1"); return u.href; } catch { return url; }
+}
 // Adres "aux=1" taşır: uygulama bunu yan okuma sayar (oynatılan yeri değiştirmez,
 // uzun beklemez; TV önbelleği dağılıp görüntü donmasın).
 function scUrlSource(url, size) {
   const ctrl = new AbortController();
+  url = swAuxUrl(url);
   return new Mediabunny.CustomSource({
     getSize: () => size,
     read: async (start, end) => {

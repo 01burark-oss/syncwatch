@@ -30,6 +30,8 @@ function mkvReader(src) {
     return { size: src.size, read: async (pos, len) => new Uint8Array(await src.slice(pos, Math.min(src.size, pos + len)).arrayBuffer()) };
   }
   const ctrl = new AbortController();
+  // Yan okuma: uygulama oynatılan yeri buna göre kaydırmasın (TV önbelleği, bkz. sescoz.js).
+  try { const u = new URL(src.url, location.href); u.searchParams.set("aux", "1"); src = { ...src, url: u.href }; } catch {}
   return {
     size: src.size,
     url: true,
