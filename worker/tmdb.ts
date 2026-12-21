@@ -235,16 +235,19 @@ export class Profiles {
   }
   // Yeni bölüm çıktı: "İzlemeye devam et"te bekleyen kayıt yoksa o bölüm eklenir,
   // aynı bölümü bekleyen kayıt varsa yayın günü kalkar.
-  async contAired(id: string, show: { id: number; title: string; poster: string }, s: number, e: number, name: string) {
+  // false: bu bölümü zaten izliyor (ya da geçmiş), bildirim gereksiz.
+  async contAired(id: string, show: { id: number; title: string; poster: string }, s: number, e: number, name: string): Promise<boolean> {
     const all = await this.contGet(id);
     const old = all.find((x) => x.type === "tv" && x.id === show.id);
     if (old) {
-      if (!old.up) return; // yarım bir bölüm var, ona dokunma
+      if (old.season === s && (old.episode! > e || (old.episode === e && !old.up))) return false;
+      if (!old.up) return true; // yarım bir bölüm var, ona dokunma
       if (old.air && old.season === s && old.episode === e) { delete old.air; await this.st.put("cont:" + id, all); }
-      return;
+      return true;
     }
     const ref = { id: show.id, type: "tv", year: null, poster: show.poster, rating: 0, title: show.title };
     await this.contPut(id, ref, { season: s, episode: e, epName: name, pos: 0, dur: 0, up: true });
+    return true;
   }
 
   async isFriend(id: string, other: string): Promise<boolean> {
@@ -660,7 +663,7 @@ async function seasonEpisodes(env: TmEnv, id: number, season: number) {
     n: Number(e?.episode_number),
     name: String(e?.name || "").slice(0, 160),
     date: typeof e?.air_date === "string" ? e.air_date.slice(0, 10) : "",
-  })).filter((e: { n: number }) => Number.isInteger(e.n) && e.n > 0 && e.n <= 2000).slice(0, 300);
+  })).filter((e: { n: number }) => Number.isInteger(e.n) && e.n > 0 && e.n <= 2000);
   return { episodes };
 }
 
@@ -677,7 +680,9 @@ async function nextEpisode(env: TmEnv, id: number, season: number, episode: numb
   // Bölüm listesi alınamadıysa sıradaki numara varsayılır.
   if (!cur) return { season, episode: episode + 1, name: "" };
   if (!cur.episodes.some((e: any) => e.n === episode)) return null;
-  const nx = await seasonEpisodes(env, id, season + 1).catch(() => null);
+  // Sonraki sezon yoksa TMDB 404 verir; başka hatada dizi bitti sayılıp listeden silinmesin.
+  const nx = await seasonEpisodes(env, id, season + 1)
+    .catch((err) => { if (/^tmdb 404/.test(String(err?.message))) return null; throw err; });
   const b = nx?.episodes.sort((x: any, y: any) => x.n - y.n)[0];
   // Tarihi bile belli olmayan gelecek sezon sayılmaz.
   if (!b || (!b.date && !nx!.episodes.some((e: any) => e.date && e.date <= today))) return null;
@@ -788,7 +793,9 @@ async function match(env: TmEnv, name: string) {
 // ---------- IMDb puanları (OMDb) ----------
 // Listedeki yapımlara IMDb puanı ekler (anahtar yoksa ya da önbellekte yoksa eklenmez).
 async function imdbOf(env: TmEnv, r: { type: TmType; id: number }): Promise<string> {
-  const d = await tm(env, `/${r.type}/${r.id}/external_ids`, {}, 7 * 24 * 3600).catch(() => null);
+  // Geçici hata "IMDb kimliği yok" sanılıp puansız saklanmasın: yalnızca 404 boş sayılır.
+  const d = await tm(env, `/${r.type}/${r.id}/external_ids`, {}, 7 * 24 * 3600)
+    .catch((e) => { if (/^tmdb 404/.test(String(e?.message))) return null; throw e; });
   return cleanImdb(d?.imdb_id);
 }
 async function withScores<T extends TmItem>(env: TmEnv, items: T[]): Promise<Map<string, Scores>> {
@@ -799,6 +806,7 @@ async function withScores<T extends TmItem>(env: TmEnv, items: T[]): Promise<Map
 // Herkesin beğendiklerinden (yoksa izlediklerinden) yola çıkılır; birden fazla
 // kişinin zevkine uyan filmler öne geçer. İzlenmiş ya da beğenilmiş olanlar çıkmaz.
 async function recs(env: TmEnv, profiles: ProfItem[][]) {
+  let bad: unknown = null; // TMDB hatası: liste bu yüzden boş kaldıysa "öneri yok" yerine hata dönsün
   const known = new Set<string>();
   const seeds: { item: ProfItem; who: number }[] = [];
   profiles.forEach((items, who) => {
@@ -827,7 +835,7 @@ async function recs(env: TmEnv, profiles: ProfItem[][]) {
   const trending = async (skip: Set<string>, max: number): Promise<TmItem[]> => {
     const [pages, tk] = await Promise.all([
       Promise.all([1, 2, 3].map((page) =>
-        tm(env, "/trending/all/week", { language: LANG, page }, 6 * 3600).catch(() => null))),
+        tm(env, "/trending/all/week", { language: LANG, page }, 6 * 3600).catch((e) => { bad = e; return null; }))),
       traktTrending(env).then((refs) => hydrate(refs.filter((r) => !skip.has(keyOf(r))).slice(0, 12), 12)),
     ]);
     const a = pages.flatMap((d) => (d?.results || []).map((r: any) => slim(r)));
@@ -843,6 +851,7 @@ async function recs(env: TmEnv, profiles: ProfItem[][]) {
 
   if (!seeds.length) {
     const items: (TmItem & { imdb?: number })[] = await trending(new Set(), MAX_RECS);
+    if (!items.length && bad) throw bad;
     const sc = await withScores(env, items);
     for (const x of items) { const s = sc.get(keyOf(x)); if (s?.imdb) x.imdb = s.imdb; }
     return { basis: "trend", items };
@@ -934,6 +943,7 @@ async function recs(env: TmEnv, profiles: ProfItem[][]) {
     for (const x of fill) { const s = sc.get(keyOf(x)); if (s?.imdb) x.imdb = s.imdb; }
     items.push(...fill);
   }
+  if (!items.length && bad) throw bad;
   return { basis: "likes", items };
 }
 
@@ -1037,10 +1047,11 @@ async function seasonRow(env: TmEnv): Promise<WithAni<TmItem>[]> {
     } catch {}
   }
   const list = await seasonList(env);
+  let bad = false;
   const found = await Promise.all(list.map(async (p) => {
     const names = [baseTitle(p.romaji), baseTitle(p.english), baseTitle(p.title), p.romaji, p.english];
     for (const q of [...new Set(names.filter((x) => x.length >= 2))].slice(0, 4)) {
-      const d = await tm(env, "/search/tv", { query: q, language: LANG }, 24 * 3600).catch(() => null);
+      const d = await tm(env, "/search/tv", { query: q, language: LANG }, 24 * 3600).catch(() => { bad = true; return null; });
       const hit = (d?.results || []).find((x: any) => isAnime(x) && posterOk(x?.poster_path));
       if (hit) { const it = norm(hit, "tv"); if (it) { delete it.overview; return { ...it, ani: p.a } as WithAni<TmItem>; } }
     }
@@ -1048,7 +1059,8 @@ async function seasonRow(env: TmEnv): Promise<WithAni<TmItem>[]> {
   }));
   const seen = new Set<string>();
   const items = found.filter((x): x is WithAni<TmItem> => !!x && !seen.has(keyOf(x)) && !!seen.add(keyOf(x)));
-  const s = { t: Date.now(), items };
+  // Bazı aramalar hata verdiyse eksik sıra yarım gün kalmasın, 10 dakika sonra yeniden kurulsun.
+  const s = { t: Date.now() - (bad ? SEASON_TTL - 10 * 60_000 : 0), items };
   seasonMem = { k, ...s };
   if (items.length) await env.FILES?.put(k, JSON.stringify(s), { httpMetadata: { contentType: "application/json" } }).catch(() => {});
   return items;
@@ -1106,12 +1118,15 @@ const HOME_ROWS: Record<Kind, HomeRow[]> = {
 };
 async function homeRows(env: TmEnv, kind: Kind) {
   const rows = HOME_ROWS[kind];
+  let bad: unknown = null;
   const lists = await Promise.all(rows.map((r) => {
     const call = r.disc
       ? tm(env, "/discover/" + r.disc.type, discoverParams(r.disc), 6 * 3600)
       : tm(env, r.path!, { language: LANG, ...(r.params || {}) }, 6 * 3600);
-    return call.catch((e) => { if (e instanceof NoKey) throw e; return null; });
+    return call.catch((e) => { if (e instanceof NoKey) throw e; bad = e; return null; });
   }));
+  // TMDB'ye hiç ulaşılamadıysa boş sayfa değil hata dönsün ("Tekrar dene" çıkar).
+  if (bad && lists.every((l) => !l)) throw bad;
   const out: { title: string; items: WithAni<TmItem>[]; disc?: any; ani?: boolean }[] = rows.map((r, i) => {
     const items = itemsOf(lists[i], r.disc ? r.disc.type : r.type);
     return r.disc ? { title: r.title, items, disc: { sort: "pop", ...r.disc } } : { title: r.title, items };
@@ -1123,7 +1138,7 @@ async function homeRows(env: TmEnv, kind: Kind) {
     ]);
     if (season.length >= 4) out.unshift({ title: "Bu sezon yayında", items: season, ani: true });
   }
-  return out.filter((r) => r.items.length >= 4);
+  return { rows: out.filter((r) => r.items.length >= 4), whole: !bad };
 }
 
 // ---------- Ana sayfanın üstündeki büyük tanıtım alanı ----------
@@ -1144,6 +1159,7 @@ async function heroItems(env: TmEnv, kind: Kind) {
     picks.push({ t, id: Number(x.id) });
     if (picks.length >= HERO_MAX + 2) break;
   }
+  let bad: unknown = null;
   const full = await Promise.all(picks.map((p) =>
     tm(env, `/${p.t}/${p.id}`, { language: LANG, append_to_response: "images,external_ids", include_image_language: "tr,en,null" }, 24 * 3600)
       .then(async (d) => {
@@ -1151,7 +1167,8 @@ async function heroItems(env: TmEnv, kind: Kind) {
         const fid = p.t === "movie" ? p.id : Number(d?.external_ids?.tvdb_id) || 0;
         const fa = env.FANART_API_KEY ? await fanartArt(env, p.t, fid) : null;
         return { p, d, fa };
-      }).catch(() => null)));
+      }).catch((e) => { bad = e; return null; })));
+  if (bad && full.every((f) => !f)) throw bad;
   const out = [];
   for (const f of full) {
     if (!f) continue;
@@ -1184,7 +1201,7 @@ async function heroItems(env: TmEnv, kind: Kind) {
     });
     if (out.length >= HERO_MAX) break;
   }
-  return out;
+  return { items: out, whole: !bad };
 }
 
 // ---------- HTTP ----------
@@ -1270,12 +1287,14 @@ export async function catalogApi(req: Request, url: URL, env: TmEnv, acc: Profil
     if (p === "/api/tmdb/home") {
       const t = q.get("type") as Kind;
       const kind: Kind = KINDS.includes(t) ? t : "all";
-      return json({ rows: await homeRows(env, kind) }, 200, "private, max-age=900");
+      const h = await homeRows(env, kind);
+      return json({ rows: h.rows }, 200, h.whole ? "private, max-age=900" : "no-store"); // eksik sayfa saklanmasın
     }
     if (p === "/api/tmdb/hero") {
       const t = q.get("type") as Kind;
       const kind: Kind = KINDS.includes(t) ? t : "all";
-      return json({ items: await heroItems(env, kind) }, 200, "private, max-age=900");
+      const h = await heroItems(env, kind);
+      return json({ items: h.items }, 200, h.whole ? "private, max-age=900" : "no-store");
     }
     if (p === "/api/tmdb/genres") return json(GENRES, 200, "private, max-age=86400");
     if (p === "/api/tmdb/discover") {

@@ -56,10 +56,18 @@ function normalizeCode(v) {
 // Önce oturum var mı bakılır; yoksa giriş/kayıt formu, varsa oda ekranı açılır.
 (async function initAuth() {
   let me = null;
-  try {
-    const r = await fetch("/api/auth/me", { cache: "no-store" });
-    me = await r.json();
-  } catch {}
+  const lead = $("joinLead"), leadText = lead.textContent;
+  // Sunucuya ulaşılamaması çıkış yapılmış demek değildir: giriş formu yerine yeniden denenir.
+  for (let wait = 1000; ; wait = Math.min(wait * 2, 5000)) {
+    try {
+      const r = await fetch("/api/auth/me", { cache: "no-store" });
+      const d = await r.json();
+      if (r.ok || r.status === 401) { me = d; break; }
+    } catch {}
+    lead.textContent = "Sunucuya ulaşılamadı, yeniden deneniyor…";
+    await new Promise((res) => setTimeout(res, wait));
+  }
+  lead.textContent = leadText;
   if (me && me.ok) { startJoin(me.name); return; }
   showAuth(me && me.signupCode);
 })();
@@ -150,7 +158,9 @@ function showAuth(needCode) {
 $("logoutBtn").addEventListener("click", async () => {
   // Çıkış yapan cihaza artık bildirim gelmesin.
   if (typeof pushSignOut === "function") await pushSignOut();
-  try { await fetch("/api/auth/logout", { method: "POST" }); } catch {}
+  // Çerezi yalnızca sunucu silebilir: ulaşılamadıysa oturum hâlâ açıktır, çıkılmış gibi davranma.
+  const ok = await fetch("/api/auth/logout", { method: "POST" }).then((r) => r.ok, () => false);
+  if (!ok) { toast("Çıkış yapılamadı. İnternetini kontrol edip tekrar dene."); return; }
   try { sessionStorage.removeItem("sw-in"); } catch {}
   location.replace(location.pathname + location.search);
 });

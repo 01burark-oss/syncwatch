@@ -74,8 +74,11 @@ async function aiAsk(q, more) {
   $("aiSend").disabled = false;
   wait.remove();
   if (d.error) {
-    box.appendChild(catNote(d.nokey ? "Film kataloğu henüz ayarlanmadı." : d.error));
+    const note = catNote(d.nokey ? "Film kataloğu henüz ayarlanmadı." : d.error);
+    note.classList.add("aiErr");
+    box.appendChild(note);
     if (!aiShown.length) $("aiIdeas").hidden = false;
+    else box.appendChild(aiAgain()); // "Başka öner" hatadan sonra yeniden denenebilsin
     return;
   }
   const items = (d.items || []).filter((x) => !aiShown.some((y) => y.type === x.type && y.id === x.id));
@@ -90,12 +93,17 @@ async function aiAsk(q, more) {
   }
   aiShown.push(...items);
   for (const x of items) box.appendChild(aiRow(x));
-  if (aiShown.length < 36) {
-    const again = catEl("button", "ghost small aiMore", "Başka öner");
-    again.type = "button";
-    again.addEventListener("click", () => aiAsk(aiLastQ, true));
-    box.appendChild(again);
-  }
+  if (aiShown.length < 36) box.appendChild(aiAgain());
+}
+function aiAgain() {
+  const again = catEl("button", "ghost small aiMore", "Başka öner");
+  again.type = "button";
+  again.addEventListener("click", () => {
+    const err = $("aiBody").querySelector(".aiErr");
+    if (err) err.remove();
+    aiAsk(aiLastQ, true);
+  });
+  return again;
 }
 
 function aiBuild() {

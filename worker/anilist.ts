@@ -116,7 +116,8 @@ function pick(r: AniRef, list: any[]): AniBrief | null {
   }
   return null;
 }
-async function lookup(env: AniEnv, refs: AniRef[]): Promise<(AniBrief | null)[]> {
+// null: AniList'te yok; undefined: şu an sorulamadı (saklanmaz, sonra yeniden sorulur).
+async function lookup(env: AniEnv, refs: AniRef[]): Promise<(AniBrief | null | undefined)[]> {
   const vars: Record<string, string> = {};
   const parts: string[] = [];
   refs.forEach((r, i) => { vars["q" + i] = (r.orig || r.title).slice(0, 120); parts.push(searchArgs(r, i)); });
@@ -124,13 +125,14 @@ async function lookup(env: AniEnv, refs: AniRef[]): Promise<(AniBrief | null)[]>
   let d = await gql(env, q, vars);
   // Orijinal adla bulunamayanlar bir kez de TMDB'deki adıyla aranır.
   const again = refs.map((r, i) => (!pick(r, d?.["a" + i]?.media) && r.orig && r.title && r.title !== r.orig ? i : -1)).filter((i) => i >= 0);
-  const out = refs.map((r, i) => pick(r, d?.["a" + i]?.media));
+  const read = (r: AniRef, i: number) => (d?.["a" + i] ? pick(r, d["a" + i].media) : undefined);
+  const out = refs.map(read);
   if (again.length) {
     const v2: Record<string, string> = {};
     const p2: string[] = [];
     for (const i of again) { v2["q" + i] = refs[i].title.slice(0, 120); p2.push(searchArgs(refs[i], i)); }
     d = await gql(env, `query(${again.map((i) => `$q${i}: String`).join(", ")}) { ${p2.join("\n")} }`, v2).catch(() => null);
-    for (const i of again) out[i] = pick(refs[i], d?.["a" + i]?.media);
+    for (const i of again) out[i] = read(refs[i], i);
   }
   return out;
 }
@@ -153,7 +155,7 @@ export async function aniFor(env: AniEnv, refs: AniRef[]): Promise<Map<string, A
   await Promise.all(groups.map(async (g) => {
     try {
       const found = await lookup(env, g);
-      await Promise.all(g.map((r, i) => { if (found[i]) out.set(tag(r), found[i]!); return save(env, r, found[i]); }));
+      await Promise.all(g.map((r, i) => { if (found[i]) out.set(tag(r), found[i]!); return found[i] === undefined ? undefined : save(env, r, found[i]!); }));
     } catch {} // hak doldu ya da AniList'e ulaşılamadı: bu sefer puansız
   }));
   return out;
@@ -199,6 +201,7 @@ export async function aniFull(env: AniEnv, r: AniRef): Promise<AniFull | null> {
   if (r.type === "tv") {
     const seen = new Set<number>();
     let n = 1;
+    let cut = false;
     while (cur && full.seasons.length < MAX_SEASONS && !seen.has(cur.id)) {
       seen.add(cur.id);
       const s = seasonOf(cur, n);
@@ -207,13 +210,14 @@ export async function aniFull(env: AniEnv, r: AniRef): Promise<AniFull | null> {
       const next = (cur.relations?.edges || []).find((e: any) =>
         e?.relationType === "SEQUEL" && e.node?.type === "ANIME" && ["TV", "TV_SHORT", "ONA"].includes(e.node?.format));
       if (!next) break;
-      cur = (await gql(env, q, { id: next.node.id }).catch(() => null))?.Media;
+      cur = (await gql(env, q, { id: next.node.id }).catch(() => { cut = true; return null; }))?.Media;
     }
     // Yayında olan sezonun sıradaki bölümü kartın başında gösterilir.
     const live = full.seasons.find((s) => s.n);
     if (live) full.n = live.n;
     const last = full.seasons[full.seasons.length - 1];
     if (last?.st) full.st = last.st;
+    if (cut) return full; // zincir yarıda kaldı: eksik sezon listesi saklanmasın
   }
   const s = { f: full, t: Date.now() };
   fullMem.set(key, s);

@@ -95,7 +95,7 @@ export async function fanartArt(env: FanartEnv, type: "movie" | "tv", id: number
     }
     if (res.status === 404) { await save(env, k, { a: null, t: Date.now() }); return null; }
     if (!res.ok) return null;
-    const a = parseFanart(await res.json().catch(() => null), type);
+    const a = parseFanart(await res.json(), type);
     await save(env, k, { a, t: Date.now() });
     return a;
   } catch {
