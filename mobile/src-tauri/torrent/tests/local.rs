@@ -101,6 +101,10 @@ async fn downloads_only_the_chosen_video() {
     e2.start(Source::Bytes(bytes.clone()), Some(Want { name: "bolum2.mkv".into(), size: ep2.len() as u64 })).await;
     wait(&e2, Phase::Done).await;
     assert_eq!(e2.read(0, 16).unwrap(), &ep2[..16]);
+    // Ayarlar > İndirilenler: inen dosya listede, açık indirme olarak görünür.
+    let saved = e2.saved();
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    assert!(saved[0].active && saved[0].name == "bolum2.mkv" && saved[0].size >= ep2.len() as u64, "{saved:?}");
 
     // 2b) İnerken izleme: indirme yavaşken dosyanın ortasından ve sonundan
     // okunur; istenen yer öncelikle iner ve doğru baytlar gelir.
