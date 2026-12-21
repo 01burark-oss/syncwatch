@@ -90,3 +90,43 @@ html.calm .acilis.acArt .acTitle, html.calm .acilis.acArt .acSub, html.calm .acL
   .acBack { transition: opacity .4s ease; transform: none; }
   .acilis.acArt .acTitle, .acilis.acArt .acSub, .acLogo { animation: none; }
 }
+
+/* ---------- Bekleme ekranı (torrent iniyor / odadan indiriliyor) ---------- */
+.dropzone.phArt { isolation: isolate; overflow: hidden; }
+.dropzone::before, .dropzone::after {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit;
+  pointer-events: none; opacity: 0; transition: opacity .9s ease;
+}
+.dropzone::before { background: var(--ph-img) center / cover no-repeat; }
+.dropzone::after {
+  background:
+    radial-gradient(ellipse at 50% 45%, rgba(0, 0, 0, .25) 0%, rgba(0, 0, 0, .6) 70%, rgba(0, 0, 0, .85) 100%),
+    linear-gradient(to top, rgba(0, 0, 0, .7), rgba(0, 0, 0, 0) 50%);
+}
+.dropzone.phArt::before, .dropzone.phArt::after { opacity: 1; }
+.dropzone.phArt.phPoster::before { inset: -8%; filter: blur(28px) saturate(1.15); opacity: .7; }
+
+/* Kart kutusuz, doğrudan görselin üstünde durur (Stremio'daki gibi). */
+.dropzone.phArt .torrentBox, .dropzone.phArt .download { background: transparent; }
+.dropzone.phArt .torrentBox :is(p, small), .dropzone.phArt .download :is(p, small) { text-shadow: 0 1px 10px rgba(0, 0, 0, .8); }
+.dropzone.phArt .roomCode {
+  background: rgba(14, 14, 16, .55);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+}
+
+/* Kartın üstündeki başlık: logo ya da büyük ad, altında yıl / bölüm. */
+.acHead {
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  width: 100%; margin: 2px 0 4px;
+  animation: acUp .6s cubic-bezier(.2, .7, .2, 1) both;
+}
+.acHead .acTitle { display: flex; justify-content: center; width: 100%; }
+.acHead .acLogo { max-width: 86%; max-height: 110px; }
+.acHead .acLogo.tall { max-height: 150px; }
+.acHead .acText { font-size: clamp(22px, 3.2vw, 34px); }
+.acHasHead > .tText, .acHasHead > .dlTitle { font-size: 12px; color: var(--muted); }
+/* Başlık zaten görünüyorsa kart başlığındaki "torrent kaynağı" etiketine gerek yok. */
+.torrentBox.acHasHead > .or { display: none; }
+
+html.calm .acHead { animation: none; }
+@media (prefers-reduced-motion: reduce) { .acHead { animation: none; } }

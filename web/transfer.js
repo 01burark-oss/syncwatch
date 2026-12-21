@@ -1113,6 +1113,7 @@ function renderDownload() {
   if (window.SyncWatchBg) setTimeout(bgSync, 0);
   renderDlMini(dl);
   $("placeholder").classList.toggle("busy", !!dl);
+  if (typeof acWaitArt === "function") acWaitArt(dl ? dl.file.name : "", box);
   if (!dl) { box.hidden = true; renderOffer(); return; }
   box.hidden = false;
   $("offer").hidden = true;

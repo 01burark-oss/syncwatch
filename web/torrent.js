@@ -644,6 +644,8 @@ function renderTorrent() {
   const rt = roomTorrent;
   const job = tJob;
   const mini = $("tMini");
+  // Kaynak eklenince boş oynatıcıda filmin görseli ve başlık logosu görünür (acilis.js).
+  if (typeof acWaitArt === "function") acWaitArt(rt || job ? torrentTitle() : "", box);
   // Video açıkken süren indirme videonun altında görünür.
   const showMini = !!job && !job.finished && $("placeholder").hidden;
   mini.hidden = !showMini;
