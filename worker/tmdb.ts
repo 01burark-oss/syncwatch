@@ -1163,10 +1163,16 @@ async function heroItems(env: TmEnv, kind: Kind) {
     const logos = Array.isArray(d?.images?.logos) ? d.images.logos : [];
     const logo = logos.find((l: any) => l?.iso_639_1 === "tr") || logos.find((l: any) => l?.iso_639_1 === "en");
     const ratio = Number(logo?.aspect_ratio) || 0;
+    // Dik telefonda geniş görsel ekranı doldurmak için çok büyütülüp bulanıklaşıyor;
+    // orada yazısız (dilsiz) afiş kullanılır. En beğenilen, eşitse en büyük olan.
+    const tall = (Array.isArray(d?.images?.posters) ? d.images.posters : [])
+      .filter((x: any) => !x?.iso_639_1 && posterOk(x?.file_path) && Number(x?.width) >= 1000)
+      .sort((a: any, b: any) => (Number(b.vote_average) || 0) - (Number(a.vote_average) || 0) || Number(b.width) - Number(a.width))[0];
     out.push({
       ...item,
       overview: item.overview.slice(0, 400),
       backdrop,
+      tall: tall ? posterOk(tall.file_path) : "",
       logo: fa?.logo || (logo && ratio >= 1 && ratio <= 12 ? posterOk(logo.file_path) : ""),
       tagline: String(d.tagline || "").slice(0, 140),
       genres: (d.genres || []).map((g: any) => String(g?.name || "")).filter(Boolean).slice(0, 3),

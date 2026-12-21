@@ -22,6 +22,7 @@
   transition: opacity .8s ease, transform 9s linear;
 }
 .heroImg.on { opacity: 1; transform: scale(1); }
+.heroImg.tall { object-position: center top; }
 /* Yazılar okunsun: soldan koyu, alttan zemine karışan geçiş, üstte başlık için hafif gölge. */
 .heroArt::after {
   content: ""; position: absolute; inset: 0;
