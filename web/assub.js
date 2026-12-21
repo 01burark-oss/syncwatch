@@ -44,6 +44,9 @@ async function assShow(content) {
       availableFonts: { "liberation sans": ASS_BASE + "default.woff2" },
       defaultFont: "liberation sans",
       queryFonts: false,
+      // TV: yazılar en fazla 720 satırlık tuvalde çizilir (1080'de zayıf işlemci her karede
+      // daha çok piksel çiziyor, video takılıyordu). Ekranda büyütülür, fark pek görünmez.
+      ...(document.documentElement.classList.contains("tv") ? { maxRenderHeight: 720, prescaleHeightLimit: 720 } : {}),
     });
     assInst = inst;
     inst._canvas.classList.add("assLayer");

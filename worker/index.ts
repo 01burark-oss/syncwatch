@@ -1080,6 +1080,19 @@ export class Room extends DurableObject<Env> {
         break;
       }
       // Katalogdaki bir filmi odadakilere göster (film kartındaki "Birlikte bak").
+      // "İntroyu atla": biri bu videoda intro / jenerik bulunca odadakilere de söyler
+      // (aynı dosyayı izleyenler; TV gibi zayıf cihazlar sesi kendisi incelemez).
+      case "intro": {
+        const seg = (x: any) => {
+          const a = Number(x?.start), b = Number(x?.end);
+          return isFinite(a) && isFinite(b) && a >= 0 && b > a && b - a <= 600 && b < 36000 ? { start: a, end: b } : null;
+        };
+        const op = seg(m.op), ed = seg(m.ed);
+        if (!op && !ed) return;
+        this.broadcast({ type: "intro", fromId: me.id, name: cleanText(m.name, 200), size: Number(m.size) || 0, op, ed });
+        break;
+      }
+
       case "filmShow": {
         const title = cleanText(m.title, MAX_TITLE);
         const tm = cleanTm(m.tm);

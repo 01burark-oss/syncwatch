@@ -195,3 +195,12 @@ html.tv body.immersive .videoWrap .subLayer { font-size: calc(3.8vh / var(--tvZo
 /* Kumandayla anlamı olmayanlar: sürükle-bırak ipucu; "Çıkış yap" bağlantısı Beraber izle
    sayfasında yanlışlıkla basılmasın diye gizli (Profil › Ayarlar'da duruyor). */
 html.tv .pick > span, html.tv #joinForm .who { display: none; }
+
+/* TV'de buzlu cam (backdrop-filter) yok: zayıf TV grafik işlemcisi her karede arkadaki
+   görüntüyü bulanıklaştırmak zorunda kalıyordu (oynatıcı kontrolleri videonun üstünde).
+   Arka planlar zaten yarı saydam koyu; yalnızca biraz koyulaştırılır. */
+html.tv *, html.tv *::before, html.tv *::after { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+
+/* Odadayken "Yeni sürüm hazır" kartı oynatıcı düğmelerinin üstüne biniyor ve kumandanın
+   odağını çalıyordu. TV'de yalnızca ana sayfada görünür (odadan çıkınca yine çıkar). */
+html.tv body:has(#app:not([hidden])) .updCard { display: none; }

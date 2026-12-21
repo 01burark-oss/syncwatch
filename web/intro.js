@@ -293,6 +293,29 @@ async function inReadPrint(len, still) {
 
 const inApi = (q) => "/api/intro?" + new URLSearchParams(q).toString();
 
+// Odadakiyle paylaşma: aynı dosyayı (ad + boyut) izleyen herkes bulunan intro'yu kullanır.
+// TV sesi kendisi incelemez (zayıf işlemcide açılışta görüntüyü takıltıyordu); odadaki
+// bilgisayar ya da telefon bulunca TV'ye de gelir.
+const inShared = new Map();   // kaynak anahtarı -> { op, ed }
+const inIsTv = () => document.documentElement.classList.contains("tv");
+function inShare(key, op, ed) {
+  if (!key || (!op && !ed) || typeof send !== "function") return;
+  const i = key.lastIndexOf("|");
+  send({ type: "intro", name: key.slice(0, i), size: Number(key.slice(i + 1)) || 0, op, ed });
+}
+function onIntroMessage(m) {
+  if (!m || (typeof myId !== "undefined" && m.fromId === myId) || !m.name) return;
+  const key = m.name + "|" + (m.size || 0);
+  const v = { op: m.op || null, ed: m.ed || null };
+  inShared.set(key, v);
+  if (inShared.size > 20) inShared.delete(inShared.keys().next().value);
+  if (key !== inSrcKey() || (intro && intro.key === key && intro.op)) return;
+  intro = { key, op: v.op, ed: v.ed || (intro && intro.key === key ? intro.ed : null) };
+  inTried = key;
+  inCacheSet(key, { op: intro.op, ed: intro.ed });
+  inRender();
+}
+
 async function introCheck() {
   const key = inSrcKey();
   if (!key || inBusy === key || inTried === key) return;
@@ -303,7 +326,15 @@ async function introCheck() {
     inTried = key;
     // Eski kayıtlar { start, end } biçiminde.
     const op = cached.op || (cached.end > 0 ? { start: cached.start, end: cached.end } : null);
-    if (op || cached.ed) intro = { key, op, ed: cached.ed || null };
+    if (op || cached.ed) { intro = { key, op, ed: cached.ed || null }; inShare(key, op, cached.ed || null); }
+    inRender();
+    return;
+  }
+  const got = inShared.get(key);
+  if (got) {
+    inTried = key;
+    intro = { key, op: got.op, ed: got.ed };
+    inCacheSet(key, got);
     inRender();
     return;
   }
@@ -324,6 +355,7 @@ async function introCheck() {
       if (ani.op) {
         intro = { key, op: ani.op, ed };
         inCacheSet(key, { op: ani.op, ed });
+        inShare(key, ani.op, ed);
         inRender();
         return;
       }
@@ -332,6 +364,8 @@ async function introCheck() {
     }
     // Kaldığın yerden açıldıysa ve intro çoktan geçtiyse uğraşma.
     if (video.currentTime > len) { if (!ani) inTried = ""; return; }
+    // TV: 10 dakikalık sesi çözmek zayıf işlemcide oynatmayı takıltıyor; odadan gelmesini bekle.
+    if (inIsTv()) { inDiag("TV: ses incelenmiyor, odadan beklenir"); return; }
     const listP = fetch(inApi({ show: ep.show, list: "1" })).then((r) => r.ok ? r.json() : { eps: [] }).catch(() => ({ eps: [] }));
     const mine = await inReadPrint(len, still);
     const { eps = [] } = await listP;
@@ -359,6 +393,7 @@ async function introCheck() {
     const op = { start: start < 3 ? 0 : start, end };
     intro = { key, op, ed };
     inCacheSet(key, { op, ed });
+    inShare(key, op, ed);
     inRender();
   } catch (err) {
     inDiag(String(err && err.message || err).slice(0, 80));
@@ -425,4 +460,5 @@ window.addEventListener("keydown", (e) => {
 }, true);
 
 window.introMatched = introMatched;
+window.onIntroMessage = onIntroMessage;
 }

@@ -91,6 +91,15 @@
       card.remove();
     });
     btn.addEventListener("click", () => { go().catch(() => fail()); });
+    // TV: kart sayfanın altında duran bir uyarı olunca kumandanın yön tuşları onu sayfadaki
+    // düğmelerle karıştırıyordu (Profil'de aşağı basınca sekmeler yerine Güncelle'ye gidiyordu).
+    // TV'de küçük bir pencere gibi davranır: odak içinde kalır, "Sonra" ile kapanır.
+    if (document.documentElement.classList.contains("tv")) {
+      card.setAttribute("role", "dialog");
+      card.setAttribute("aria-label", "Yeni sürüm hazır");
+      btn.setAttribute("data-tv-start", "");
+      later.setAttribute("data-close", ""); // kumandanın Geri tuşu "Sonra" sayılır
+    }
     document.body.appendChild(card);
     notes(card.querySelector(".updNotes"), latest);
   }

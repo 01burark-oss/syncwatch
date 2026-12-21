@@ -250,3 +250,9 @@ body.immersive .chatClose {
 }
 body.immersive .chatClose svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
 body.immersive .chatClose:active { transform: scale(.92); }
+
+/* Kapalı sohbet çekmecesi ekranın dışında duruyordu ama içindeki yazı kutusu ve düğmeler
+   klavye / kumanda ile odaklanabiliyordu (odak görünmez yere kaçıyordu). Kapanınca
+   kayma bittikten sonra gizlenir, açılırken hemen görünür. */
+body.immersive .videoWrap:not(.dockOpen) .chatDock { visibility: hidden; transition: transform .22s ease, visibility 0s linear .22s; }
+body.immersive .videoWrap.dockOpen .chatDock { visibility: visible; transition: transform .22s ease, visibility 0s; }
