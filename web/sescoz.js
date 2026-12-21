@@ -1,9 +1,11 @@
-// Tarayıcının çalamadığı AC3 / E-AC3 sesi uygulama içinde çözüp çalar.
+// Tarayıcının çalamadığı AC3 / E-AC3 / DTS / TrueHD sesi uygulama içinde çözüp çalar.
 // Video sessiz oynar; ses dosyadan ayrıca okunur (mediabunny), WASM ile çözülür
 // ve Web Audio ile videonun saatine bağlı çalınır. Kitaplıklar yalnızca böyle
-// bir dosya açılınca yüklenir. Cihazdaki dosyada da inerken izlenen akışta da çalışır.
+// bir dosya açılınca, yalnızca gereken çözücü yüklenir. Cihazdaki dosyada da
+// inerken izlenen akışta da çalışır.
 const SC_AHEAD = 1.2;   // sn: en fazla bu kadar ileriyi sıraya koy
 const SC_DRIFT = 0.12;  // sn: ses videodan bu kadar saparsa yeniden hizala
+const SC_CHUNK = 0.2;   // sn: kısa çözülen parçalar bu uzunlukta birleştirilip çalınır
 let scLibs = null;      // kitaplıkların yüklenme sözü
 let scCtx = null;
 let scGain = null;
@@ -23,16 +25,65 @@ function scScript(src) {
     document.head.appendChild(el);
   });
 }
-function sesCozHazirla() {
+// Ses biçimi -> çözücü eklentisi (web/vendor/mediabunny/, hepsi FFmpeg tabanlı).
+const SC_EXT = {
+  ac3: ["mediabunny-ac3", "MediabunnyAc3", "registerAc3Decoder"],
+  eac3: ["mediabunny-ac3", "MediabunnyAc3", "registerAc3Decoder"],
+  dts: ["mediabunny-dts", "MediabunnyDts", "registerDtsDecoder"],
+  truehd: ["mediabunny-truehd", "MediabunnyTrueHd", "registerTrueHdDecoder"],
+};
+const scExtLoad = {};    // eklenti adı -> yüklenme sözü
+// app.js'in bulduğu ad ("E-AC3", "DTS", "TrueHD") -> mediabunny'nin adı
+function scCodecKey(name) { return String(name || "").toLowerCase().replace(/[^a-z0-9]/g, ""); }
+
+// Çekirdek kitaplığı, codec verilirse onun çözücüsünü de yükler.
+function sesCozHazirla(codec) {
   if (!scLibs) {
-    scLibs = (async () => {
-      await scScript("vendor/mediabunny/mediabunny.min.js");
-      await scScript("vendor/mediabunny/mediabunny-ac3.min.js");
-      MediabunnyAc3.registerAc3Decoder();
-    })();
+    scLibs = scScript("vendor/mediabunny/mediabunny.min.js");
     scLibs.catch(() => { scLibs = null; });
   }
-  return scLibs;
+  const ext = codec && SC_EXT[scCodecKey(codec)];
+  if (!ext) return scLibs;
+  const [file, global, fn] = ext;
+  if (!scExtLoad[file]) {
+    scExtLoad[file] = scLibs.then(() => scScript(`vendor/mediabunny/${file}.min.js`)).then(() => { window[global][fn](); });
+    scExtLoad[file].catch(() => { delete scExtLoad[file]; });
+  }
+  return scExtLoad[file];
+}
+
+// Kısa ses parçalarını tek bir tampona ekler.
+function scJoin(list, len) {
+  if (list.length === 1) return list[0].buffer;
+  const b0 = list[0].buffer;
+  const out = scCtx.createBuffer(b0.numberOfChannels, len, b0.sampleRate);
+  for (let c = 0; c < b0.numberOfChannels; c++) {
+    const d = out.getChannelData(c);
+    let at = 0;
+    for (const w of list) { d.set(w.buffer.getChannelData(c), at); at += w.buffer.length; }
+  }
+  return out;
+}
+
+// Web Audio 1, 2, 4 ve 6 kanalı hoparlöre göre karıştırır; 3, 5, 7, 8 kanalda
+// yalnızca ilk ikisini tutar ve orta kanaldaki konuşma kaybolur. Bunları
+// FFmpeg'in kanal sırasına göre 5.1'e katlayıp karıştırmayı ona bırakırız.
+function scFold(buf) {
+  const n = buf.numberOfChannels;
+  if (n <= 2 || n === 4 || n === 6 || n > 8) return buf;
+  const out = scCtx.createBuffer(6, buf.length, buf.sampleRate);
+  const ch = (i) => buf.getChannelData(i);
+  const put = (i, ...src) => {
+    const d = out.getChannelData(i);
+    const k = src.length > 1 ? Math.SQRT1_2 : 1;
+    for (const c of src) { const a = ch(c); for (let j = 0; j < a.length; j++) d[j] += a[j] * k; }
+  };
+  put(0, 0); put(1, 1); put(2, 2);                       // ön sol, ön sağ, orta
+  if (n === 5) { put(4, 3); put(5, 4); }                 // 5.0: arka sol / sağ
+  if (n >= 7) put(3, 3);                                 // bas (LFE)
+  if (n === 7) { put(4, 4, 5); put(5, 4, 6); }           // 6.1: arka orta iki yana
+  if (n === 8) { put(4, 4, 6); put(5, 5, 7); }           // 7.1: arka + yan
+  return out;
 }
 
 // Akış adresinden (uygulamanın swstream'i ya da /akis/v) bayt aralığı okur.
@@ -101,6 +152,13 @@ async function scRun(s) {
   s.rate = video.playbackRate || 1;
   if (scCtx.state !== "running") { try { await scCtx.resume(); } catch {} }
   let first = true;
+  let pend = [], pendLen = 0;
+  const flush = () => {
+    if (!pend.length) return;
+    const n = { buf: scFold(scJoin(pend, pendLen)), ts: pend[0].timestamp };
+    pend = []; pendLen = 0;
+    if (scPlace(s, n)) s.nodes.push(n);
+  };
   try {
     for await (const w of s.sink.buffers(Math.max(0, video.currentTime - 0.05))) {
       if (sc !== s || s.run !== run) return;
@@ -112,13 +170,19 @@ async function scRun(s) {
         s.playing = true;
         if (!s.heard) { s.heard = true; scDiag(`çalıyor ${s.codec} ${w.buffer.numberOfChannels}k ${w.buffer.sampleRate}Hz`); }
       }
-      const n = { buf: w.buffer, ts: w.timestamp };
-      if (scPlace(s, n)) s.nodes.push(n);
+      // TrueHD parçaları çok kısa (40 örnek): ardışık olanları birleştirip öyle çal.
+      const last = pend[pend.length - 1];
+      if (last && (last.buffer.numberOfChannels !== w.buffer.numberOfChannels || last.buffer.sampleRate !== w.buffer.sampleRate
+        || Math.abs(last.timestamp + last.duration - w.timestamp) > 0.002)) flush();
+      pend.push(w);
+      pendLen += w.buffer.length;
+      if (pendLen >= w.buffer.sampleRate * SC_CHUNK) flush();
       while (w.timestamp - scPos(s) > SC_AHEAD) {
         await new Promise((r) => setTimeout(r, 80));
         if (sc !== s || s.run !== run) return;
       }
     }
+    if (sc === s && s.run === run) flush();
   } catch (e) {
     if (sc === s && s.run === run) {
       scDiag("okuma hatası " + (e && e.message));
@@ -171,9 +235,13 @@ async function sesCoz(src) {
     const source = src.file ? new Mediabunny.BlobSource(src.file) : scUrlSource(src.url, src.size);
     s.input = new Mediabunny.Input({ source, formats: Mediabunny.ALL_FORMATS });
     const tracks = await s.input.getAudioTracks();
+    // Dosyadaki sıraya göre (ilk iz genelde varsayılan dil) çözebildiğimiz ilk iz.
     let track = null;
     for (const t of tracks) {
-      if ((t.codec === "ac3" || t.codec === "eac3") && await t.canDecode()) { track = t; break; }
+      if (!SC_EXT[t.codec]) continue;
+      try { await sesCozHazirla(t.codec); } catch (e) { scDiag("çözücü yüklenemedi " + t.codec); continue; }
+      if (sc !== s) break;
+      if (await t.canDecode()) { track = t; break; }
     }
     if (sc !== s) { try { s.input.dispose(); } catch {} return false; }
     if (!track) {
