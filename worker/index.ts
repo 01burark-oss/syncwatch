@@ -741,7 +741,8 @@ export class Room extends DurableObject<Env> {
       this.ctx.waitUntil(this.accounts().setWhere(uid, roomName).catch(() => {}));
     }
 
-    this.sendTo(server, { type: "welcome", id: me.id, storage: !!this.env.FILES, shared: this.shared, ai: !!this.env.AI, resumed: !!old });
+    this.sendTo(server, { type: "welcome", id: me.id, storage: !!this.env.FILES, shared: this.shared, ai: !!this.env.AI, resumed: !!old,
+      alone: !this.openSockets().some((w) => (w.deserializeAttachment() as Attachment | null)?.id !== me.id) && !Object.keys(this.ghosts).length });
     if (this.sub) this.sendTo(server, { type: "subtitle", ...this.sub, quiet: true });
     if (this.link) this.sendTo(server, { type: "link", ...this.link, quiet: true });
     if (this.torrent) this.sendTo(server, { type: "torrent", ...this.torrent, quiet: true });

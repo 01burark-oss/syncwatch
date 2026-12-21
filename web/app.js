@@ -432,6 +432,10 @@ function send(m) {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
 }
 
+let soloDrop = false;     // bağlantı koptuğunda odada başka kimse yoktu
+let roomAlone = false;    // bağlanınca sunucu söyler: odada başka kimse yok
+let firstState = false;   // bağlandıktan sonraki ilk oda durumu bekleniyor
+let offlineAt = 0;        // bağlantı yokken yapılan son eylemin anı (sunucu saati)
 let wasConnected = false;
 let connected = false;
 function setConn(ok) {
@@ -443,6 +447,7 @@ function setConn(ok) {
   if (!ok && wasConnected) toast("Bağlantı koptu, yeniden bağlanıyor…");
   if (ok && wasConnected === "lost") toast("Yeniden bağlandı");
   wasConnected = ok ? true : (wasConnected ? "lost" : false);
+  if (!ok && members.length) soloDrop = members.every((m) => m.id === myId);
   if (!ok) members = [];
   renderPeople();
 }
@@ -465,6 +470,20 @@ function onMessage(m) {
       break;
     }
     case "state":
+      // Bağlantı koptuğunda odada yalnızdık: sunucu filmi durdurdu ama burada
+      // izlemeye devam edildi. Ya da kopukken durdurduk / sardık, sunucu bilmiyor.
+      // İkisinde de odayı buraya al; yoksa film geri sarıp duruyor ya da
+      // durdurduğumuz film kendiliğinden başlıyordu.
+      if (firstState) {
+        const mine = (soloDrop && roomAlone) || offlineAt > m.serverTime;
+        firstState = soloDrop = false;
+        offlineAt = 0;
+        if (mine && fileLoaded && state) {
+          hold = null;
+          send({ type: state.playing ? "play" : "pause", position: expectedPosition() });
+          break;
+        }
+      }
       // Sunucu yeniden başladıysa oda boş açılır (konum 0, durmuş). Bizde
       // izlenen bir şey varsa sıfıra atlamak yerine kendi konumumuzu
       // sunucuya geri yükleriz.
@@ -545,6 +564,8 @@ function onMessage(m) {
       if (myId && myId !== m.id && typeof resetVoicePeers === "function") resetVoicePeers();
       if (myId && myId !== m.id && typeof resetCamPeers === "function") resetCamPeers();
       myId = m.id;
+      roomAlone = !!m.alone;
+      firstState = true;
       if (typeof camOn !== "undefined" && camOn) send({ type: "cam", on: true });
       storageAvailable = !!m.storage;
       if (typeof aiAvailable !== "undefined") aiAvailable = !!m.ai;
@@ -652,7 +673,7 @@ function doSeek(t) {
 // soloState: videonun yakalamış olduğu durum; yeni gelen duruma her zaman atlanır.
 let soloState = null;
 let soloLate = false;
-const soloWatch = () => connected && members.length > 0 && !members.some((m) => m.id !== myId && m.file);
+const soloWatch = () => (connected ? members.length > 0 : soloDrop) && !members.some((m) => m.id !== myId && m.file);
 function soloWait() {
   if (!fileLoaded || !state || !unlocked) return;
   const late = expectedPosition() - video.currentTime;
@@ -787,7 +808,7 @@ function localAction(type) {
   state = soloState = { playing, position, serverTime: at };
   soloLate = false;
   localActionUntil = Date.now() + LOCAL_GRACE_MS;
-  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  if (!ws || ws.readyState !== WebSocket.OPEN) { offlineAt = at; return; }
   ownPending++;
   send(bestRtt < 5000 ? { type, position, at: Math.round(at) } : { type, position });
 }
