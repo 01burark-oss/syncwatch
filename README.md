@@ -78,7 +78,7 @@ ICE/TURN: `GET /api/ice`. Dosya uçları: `POST /api/upload/start`, `PUT /api/up
 
 | İstemci → sunucu | Açıklama |
 |---|---|
-| `{type:"play"\|"pause"\|"seek", position}` | Oynatma eylemi |
+| `{type:"play"\|"pause"\|"seek", position, at?}` | Oynatma eylemi. `at`: eylemin anı (sunucu saatiyle, ms); sunucu son 1,5 sn içindeyse konumu o ana yazar |
 | `{type:"chat", text}` | Sohbet mesajı |
 | `{type:"file", file:{name,size,duration}}` | Seçilen dosya bilgisi |
 | `{type:"ping", t}` | Saat farkı ölçümü |

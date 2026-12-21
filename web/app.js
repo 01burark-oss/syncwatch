@@ -26,6 +26,7 @@ let unlocked = false;     // kullanıcı "Hazırım"a bastı mı / oynatma izinl
 let expectPaused = true;  // programın beklediği durum; farklıysa kullanıcı yaptı
 let ourSeek = false;
 let localActionUntil = 0;
+let ownPending = 0;       // sunucuya gönderilip yankısı henüz gelmemiş kendi eylemlerimiz
 let myFile = null;
 let myFileObj = null;     // seçilen File; karşı taraf indirmek isterse buradan gönderilir
 let myId = "";
@@ -371,6 +372,7 @@ function connect() {
     setConn(true);
     reconnectDelay = 1000;
     bestRtt = Infinity;
+    ownPending = 0;
     for (let i = 0; i < 5; i++) setTimeout(sendPing, i * 200);
     if (myFile) send({ type: "file", file: myFile });
   };
@@ -462,6 +464,15 @@ function onMessage(m) {
       // Bizim yüzümüzden beklenirken karşı taraf "devam et" dediyse eşik
       // bir sonraki gerçek takılmaya kadar aranmaz.
       if (hold && hold.id === myId && hold.buf && m.text === "play" && m.byId !== myId && typeof bufSkipNow === "function") bufSkipNow();
+      // Yankısı gelmemiş kendi eylemimiz varken gelen durum sunucuda ondan önce
+      // işlenmiştir ve bizimki üstüne yazacaktır: uygulanmaz. Arka arkaya ±10 /
+      // sürükleme ya da aynı anda iki kişi sarınca video ileri geri zıplıyordu.
+      if (Date.now() - localActionUntil > 3000) ownPending = 0; // kaybolan yankı sayacı kilitlemesin
+      if (ownPending > 0) {
+        const own = m.byId && m.byId === myId && /^(play|pause|seek)$/.test(m.text);
+        if (own) ownPending--;
+        if (ownPending > 0 || !own) break;
+      }
       state = { playing: !!m.playing, position: m.position || 0, serverTime: m.serverTime };
       hold = m.hold || null;
       if (m.by && (m.byId ? m.byId !== myId : m.by !== myName)) {
@@ -473,6 +484,7 @@ function onMessage(m) {
       stallReset();
       applyState(true);
       if (typeof renderRoomBar === "function") renderRoomBar();
+      renderReadyText();
       break;
     case "holdEta":
       if (hold && hold.id === m.id) {
@@ -505,6 +517,8 @@ function onMessage(m) {
       if (typeof renderRoomBar === "function") renderRoomBar();
       break;
     case "system":
+      // Kendi "odaya katıldı" satırın sohbeti kalabalıklaştırmasın.
+      if (m.text === `${myName} odaya katıldı`) break;
       addSystem(m.text);
       break;
     case "noroom":
@@ -573,6 +587,7 @@ function onMessage(m) {
       }
       renderPeople();
       checkFiles();
+      renderReadyText();
       if (typeof onVoicePresence === "function") onVoicePresence();
       if (typeof onCamPresence === "function") onCamPresence();
       if (typeof renderOffer === "function") renderOffer();
@@ -636,7 +651,12 @@ function applyState(force) {
     return;
   }
 
-  if (state.playing && video.paused) doPlay();
+  // Durmuşken başlıyorsak önce odanın konumuna otur: karşı taraf ağ gecikmesi
+  // kadar önde başlamış olur, hızla yetişmek birkaç saniye sürüyordu.
+  if (state.playing && video.paused) {
+    if (Math.abs(video.currentTime - target) > SOFT_SYNC) doSeek(target);
+    doPlay();
+  }
   if (!state.playing && !video.paused) doPause();
 
   const diff = video.currentTime - target;
@@ -720,12 +740,17 @@ function setSync(ok) {
 }
 
 // Kullanıcının kendi eylemi: sunucuya bildir ve yerel durumu hemen güncelle.
+// Eylemin anı (sunucu saatiyle) da gider: sunucu konumu o ana göre yazar, karşı
+// taraf ağ gecikmesi kadar geride kalmaz. Saat farkı henüz ölçülmediyse gönderilmez.
 function localAction(type) {
   const position = video.currentTime;
   const playing = type === "play" ? true : type === "pause" ? false : (state ? state.playing : false);
-  state = { playing, position, serverTime: serverNow() };
+  const at = serverNow();
+  state = { playing, position, serverTime: at };
   localActionUntil = Date.now() + LOCAL_GRACE_MS;
-  send({ type, position });
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  ownPending++;
+  send(bestRtt < 5000 ? { type, position, at: Math.round(at) } : { type, position });
 }
 
 video.addEventListener("play", () => {
@@ -736,11 +761,30 @@ video.addEventListener("pause", () => {
   if (!fileLoaded) return;
   if (!expectPaused) { expectPaused = true; localAction("pause"); }
 });
-video.addEventListener("seeked", () => {
-  if (!fileLoaded) return;
+// Kullanıcının sarması "seeking" anında gönderilir (seeked'i beklemek büyük
+// dosyada / akışta karşı tarafa yarım saniyeye varan gecikme ekliyordu).
+// YouTube'da konum seekTo'dan sonra okunabildiği için orada seeked beklenir.
+const ytShim = () => typeof linkMode !== "undefined" && linkMode === "youtube";
+video.addEventListener("seeking", () => {
+  if (!fileLoaded || ytShim()) return;
   if (ourSeek) { ourSeek = false; return; }
   localAction("seek");
 });
+video.addEventListener("seeked", () => {
+  if (!fileLoaded || !ytShim()) return;
+  if (ourSeek) { ourSeek = false; return; }
+  localAction("seek");
+});
+
+// "Hazırım" altındaki yazı odanın durumuna göre: film oynuyorsa dokununca katılırsın.
+function renderReadyText() {
+  const el = $("readyText");
+  if (!el || $("readyOverlay").hidden) return;
+  const others = members.some((m) => m.id !== myId);
+  el.textContent = state && state.playing && others ? "Film oynuyor · dokununca sen de katılırsın"
+    : others ? "Herkes hazır olunca biri oynatsın." : "Karşı taraf gelince birlikte devam edersiniz.";
+}
+new MutationObserver(renderReadyText).observe($("readyOverlay"), { attributes: true, attributeFilter: ["hidden"] });
 
 $("readyBtn").addEventListener("click", () => {
   unlocked = true;
@@ -1476,6 +1520,10 @@ $("messages").addEventListener("scroll", () => {
   chatPos = box.scrollTop;
 }, { passive: true });
 if ("ResizeObserver" in window) new ResizeObserver(restoreChatScroll).observe($("messages"));
+// Telefonda klavye açılınca son mesajlar klavyenin arkasında kalmasın.
+if (window.visualViewport) visualViewport.addEventListener("resize", () => {
+  if (document.activeElement === $("chatInput")) requestAnimationFrame(restoreChatScroll);
+});
 
 function appendMsg(el) {
   $("chatEmpty").hidden = true;
@@ -1569,10 +1617,16 @@ function popBubble(from, text) {
   const body = document.createElement("span");
   body.textContent = text.length > 140 ? text.slice(0, 140) + "…" : text;
   el.append(who, body);
+  el.dataset.from = from;
+  const prev = layer.lastElementChild;
+  if (prev && prev.dataset.from === from && !prev.classList.contains("out")) el.classList.add("cont");
   el.addEventListener("click", (e) => { e.stopPropagation(); layer.replaceChildren(); setDock(true); });
   layer.appendChild(el);
   while (layer.children.length > 3) layer.firstElementChild.remove();
+  if (layer.firstElementChild) layer.firstElementChild.classList.remove("cont");
   setTimeout(() => {
+    // Giden balonun adı, arkasındakinde yeniden görünsün.
+    if (el.nextElementSibling) el.nextElementSibling.classList.remove("cont");
     el.classList.add("out");
     setTimeout(() => el.remove(), 700);
   }, Math.min(3500, 2200 + text.length * 15)); // 2-3 saniye görünüp uçarak kaybolur
