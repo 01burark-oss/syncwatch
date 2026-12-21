@@ -38,7 +38,11 @@ export type ProfItem = TmRef & { title: string; liked?: number; seen?: number; t
 // up: bölüm bitti, sıradaki bölüm henüz başlamadı (pos 0).
 // src: en son hangi kaynaktan izlendiği ("Devam et" düğmesi aynı kaynağı açar).
 export type ContSrc = { k: "torrent"; url: string; file?: string } | { k: "link"; url: string } | { k: "file"; name: string; size: number };
-export type ContItem = TmRef & { title: string; season?: number; episode?: number; epName?: string; pos: number; dur: number; up?: boolean; src?: ContSrc; t: number };
+// air: sıradaki bölüm henüz yayınlanmadı, yayın günü (YYYY-AA-GG, TMDB).
+export type ContItem = TmRef & { title: string; season?: number; episode?: number; epName?: string; pos: number; dur: number; up?: boolean; air?: string; src?: ContSrc; t: number };
+// Takip edilen dizi. off: kullanıcı takibi bıraktı (bölüm izleyince yeniden eklenmesin).
+export type FolItem = { id: number; title: string; poster: string; off?: boolean; t: number };
+const MAX_FOL = 100;
 
 function cleanSrc(v: any): ContSrc | undefined {
   const str = (x: unknown, max: number) => (typeof x === "string" && x.trim() && x.length <= max ? x.trim() : "");
@@ -172,7 +176,71 @@ export class Profiles {
     if (entry) items.unshift({ ...ref, title, ...entry, t: Date.now() });
     items = items.slice(0, MAX_CONT);
     await this.st.put("cont:" + id, items);
+    // Bölümü izlenen dizi kendiliğinden takibe girer (yeni bölüm bildirimi için).
+    if (entry && ref.type === "tv" && !entry.up) await this.folAuto(id, ref, title);
     return items;
+  }
+
+  // ---------- Takip edilen diziler ("fol:<kimlik>") ----------
+  async folGet(id: string): Promise<FolItem[]> {
+    return (await this.st.get<FolItem[]>("fol:" + id)) ?? [];
+  }
+  private async folAuto(id: string, ref: TmRef, title: string) {
+    const items = await this.folGet(id);
+    if (items.some((x) => x.id === ref.id)) return;
+    items.unshift({ id: ref.id, title, poster: ref.poster, t: Date.now() });
+    await this.st.put("fol:" + id, items.slice(0, MAX_FOL));
+  }
+  async folSet(id: string, raw: any, on: boolean): Promise<FolItem[] | null> {
+    const ref = cleanTm(raw);
+    const title = typeof raw?.title === "string" ? raw.title.trim().slice(0, 120) : "";
+    if (!ref || ref.type !== "tv" || !title) return null;
+    let items = (await this.folGet(id)).filter((x) => x.id !== ref.id);
+    const it: FolItem = { id: ref.id, title, poster: ref.poster, t: Date.now() };
+    if (!on) it.off = true;
+    items.unshift(it);
+    items = items.slice(0, MAX_FOL);
+    await this.st.put("fol:" + id, items);
+    return items;
+  }
+  // Saatlik görev için: takip edilen her dizi, takip edenler ve en son bildirilen bölüm.
+  async followShows() {
+    const shows = new Map<number, { id: number; title: string; poster: string; users: string[]; note: string; checked: number }>();
+    const all = await this.st.list<FolItem[]>({ prefix: "fol:" });
+    for (const [k, items] of all) {
+      const user = k.slice(4);
+      for (const x of items || []) {
+        if (x.off) continue;
+        let s = shows.get(x.id);
+        if (!s) { s = { id: x.id, title: x.title, poster: x.poster, users: [], note: "", checked: 0 }; shows.set(x.id, s); }
+        s.users.push(user);
+      }
+    }
+    for (const s of shows.values()) {
+      const a = await this.st.get<{ note?: string; checked?: number }>("airn:" + s.id);
+      s.note = a?.note || "";
+      s.checked = a?.checked || 0;
+    }
+    return [...shows.values()];
+  }
+  async airMark(show: number, note?: string) {
+    const a = (await this.st.get<{ note?: string; checked?: number }>("airn:" + show)) ?? {};
+    a.checked = Date.now();
+    if (note) a.note = note;
+    await this.st.put("airn:" + show, a);
+  }
+  // Yeni bölüm çıktı: "İzlemeye devam et"te bekleyen kayıt yoksa o bölüm eklenir,
+  // aynı bölümü bekleyen kayıt varsa yayın günü kalkar.
+  async contAired(id: string, show: { id: number; title: string; poster: string }, s: number, e: number, name: string) {
+    const all = await this.contGet(id);
+    const old = all.find((x) => x.type === "tv" && x.id === show.id);
+    if (old) {
+      if (!old.up) return; // yarım bir bölüm var, ona dokunma
+      if (old.air && old.season === s && old.episode === e) { delete old.air; await this.st.put("cont:" + id, all); }
+      return;
+    }
+    const ref = { id: show.id, type: "tv", year: null, poster: show.poster, rating: 0, title: show.title };
+    await this.contPut(id, ref, { season: s, episode: e, epName: name, pos: 0, dur: 0, up: true });
   }
 
   async isFriend(id: string, other: string): Promise<boolean> {
@@ -588,19 +656,23 @@ async function seasonEpisodes(env: TmEnv, id: number, season: number) {
 }
 
 // Bir bölümden sonra gelen bölüm: aynı sezonda sıradaki, yoksa sonraki sezonun ilki.
-// Henüz yayınlanmamış bölümler sayılmaz. Yoksa (dizi bitti) null.
-async function nextEpisode(env: TmEnv, id: number, season: number, episode: number): Promise<{ season: number; episode: number; name: string } | null> {
+// Henüz yayınlanmamışsa yayın günüyle (air) döner. Yoksa (dizi bitti ya da yeni bölüm
+// duyurulmadı) null.
+async function nextEpisode(env: TmEnv, id: number, season: number, episode: number): Promise<{ season: number; episode: number; name: string; air?: string } | null> {
   const today = new Date().toISOString().slice(0, 10);
-  const aired = (e: { date: string }) => !e.date || e.date <= today;
+  const pick = (s: number, e: { n: number; name: string; date: string }) =>
+    !e.date || e.date <= today ? { season: s, episode: e.n, name: e.name } : { season: s, episode: e.n, name: e.name, air: e.date };
   const cur = await seasonEpisodes(env, id, season).catch((err) => { if (err instanceof NoKey) throw err; return null; });
-  const a = cur?.episodes.filter((e: any) => e.n > episode && aired(e)).sort((x: any, y: any) => x.n - y.n)[0];
-  if (a) return { season, episode: a.n, name: a.name };
+  const a = cur?.episodes.filter((e: any) => e.n > episode).sort((x: any, y: any) => x.n - y.n)[0];
+  if (a) return pick(season, a);
   // Bölüm listesi alınamadıysa sıradaki numara varsayılır.
   if (!cur) return { season, episode: episode + 1, name: "" };
   if (!cur.episodes.some((e: any) => e.n === episode)) return null;
   const nx = await seasonEpisodes(env, id, season + 1).catch(() => null);
-  const b = nx?.episodes.filter(aired).sort((x: any, y: any) => x.n - y.n)[0];
-  return b ? { season: season + 1, episode: b.n, name: b.name } : null;
+  const b = nx?.episodes.sort((x: any, y: any) => x.n - y.n)[0];
+  // Tarihi bile belli olmayan gelecek sezon sayılmaz.
+  if (!b || (!b.date && !nx!.episodes.some((e: any) => e.date && e.date <= today))) return null;
+  return pick(season + 1, b);
 }
 
 async function continueApi(req: Request, env: TmEnv, acc: ProfileStore, me: string): Promise<Response> {
@@ -620,7 +692,7 @@ async function continueApi(req: Request, env: TmEnv, acc: ProfileStore, me: stri
     // Film bitti: listeden çıkar. Dizi bölümü bitti: sıradaki bölüm bekler.
     let next: Awaited<ReturnType<typeof nextEpisode>> = null;
     if (season != null && episode != null) next = await nextEpisode(env, ref.id, season, episode);
-    const items = await acc.contPut(me, b.item, next ? { season: next.season, episode: next.episode, epName: next.name, pos: 0, dur: 0, up: true } : null);
+    const items = await acc.contPut(me, b.item, next ? { season: next.season, episode: next.episode, epName: next.name, pos: 0, dur: 0, up: true, ...(next.air ? { air: next.air } : {}) } : null);
     return json({ ok: true, next, items: items ?? [] });
   }
   const entry: Omit<ContItem, keyof TmRef | "title" | "t"> = { pos: Math.floor(pos), dur: Math.floor(dur) };

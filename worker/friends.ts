@@ -21,7 +21,7 @@ type Rel = { friends: string[]; inc: string[]; out: string[] };
 type Invite = { from: string; room: string; t: number };
 type FcmTok = { token: string; t: number };
 type Where = { room: string; t: number };
-type Note = { title: string; body: string; url: string; tag: string; kind: string };
+export type Note = { title: string; body: string; url: string; tag: string; kind: string };
 export type Result = { ok: true; [k: string]: unknown } | { ok: false; error: string; status: number };
 
 const idOf = (name: string) => name.toLocaleLowerCase("tr");
@@ -176,6 +176,11 @@ export class Social {
       title: myName, body: text.length > 140 ? text.slice(0, 139) + "…" : text,
       url: "/?oda=" + encodeURIComponent(room), tag: "sohbet-" + fromId, kind: "chat",
     }, origin);
+  }
+
+  // Takip edilen dizinin yeni bölümü çıktı (bkz. tvmaze.ts).
+  async episodeNotify(ids: string[], note: Note, origin: string): Promise<number> {
+    return this.notify(ids, note, origin);
   }
 
   // ---------- Bildirim abonelikleri ----------

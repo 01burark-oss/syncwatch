@@ -16,6 +16,7 @@ import { subsApi } from "./subfind";
 import { aiRecs } from "./ai";
 import { introApi } from "./intro";
 import { catalogApi, cleanTm, type ProfileStore, type TmRef } from "./tmdb";
+import { episodeCron, tvApi, type AiredStore, type FollowStore } from "./tvmaze";
 import { DurableObject } from "cloudflare:workers";
 import { Accounts, AuthUser, cleanPairCode, cleanRecoveryCode, cleanUsername, readToken, sessionCookie, sha256 } from "./auth";
 export { Accounts };
@@ -44,6 +45,10 @@ export interface Env {
   OMDB_BASE?: string;
   // Torrentio adresi; varsayılanı dış servis, yalnızca yerel testte değiştirilir.
   TORRENTIO_BASE?: string;
+  // Dizi bölüm tarihleri (TVmaze, anahtarsız). Yalnızca yerel testte sahte sunucuya yönlendirilir.
+  TVMAZE_BASE?: string;
+  // Zamanlanmış görevin bildirimlerde kullandığı site adresi (varsayılan workers.dev adresi).
+  SITE_URL?: string;
 }
 
 const MAX_NAME = 32;
@@ -72,6 +77,11 @@ const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
 
 export default {
+  // Saatlik: takip edilen dizilerde yeni bölüm çıktı mı? (wrangler.jsonc "triggers")
+  async scheduled(_c: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(episodeCron(env, accounts(env) as unknown as AiredStore).catch((err) => console.error("bolum", err)));
+  },
+
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
 
@@ -144,6 +154,10 @@ export default {
 
     if (url.pathname === "/api/ai/recs" && req.method === "POST") {
       return aiRecs(req, env, accounts(env) as unknown as ProfileStore, who!.user);
+    }
+
+    if (url.pathname.startsWith("/api/tv/") || url.pathname === "/api/follow") {
+      return tvApi(req, url, env, accounts(env) as unknown as FollowStore, who!.user);
     }
 
     if (url.pathname.startsWith("/api/tmdb/") || url.pathname === "/api/profile" || url.pathname === "/api/continue") {

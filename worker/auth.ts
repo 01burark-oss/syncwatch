@@ -107,6 +107,21 @@ export class Accounts extends DurableObject {
   profileSet(id: string, item: unknown, liked?: boolean, seen?: boolean) { return this.prof.set(id, item, liked, seen); }
   contGet(id: string) { return this.prof.contGet(id); }
   contPut(id: string, item: unknown, entry: Parameters<Profiles["contPut"]>[2]) { return this.prof.contPut(id, item, entry); }
+  // Takip edilen diziler ve yeni bölüm bildirimi (bkz. tvmaze.ts).
+  folGet(id: string) { return this.prof.folGet(id); }
+  folSet(id: string, item: unknown, on: boolean) { return this.prof.folSet(id, item, on); }
+  followShows() { return this.prof.followShows(); }
+  showChecked(show: number) { return this.prof.airMark(show); }
+  async episodeAired(show: { id: number; title: string; poster: string }, ep: { s: number; e: number; name: string; at: number }, users: string[], origin: string) {
+    // Önce işaretle: bildirim yarıda kalsa bile aynı bölüm iki kez bildirilmesin.
+    await this.prof.airMark(show.id, `${ep.s}x${ep.e}@${ep.at}`);
+    for (const u of users) await this.prof.contAired(u, show, ep.s, ep.e, ep.name);
+    await this.soc.episodeNotify(users, {
+      title: `${show.title}: yeni bölüm çıktı`,
+      body: `${ep.s}. sezon ${ep.e}. bölüm` + (ep.name ? ` · ${ep.name}` : ""),
+      url: `/?dizi=${show.id}`, tag: "bolum-" + show.id, kind: "episode",
+    }, origin);
+  }
   // Arkadaşsa görünen adını döndürür.
   async profileFriend(id: string, other: string) { return (await this.prof.isFriend(id, other)) ? this.prof.nameOf(other) : null; }
 
