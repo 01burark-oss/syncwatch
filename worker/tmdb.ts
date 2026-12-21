@@ -2,6 +2,7 @@
 //  /api/tmdb/search?q=<ad>            -> film/dizi araması
 //  /api/tmdb/info?type=movie|tv&id=   -> ayrıntı + Türkiye'de hangi platformlarda izlenir
 //  /api/tmdb/match?name=<dosya adı>   -> dosya adından filmi bul
+//  /api/tmdb/art?type=movie|tv&id=    -> açılış ekranı için arka plan ve başlık logosu
 //  /api/tmdb/home[?type=movie|tv|doc|anim|anime] -> ana sayfa sıraları
 //  /api/tmdb/genres                  -> film ve dizi kategorileri (sabit liste)
 //  /api/tmdb/discover?type=&genre=&sort=pop|top|new&page=[&lang=ja] -> bir kategorideki yapımlar
@@ -629,6 +630,30 @@ async function continueApi(req: Request, env: TmEnv, acc: ProfileStore, me: stri
   return items ? json({ ok: true, items }) : json({ error: "Film bilgisi eksik" }, 400);
 }
 
+// ---------- Açılış ekranı görselleri ----------
+// Film açılırken arkada filmin geniş görseli, ortada kendi yazı biçimindeki
+// başlığı (şeffaf logo) durur. Logo önce Türkçe, sonra İngilizce, sonra dilsiz
+// seçilir; arka planda üstünde yazı olmayan (dilsiz) görseller öne geçer.
+async function art(env: TmEnv, type: TmType, id: number) {
+  const d = await tm(env, `/${type}/${id}/images`, { include_image_language: "tr,en,null" }, 24 * 3600);
+  const best = (list: any[], langs: (string | null)[]) => {
+    for (const l of langs) {
+      const pick = (Array.isArray(list) ? list : [])
+        .filter((x) => (x?.iso_639_1 ?? null) === l && posterOk(x?.file_path))
+        .sort((a, b) => (Number(b.vote_average) || 0) - (Number(a.vote_average) || 0) || (Number(b.width) || 0) - (Number(a.width) || 0))[0];
+      if (pick) return { path: posterOk(pick.file_path), ratio: Number(pick.aspect_ratio) || 0 };
+    }
+    return null;
+  };
+  const logo = best(d?.logos, ["tr", "en", null]);
+  const back = best(d?.backdrops, [null, "en", "tr"]);
+  return {
+    backdrop: back ? back.path : "",
+    logo: logo ? logo.path : "",
+    logoRatio: logo ? Math.round(logo.ratio * 100) / 100 : 0,
+  };
+}
+
 // Telefon kaydı, ekran kaydı gibi adlar film sanılmasın.
 const NOT_A_FILM = /^(img|vid|video|pxl|mov|mvi|dsc|dscn|gopr|screen\w*|ekran\w*|whatsapp|kay[ıi]t|record\w*|untitled|adsiz|yeni|new)\b[\s_-]*[\d(]/i;
 
@@ -959,6 +984,12 @@ export async function catalogApi(req: Request, url: URL, env: TmEnv, acc: Profil
       const name = (q.get("name") || "").trim().slice(0, 300);
       const m = name ? await match(env, name) : null;
       return json(m || { item: null }, 200, "private, max-age=600");
+    }
+    if (p === "/api/tmdb/art") {
+      const type = q.get("type");
+      const id = Number(q.get("id"));
+      if ((type !== "movie" && type !== "tv") || !Number.isInteger(id) || id <= 0 || id > 1e9) return json({ error: "Film bulunamadı" }, 400);
+      return json(await art(env, type, id), 200, "private, max-age=86400");
     }
     if (p === "/api/tmdb/home") {
       const t = q.get("type") as Kind;
