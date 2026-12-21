@@ -4,12 +4,14 @@
 //         kataloğundaki altyazılar listelenir (Stremio'nun herkese açık
 //         OpenSubtitles eklentisi; hesap ya da anahtar gerekmez) ve
 //         turkcealtyazi.org arşivindekiler (bkz. subta.ts) birlikte listelenir.
-//         Anahtarı eklenmişse SubDL ve SubSource da sorulur (bkz. subextra.ts).
+//         AltyazıDB'nin Türkçe arşivi (bkz. subadb.ts) de sorulur. Anahtarı
+//         eklenmişse SubDL ve SubSource da sorulur (bkz. subextra.ts).
 //  /api/subs/get?u=<altyazı adresi>
 //      -> seçilen altyazı dosyası getirilir (yalnızca izinli sunuculardan).
 // Altyazıyı odaya paylaşma işi tarayıcıda, mevcut altyazı akışıyla yapılır.
 
 import { taSearch, taUrl, taDownload, parseTaUrl, type TaSub } from "./subta";
+import { adbSearch, isAdbUrl, type AdbSub } from "./subadb";
 import { subdlSearch, subsourceSearch, isExtraUrl, extraDownload, type ExtraKeys, type ExtraSub } from "./subextra";
 
 const CINEMETA = "https://v3-cinemeta.strem.io";
@@ -124,7 +126,7 @@ async function search(url: URL, keys: ExtraKeys): Promise<Response> {
   const base = `${SUBS}/subtitles/${meta.type}/${encodeURIComponent(id)}`;
   // Kaynaklar aynı anda sorulur; biri yanıt vermezse diğerleriyle devam edilir.
   const sSeason = meta.type === "series" ? g.season ?? 1 : null, sEpisode = meta.type === "series" ? g.episode ?? 1 : null;
-  const [os, ta, sdl, ss] = await Promise.allSettled([
+  const [os, ta, sdl, ss, adb] = await Promise.allSettled([
     (async (): Promise<any[]> => {
       // Dosya özetiyle sorgu sonuç vermezse (ya da hata verirse) özetsiz dene.
       const data = extra ? await getJson(`${base}${extra}.json`).catch(() => null) : null;
@@ -133,12 +135,14 @@ async function search(url: URL, keys: ExtraKeys): Promise<Response> {
     taSearch(meta.id, lang, sSeason, sEpisode),
     keys.subdl ? subdlSearch(keys.subdl, meta.id, lang, sSeason, sEpisode) : Promise.resolve([] as ExtraSub[]),
     keys.subsource ? subsourceSearch(keys.subsource, meta.id, lang, sSeason, sEpisode) : Promise.resolve([] as ExtraSub[]),
+    adbSearch(meta.id, lang, sSeason, sEpisode),
   ]);
   if (os.status === "rejected") console.error("opensubtitles", os.reason);
   if (ta.status === "rejected") console.error("turkcealtyazi", ta.reason);
   if (sdl.status === "rejected") console.error("subdl", sdl.reason);
   if (ss.status === "rejected") console.error("subsource", ss.reason);
-  if ([os, ta, sdl, ss].every((r) => r.status === "rejected")) return json({ error: "Altyazı servisine ulaşılamadı" }, 502);
+  if (adb.status === "rejected") console.error("altyazidb", adb.reason);
+  if ([os, ta, sdl, ss, adb].every((r) => r.status === "rejected")) return json({ error: "Altyazı servisine ulaşılamadı" }, 502);
   const subs: any[] = os.status === "fulfilled" ? os.value : [];
   const taSubs: TaSub[] = ta.status === "fulfilled" ? ta.value : [];
 
@@ -190,6 +194,35 @@ async function search(url: URL, keys: ExtraKeys): Promise<Response> {
     });
   }
 
+  // AltyazıDB: etiket "Hornplayer • 1080p • 23.976" ya da sürüm adı gibi gelir.
+  const adbSubs: AdbSub[] = adb.status === "fulfilled" ? adb.value : [];
+  for (const x of adbSubs) {
+    const parts = x.label.split(/\s*[•|\/]\s*/).map((a) => a.trim()).filter((a) => a && !/^(paket|genel|s\d+e\d+|\d+(\.\d+)?)$/i.test(a));
+    const rel = norm(x.label);
+    // Sıralama eklentinin kendi sırası (yeni/uygun önce), üstüne dosyayla tutan sürüm.
+    let score = 10 + Math.max(0, 8 - x.rank * 0.5);
+    let best = 0, hit = "";
+    parts.forEach((p) => {
+      const a = norm(p);
+      if (!a || !fileWords.includes(` ${a} `)) return;
+      const pts = SOURCE_WORD.test(a) ? 25 : 50;
+      if (pts > best) { best = pts; hit = p; }
+    });
+    if (rel && nameNorm && (rel === nameNorm || nameNorm.includes(rel) || rel.includes(nameNorm))) best = Math.max(best, 75);
+    else if (!best && rel && nameNorm) best = overlap(rel, nameNorm) * 30;
+    score += best;
+    if (!camFile && CAM.test(rel)) score -= 40;
+    const ep = meta.type === "series" ? ` S${String(sSeason).padStart(2, "0")}E${String(sEpisode).padStart(2, "0")}` : "";
+    rows.push({
+      url: x.url,
+      release: x.label || "Altyazı",
+      hashMatch: false,
+      note: "AltyazıDB",
+      name: `${meta.name}${ep} ${hit}`.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120) + ".srt",
+      score,
+    });
+  }
+
   // SubDL ve SubSource: sürüm adı dosya adıyla ne kadar örtüşüyor.
   const extraSubs: ExtraSub[] = [
     ...(sdl.status === "fulfilled" ? sdl.value : []),
@@ -233,6 +266,7 @@ async function search(url: URL, keys: ExtraKeys): Promise<Response> {
     // Hangi kaynak yanıt verdi (sorun ayıklamak için).
     sources: {
       opensubtitles: os.status === "fulfilled", turkcealtyazi: ta.status === "fulfilled",
+      altyazidb: lang === "tur" ? adb.status === "fulfilled" : null,
       subdl: keys.subdl ? sdl.status === "fulfilled" : null, subsource: keys.subsource ? ss.status === "fulfilled" : null,
     },
   });
@@ -270,7 +304,7 @@ async function getFile(url: URL, keys: ExtraKeys): Promise<Response> {
       return json({ error: /^(Bu altyazı|Arşivde|Pakette|Altyazı dosyası)/.test(msg) ? msg : "Altyazı indirilemedi" }, 502);
     }
   }
-  if (!okSubUrl(u)) return json({ error: "Geçersiz altyazı adresi" }, 400);
+  if (!okSubUrl(u) && !isAdbUrl(u)) return json({ error: "Geçersiz altyazı adresi" }, 400);
   let res: Response;
   try {
     res = await fetch(u, { headers: { "user-agent": UA }, redirect: "follow" });

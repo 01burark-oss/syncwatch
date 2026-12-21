@@ -27,7 +27,7 @@ Proje sahibi Türkçe yazar. Arayüz metinleri, kod yorumları, commit ve PR ba�
 - `friends.ts`: arkadaşlık, oda daveti, kim hangi odada. Veri `Accounts` içinde durur.
 - `push.ts`: Web Push (saf WebCrypto, VAPID). `fcm.ts`: Android uygulamasına Firebase üzerinden bildirim.
 - `tmdb.ts`: film kataloğu, profil listeleri, öneriler. `ai.ts`: "Ne izlesek?" (Workers AI, sonuçlar TMDB ile doğrulanır).
-- `subfind.ts`, `subta.ts`, `subextra.ts`: "Altyazı bul" (OpenSubtitles eklentisi, turkcealtyazi.org; anahtar eklenmişse SubDL ve SubSource).
+- `subfind.ts`, `subta.ts`, `subadb.ts`, `subextra.ts`: "Altyazı bul" (OpenSubtitles eklentisi, turkcealtyazi.org, AltyazıDB Stremio eklentisi; anahtar eklenmişse SubDL ve SubSource).
 
 ### web/
 
