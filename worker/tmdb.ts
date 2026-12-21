@@ -2,7 +2,9 @@
 //  /api/tmdb/search?q=<ad>            -> film/dizi araması
 //  /api/tmdb/info?type=movie|tv&id=   -> ayrıntı + Türkiye'de hangi platformlarda izlenir
 //  /api/tmdb/match?name=<dosya adı>   -> dosya adından filmi bul
-//  /api/tmdb/home                    -> ana sayfa sıraları (çok izlenenler, vizyondakiler...)
+//  /api/tmdb/home[?type=movie|tv|doc|anim|anime] -> ana sayfa sıraları
+//  /api/tmdb/genres                  -> film ve dizi kategorileri (sabit liste)
+//  /api/tmdb/discover?type=&genre=&sort=pop|top|new&page=[&lang=ja] -> bir kategorideki yapımlar
 //  /api/tmdb/recs[?with=ad1,ad2]      -> beğenilenlere göre öneriler (odadakilerle ortak)
 //  /api/tmdb/torrents?type=&id=[&s=&e=] -> Torrentio'dan torrent seçenekleri
 //  /api/tmdb/season?id=&s=              -> dizinin bir sezonundaki bölümler
@@ -721,24 +723,125 @@ async function recs(env: TmEnv, profiles: ProfItem[][]) {
   return { basis: "likes", items };
 }
 
+// ---------- Kategoriler ----------
+// TMDB tür numaraları sabittir; adları ve sırası burada (en çok aranan başta).
+type Genre = { id: number; name: string };
+const GENRES: Record<TmType, Genre[]> = {
+  movie: [
+    { id: 10749, name: "Romantik" }, { id: 35, name: "Komedi" }, { id: 28, name: "Aksiyon" },
+    { id: 18, name: "Dram" }, { id: 53, name: "Gerilim" }, { id: 27, name: "Korku" },
+    { id: 878, name: "Bilim Kurgu" }, { id: 14, name: "Fantastik" }, { id: 16, name: "Animasyon" },
+    { id: 12, name: "Macera" }, { id: 80, name: "Suç" }, { id: 9648, name: "Gizem" },
+    { id: 10751, name: "Aile" }, { id: 36, name: "Tarih" }, { id: 10752, name: "Savaş" },
+    { id: 10402, name: "Müzik" }, { id: 99, name: "Belgesel" }, { id: 37, name: "Vahşi Batı" },
+  ],
+  tv: [
+    { id: 35, name: "Komedi" }, { id: 18, name: "Dram" }, { id: 80, name: "Suç" },
+    { id: 10759, name: "Aksiyon ve Macera" }, { id: 10765, name: "Bilim Kurgu ve Fantastik" },
+    { id: 9648, name: "Gizem" }, { id: 16, name: "Animasyon" }, { id: 10751, name: "Aile" },
+    { id: 99, name: "Belgesel" }, { id: 10764, name: "Gerçeklik" }, { id: 10768, name: "Savaş ve Politika" },
+    { id: 10762, name: "Çocuk" }, { id: 37, name: "Vahşi Batı" },
+  ],
+};
+const DISCOVER_PAGES = 20;
+type Sort = "pop" | "top" | "new";
+// Kategori sorgusu. lang: "ja" yalnızca Japon yapımları (anime).
+type Disc = { type: TmType; genre: number; lang?: "ja"; sort?: Sort };
+function discoverParams(d: Disc): Record<string, string | number> {
+  const date = d.type === "movie" ? "primary_release_date" : "first_air_date";
+  const params: Record<string, string | number> = {
+    language: LANG, with_genres: d.genre, include_adult: "false", include_video: "false",
+  };
+  if (d.lang) params.with_original_language = d.lang;
+  const few = d.lang || d.genre === 99; // anime ve belgeselde oy sayısı az olur
+  if (d.sort === "top") {
+    params.sort_by = "vote_average.desc";
+    params["vote_count.gte"] = few ? 60 : d.type === "movie" ? 400 : 150;
+  } else if (d.sort === "new") {
+    params.sort_by = date + ".desc";
+    params[date + ".lte"] = new Date().toISOString().slice(0, 10);
+    params["vote_count.gte"] = few ? 5 : d.type === "movie" ? 25 : 10;
+  } else {
+    params.sort_by = "popularity.desc";
+    params["vote_count.gte"] = few ? 5 : 20;
+  }
+  return params;
+}
+function itemsOf(d: any, type?: TmType): TmItem[] {
+  const items: TmItem[] = [];
+  for (const x of d?.results || []) {
+    const it = norm(x, type);
+    if (it && it.poster) { delete it.overview; items.push(it); }
+  }
+  return items;
+}
+async function discover(env: TmEnv, d: Disc, page: number) {
+  const r = await tm(env, "/discover/" + d.type, { ...discoverParams(d), page }, 6 * 3600);
+  const last = Math.min(Number(r?.total_pages) || 1, DISCOVER_PAGES);
+  return { items: itemsOf(r, d.type), page, more: page < last };
+}
+
 // ---------- Ana sayfa sıraları ----------
-const HOME_ROWS: { title: string; path: string; type?: TmType; params?: Record<string, string> }[] = [
-  { title: "Bu hafta çok izlenenler", path: "/trending/all/week" },
-  { title: "Vizyondakiler", path: "/movie/now_playing", type: "movie", params: { region: REGION } },
-  { title: "Öne çıkan diziler", path: "/trending/tv/week", type: "tv" },
-  { title: "En sevilen filmler", path: "/movie/top_rated", type: "movie" },
-  { title: "Yakında", path: "/movie/upcoming", type: "movie", params: { region: REGION } },
-];
-async function homeRows(env: TmEnv) {
-  const lists = await Promise.all(HOME_ROWS.map((r) =>
-    tm(env, r.path, { language: LANG, ...(r.params || {}) }, 6 * 3600).catch((e) => { if (e instanceof NoKey) throw e; return null; })));
-  return HOME_ROWS.map((r, i) => {
-    const items: TmItem[] = [];
-    for (const x of lists[i]?.results || []) {
-      const it = norm(x, r.type);
-      if (it && it.poster) { delete it.overview; items.push(it); }
-    }
-    return { title: r.title, items };
+// Ana sayfanın üstünde Tümü / Filmler / Diziler / Belgeseller / Animasyon / Anime seçimi var;
+// her biri kendi sıralarını alır. Kategori sırasında "Tümünü gör" o kategorinin sayfasını açar.
+type Kind = "all" | TmType | "doc" | "anim" | "anime";
+const KINDS: Kind[] = ["all", "movie", "tv", "doc", "anim", "anime"];
+type HomeRow = { title: string; path?: string; type?: TmType; params?: Record<string, string | number>; disc?: Disc };
+const HOME_ROWS: Record<Kind, HomeRow[]> = {
+  all: [
+    { title: "Bu hafta çok izlenenler", path: "/trending/all/week" },
+    { title: "Vizyondakiler", path: "/movie/now_playing", type: "movie", params: { region: REGION } },
+    { title: "Öne çıkan diziler", path: "/trending/tv/week", type: "tv" },
+    { title: "En sevilen filmler", path: "/movie/top_rated", type: "movie" },
+    { title: "Yakında", path: "/movie/upcoming", type: "movie", params: { region: REGION } },
+  ],
+  movie: [
+    { title: "Bu hafta çok izlenen filmler", path: "/trending/movie/week", type: "movie" },
+    { title: "Vizyondakiler", path: "/movie/now_playing", type: "movie", params: { region: REGION } },
+    { title: "En sevilen filmler", path: "/movie/top_rated", type: "movie" },
+    { title: "Yakında", path: "/movie/upcoming", type: "movie", params: { region: REGION } },
+    ...GENRES.movie.slice(0, 5).map((g) => ({ title: g.name, disc: { type: "movie" as TmType, genre: g.id } })),
+  ],
+  tv: [
+    { title: "Bu hafta çok izlenen diziler", path: "/trending/tv/week", type: "tv" },
+    { title: "Şu an yayında", path: "/tv/on_the_air", type: "tv" },
+    { title: "Popüler diziler", path: "/tv/popular", type: "tv" },
+    { title: "En sevilen diziler", path: "/tv/top_rated", type: "tv" },
+    ...GENRES.tv.slice(0, 5).map((g) => ({ title: g.name, disc: { type: "tv" as TmType, genre: g.id } })),
+  ],
+  doc: [
+    { title: "Popüler belgeseller", disc: { type: "movie", genre: 99 } },
+    { title: "Belgesel diziler", disc: { type: "tv", genre: 99 } },
+    { title: "En sevilen belgeseller", disc: { type: "movie", genre: 99, sort: "top" } },
+    { title: "En sevilen belgesel diziler", disc: { type: "tv", genre: 99, sort: "top" } },
+    { title: "Yeni belgeseller", disc: { type: "movie", genre: 99, sort: "new" } },
+  ],
+  anim: [
+    { title: "Popüler animasyon filmleri", disc: { type: "movie", genre: 16 } },
+    { title: "Animasyon diziler", disc: { type: "tv", genre: 16 } },
+    { title: "En sevilen animasyon filmleri", disc: { type: "movie", genre: 16, sort: "top" } },
+    { title: "En sevilen animasyon diziler", disc: { type: "tv", genre: 16, sort: "top" } },
+    { title: "Yeni animasyonlar", disc: { type: "movie", genre: 16, sort: "new" } },
+  ],
+  anime: [
+    { title: "Popüler anime dizileri", disc: { type: "tv", genre: 16, lang: "ja" } },
+    { title: "Anime filmleri", disc: { type: "movie", genre: 16, lang: "ja" } },
+    { title: "En sevilen anime dizileri", disc: { type: "tv", genre: 16, lang: "ja", sort: "top" } },
+    { title: "En sevilen anime filmleri", disc: { type: "movie", genre: 16, lang: "ja", sort: "top" } },
+    { title: "Yeni anime dizileri", disc: { type: "tv", genre: 16, lang: "ja", sort: "new" } },
+  ],
+};
+async function homeRows(env: TmEnv, kind: Kind) {
+  const rows = HOME_ROWS[kind];
+  const lists = await Promise.all(rows.map((r) => {
+    const call = r.disc
+      ? tm(env, "/discover/" + r.disc.type, discoverParams(r.disc), 6 * 3600)
+      : tm(env, r.path!, { language: LANG, ...(r.params || {}) }, 6 * 3600);
+    return call.catch((e) => { if (e instanceof NoKey) throw e; return null; });
+  }));
+  return rows.map((r, i) => {
+    const items = itemsOf(lists[i], r.disc ? r.disc.type : r.type);
+    return r.disc ? { title: r.title, items, disc: { sort: "pop", ...r.disc } } : { title: r.title, items };
   }).filter((r) => r.items.length >= 4);
 }
 
@@ -816,7 +919,26 @@ export async function catalogApi(req: Request, url: URL, env: TmEnv, acc: Profil
       const m = name ? await match(env, name) : null;
       return json(m || { item: null }, 200, "private, max-age=600");
     }
-    if (p === "/api/tmdb/home") return json({ rows: await homeRows(env) }, 200, "private, max-age=900");
+    if (p === "/api/tmdb/home") {
+      const t = q.get("type") as Kind;
+      const kind: Kind = KINDS.includes(t) ? t : "all";
+      return json({ rows: await homeRows(env, kind) }, 200, "private, max-age=900");
+    }
+    if (p === "/api/tmdb/genres") return json(GENRES, 200, "private, max-age=86400");
+    if (p === "/api/tmdb/discover") {
+      const type = q.get("type");
+      if (type !== "movie" && type !== "tv") return json({ error: "Kategori bulunamadı" }, 400);
+      const genre = Number(q.get("genre"));
+      if (!GENRES[type].some((g) => g.id === genre)) return json({ error: "Kategori bulunamadı" }, 400);
+      const sort = (q.get("sort") || "pop") as Sort;
+      if (!["pop", "top", "new"].includes(sort)) return json({ error: "Sıralama geçersiz" }, 400);
+      const lang = q.get("lang");
+      if (lang && lang !== "ja") return json({ error: "Dil geçersiz" }, 400);
+      const pText = q.get("page") || "1";
+      const page = /^\d{1,2}$/.test(pText) ? Number(pText) : 0;
+      if (page < 1 || page > DISCOVER_PAGES) return json({ error: "Sayfa geçersiz" }, 400);
+      return json(await discover(env, { type, genre, sort, lang: lang ? "ja" : undefined }, page), 200, "private, max-age=1800");
+    }
     if (p === "/api/tmdb/recs") {
       const ids = [me];
       for (const n of (q.get("with") || "").split(",").slice(0, 5)) {
