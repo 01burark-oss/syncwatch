@@ -88,6 +88,8 @@ function scFold(buf) {
 
 // Akış adresinden (uygulamanın swstream'i ya da /akis/v) bayt aralığı okur.
 // Uygulama her yanıtta en fazla 1 MB verir; istenen aralık dolana kadar sürer.
+// Adres "aux=1" taşır: uygulama bunu yan okuma sayar (oynatılan yeri değiştirmez,
+// uzun beklemez; TV önbelleği dağılıp görüntü donmasın).
 function scUrlSource(url, size) {
   const ctrl = new AbortController();
   return new Mediabunny.CustomSource({
@@ -316,7 +318,7 @@ function scStreamCheck() {
   const size = (typeof tStream !== "undefined" && tStream && tStream.size) || (typeof dls !== "undefined" && dls && dls.size) || 0;
   if (!size) return;
   const probe = scProbe;
-  sesCoz({ url: `${base}?n=ses`, size }).then((ok) => {
+  sesCoz({ url: `${base}?n=ses&aux=1`, size }).then((ok) => {
     if (ok || scProbe !== probe || !scOther) return; // ses izi hiç yoksa uyarma
     scDiag("akışta ses çalınamıyor " + scOther);
     if (typeof setCodecWarn === "function") {

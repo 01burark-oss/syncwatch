@@ -252,7 +252,11 @@ function openStream(job) {
     // Takılmadan izleme eşiği: inen toplam bayt ve dosya boyutu.
     s.buf = { size: info.size, sequential: false, have: () => (job.st && job.st.done_bytes) || 0, done: () => !!job.finished || job.phase === "done" };
     // Önbellekte ileriye en çok önbellek kadar birikir: eşik ona göre.
-    if (tCached(job)) s.buf.gate = (dur, pos, speed) => tCacheGate(job, info.size, dur, pos, speed);
+    if (tCached(job)) {
+      s.buf.gate = (dur, pos, speed) => tCacheGate(job, info.size, dur, pos, speed);
+      // Önbellekte oynatılan yerden ileriye kaç saniyelik kısım var (altyazı eşitleme okur).
+      s.buf.aheadTime = (dur) => ((job.st && job.st.ahead_bytes) || 0) / info.size * dur;
+    }
     if (typeof bufSet === "function") bufSet(s.buf);
     diag(`torrent akış açıldı ${video.videoWidth}x${video.videoHeight} ${Math.round(video.duration)}sn`);
     renderTorrent();

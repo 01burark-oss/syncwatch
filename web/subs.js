@@ -399,6 +399,8 @@ function syncSource() {
   try {
     const u = new URL(cur);
     u.searchParams.set("n", `s${Date.now()}`);
+    // Yan okuma: uygulama oynatılan yeri buna göre kaydırmasın (bkz. sescoz.js).
+    u.searchParams.set("aux", "1");
     return { url: u.href, cors: u.origin !== location.origin };
   } catch { return null; }
 }
@@ -445,7 +447,10 @@ async function autoSync(quiet) {
       const dur = video.duration || 0;
       const isFile = typeof source.url !== "string";
       const lo = isFile ? 0 : Math.max(0, Math.min(video.currentTime, dur - 300));
-      const hi = isFile ? dur : Math.min(dur, lo + 600);
+      let hi = isFile ? dur : Math.min(dur, lo + 600);
+      // TV önbelleği: önbellekte olmayan yeri dinlemeye çalışma.
+      const cbuf = !isFile && typeof tStream !== "undefined" && tStream && tStream.buf;
+      if (cbuf && typeof cbuf.aheadTime === "function") hi = Math.max(lo + SYNC_WINDOW, Math.min(hi, video.currentTime + cbuf.aheadTime(dur)));
       let starts = pickWindows(2, lo, hi, SYNC_WINDOW);
       if (!starts.length) starts = [pickWindow()];
       const prog = starts.map(() => 0);
@@ -600,12 +605,19 @@ async function fastWindows(source, quiet) {
     let lo = 0, hi = dur;
     if (!isFile) {
       // Odadan indirme baştan sırayla iner: inmiş kısmın içinde kal (gerekirse biraz bekle).
-      const seqDl = streamState && streamState.buf && streamState.buf.sequential;
+      const buf = streamState && streamState.buf;
+      const seqDl = buf && buf.sequential;
+      // TV'deki önbellekle izleme: yalnızca önbellekte duran kısım okunabilir
+      // (oynatılan yerin biraz ilerisi); dışını okumak filmi dondururdu.
+      const cached = buf && typeof buf.aheadTime === "function";
       lo = Math.max(0, Math.min(video.currentTime, dur - 600));
       hi = Math.min(dur, lo + 900);
-      if (seqDl) {
-        const availT = () => (streamState.buf.done() ? dur : streamState.buf.have() / size * dur - 15);
-        for (let i = 0; i < 80 && availT() < lo + 200; i++) {
+      if (seqDl || cached) {
+        const availT = cached ? () => video.currentTime + buf.aheadTime(dur) - 15
+          : () => (buf.done() ? dur : buf.have() / size * dur - 15);
+        if (cached) lo = Math.max(lo, video.currentTime + 5);
+        const need = cached ? FAST_WIN * 3 : 200;
+        for (let i = 0; i < 80 && availT() < lo + need; i++) {
           syncStatus(quiet ? "Altyazı arkada zamanlanıyor (indirme bekleniyor)…" : "İndirmenin biraz ilerlemesi bekleniyor…");
           await new Promise((r) => setTimeout(r, 3000));
         }
