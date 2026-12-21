@@ -54,8 +54,19 @@ async function aiAsk(q, more) {
   if (!more) { aiShown = []; aiLastQ = q; box.textContent = ""; }
   const old = box.querySelector(".aiMore, .aiWait");
   if (old) old.remove();
-  const wait = catEl("p", "listEmpty aiWait", more ? "Başka filmler aranıyor…" : "Düşünüyorum…");
+  // Yazı ve gelecek önerilerin yerini tutan soluk satırlar.
+  const wait = catEl("div", "aiWait");
+  wait.appendChild(catEl("p", "listEmpty", more ? "Başka filmler aranıyor…" : "Düşünüyorum…"));
+  for (let i = 0; i < 3; i++) {
+    const ph = catEl("div", "aiRow aiPh");
+    ph.setAttribute("aria-hidden", "true");
+    const info = catEl("span", "aiInfo");
+    info.append(catEl("span", "skel skelLine"), catEl("span", "skel skelLine short"));
+    ph.append(catEl("span", "poster aiPoster skel"), info);
+    wait.appendChild(ph);
+  }
   box.appendChild(wait);
+  if (more) wait.scrollIntoView({ block: "nearest", behavior: "smooth" });
   $("aiIdeas").hidden = true;
   $("aiSend").disabled = true;
   const d = await catApi("/api/ai/recs", { q, with: aiOthers(), not: aiShown.map((x) => x.title) });

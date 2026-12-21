@@ -138,9 +138,10 @@ function cwLeft(x) {
   const m = Math.max(1, Math.round((x.dur - x.pos) / 60));
   return m >= 60 ? `${Math.floor(m / 60)} sa ${m % 60} dk kaldı` : `${m} dk kaldı`;
 }
-async function cwRemove(x) {
+async function cwRemove(x, el) {
+  if (el) el.classList.add("cwGone"); // dokunur dokunmaz solar; sunucu onaylayınca kalkar
   const d = await catApi("/api/continue", { item: tmRef(x), remove: true });
-  if (d.error) { toast(d.error); return; }
+  if (d.error) { if (el) el.classList.remove("cwGone"); toast(d.error); return; }
   cwSet(d.items);
 }
 function cwTile(x) {
@@ -158,13 +159,18 @@ function cwTile(x) {
   del.title = "Listeden çıkar";
   del.setAttribute("aria-label", `${x.title}: listeden çıkar`);
   del.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
-  del.addEventListener("click", () => cwRemove(x));
+  del.addEventListener("click", () => cwRemove(x, wrap));
   wrap.append(tile, del);
   return wrap;
 }
 function cwRenderHome() {
   const box = $("homeCont");
   if (!box) return;
+  // Ana sayfaya her dönüşte liste yeniden gelir; değişmediyse sıra yerinde kalsın
+  // (kaydırma konumu korunur, afişler yeniden yüklenip titremez).
+  const sig = JSON.stringify(cwItems);
+  if (box._cwSig === sig) return;
+  box._cwSig = sig;
   box.textContent = "";
   box.hidden = !cwItems.length;
   if (!cwItems.length) return;

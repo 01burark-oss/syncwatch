@@ -3,6 +3,8 @@
 .cwTile { position: relative; flex: none; scroll-snap-align: start; }
 .cwTile .poster { position: relative; }
 .cwTile .cwSub:empty { display: none; }
+.cwTile { transition: opacity var(--dur-2, .2s) ease, transform var(--dur-2, .2s) var(--ease-out, ease); }
+.cwTile.cwGone { opacity: .3; transform: scale(.96); pointer-events: none; }
 .cwBar { position: absolute; left: 8px; right: 8px; bottom: 8px; height: 4px; border-radius: 4px; background: rgba(255, 255, 255, .28); overflow: hidden; }
 .cwBar i { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
 .cwDel {
@@ -11,6 +13,7 @@
   background: rgba(0, 0, 0, .62); color: #fff;
 }
 .cwDel svg { width: 14px; height: 14px; }
+.cwDel::before { content: ""; position: absolute; inset: -8px; } /* parmakla rahat basılsın (44 px) */
 @media (hover: hover) {
   .cwDel { opacity: 0; transition: opacity .15s ease; }
   .cwTile:hover .cwDel, .cwDel:focus-visible { opacity: 1; }

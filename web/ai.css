@@ -6,12 +6,10 @@
 .aiIdeas { display: flex; flex-wrap: wrap; gap: 6px; }
 .aiIdeas[hidden] { display: none; }
 .aiIdea { padding: 7px 13px; border-radius: 99px; background: var(--surface-2); color: var(--text); font-size: 13px; }
-.aiIdea:hover { background: rgba(79, 207, 127, .16); color: var(--accent); }
 
 .aiBody { display: flex; flex-direction: column; gap: 2px; min-height: 0; }
 .aiBody:empty { display: none; }
 .aiRow { display: flex; align-items: center; gap: 6px; padding: 8px 4px 8px 8px; border-radius: 16px; }
-.aiRow:hover { background: var(--surface-2); }
 .aiRow .iconBtn { flex: none; background: none; }
 .aiRow .iconBtn:hover { background: var(--surface); color: var(--accent); }
 .aiOpen { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 0; text-align: left; background: none; }
@@ -21,8 +19,20 @@
 .aiInfo small { font-size: 12px; color: var(--muted); }
 .aiWhy { margin-top: 3px; font-size: 13px; line-height: 1.4; color: #d6d6d6; }
 .aiMore { align-self: center; margin: 8px 0 4px; background: var(--surface-2); }
-.aiWait { animation: aiPulse 1.4s ease-in-out infinite; }
+.aiWait { display: grid; gap: 2px; }
+.aiWait > .listEmpty { animation: aiPulse 1.4s ease-in-out infinite; }
 @keyframes aiPulse { 50% { opacity: .45; } }
+.aiPh { pointer-events: none; gap: 12px; }
+.aiPh .skel.poster.aiPoster { width: 54px; aspect-ratio: 2 / 3; border-radius: 11px; }
+.aiPh .aiInfo { gap: 2px; }
+.aiPh .skel.skelLine { width: 46%; }
+.aiPh .skel.skelLine.short { width: 30%; }
+@media (prefers-reduced-motion: reduce) { .aiWait > .listEmpty { animation: none; } }
+html.calm .aiWait > .listEmpty { animation: none; }
+@media (hover: hover) {
+  .aiIdea:hover { background: rgba(79, 207, 127, .16); color: var(--accent); }
+  .aiRow:hover { background: var(--surface-2); }
+}
 
 /* Giriş düğmesi: ana sayfada ve izleme listesinde. */
 .aiPill {
