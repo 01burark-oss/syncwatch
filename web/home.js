@@ -254,12 +254,12 @@ async function loadHome(force) {
   getGenres(); // Filmler / Diziler'e geçince kategori düğmeleri beklemeden çizilsin
 }
 // Bağlantı ya da katalog hatası: yazı ve "Tekrar dene".
-function homeRetry(text) {
+function homeRetry(text, again) {
   const wrap = catEl("div", "homeErr");
   wrap.appendChild(catEl("span", "", text));
   const b = catEl("button", "ghost small", "Tekrar dene");
   b.type = "button";
-  b.addEventListener("click", () => loadHome(true));
+  b.addEventListener("click", again || (() => loadHome(true)));
   wrap.appendChild(b);
   return wrap;
 }
@@ -317,7 +317,7 @@ function showTab(tab) {
   if (tab === "home") { loadHome(); if (typeof cwLoad === "function") cwLoad(); }
   if (tab === "profile") { drawProfilePage(); loadProfile().then(drawProfilePage); }
   if (tab === "search") {
-    if (!$("exIdle").children.length) fillSearchIdle();
+    if (!$("exIdle").children.length || exFailed) fillSearchIdle();
     if (matchMedia("(pointer: fine)").matches && !document.documentElement.classList.contains("tv")) $("exInput").focus();
   }
   if (tab === "friends" && typeof loadFriends === "function") loadFriends();
@@ -328,6 +328,7 @@ function showTab(tab) {
 // seçilen türde bu hafta çok izlenenler. Seçim hem listeyi hem afişleri değiştirir.
 let exType = "movie";
 let exSeq = 0;
+let exFailed = false; // son deneme hata verdi: sayfaya dönünce yeniden dene
 function genreList2(list, type, onPick) {
   const box = catEl("div", "genreList");
   for (const g of list) {
@@ -374,10 +375,12 @@ async function fillSearchIdle() {
   box.replaceChildren(tabs, cats, trend);
   const [g, d] = await Promise.all([getGenres(), catGet(homePath(type), HOME_TTL)]);
   if (my !== exSeq) return;
+  exFailed = !!d.error || !(g[type] || []).length;
   // Anime ayrı bir kategori: Japon yapımı animasyon.
   const list = [...(g[type] || []), { id: 16, name: "Anime", lang: "ja" }];
   cats.replaceChildren(cats.firstChild, genreList2(list, type, openSearchGenre));
   const row = d.rows && d.rows[0];
+  if (exFailed) { trend.replaceChildren(homeRetry(d.nokey ? "Film kataloğu henüz ayarlanmadı." : d.error || "Kategoriler alınamadı.", fillSearchIdle)); return; }
   if (!row) { trend.replaceChildren(); return; }
   const grid = tileGrid(row.items);
   trend.replaceChildren(catEl("h3", "exHead", row.title), grid);
