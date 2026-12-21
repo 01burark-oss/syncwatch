@@ -7,7 +7,8 @@
 //  /api/tmdb/genres                  -> film ve dizi kategorileri (sabit liste)
 //  /api/tmdb/hero[?type=...]         -> ana sayfanın üstündeki büyük tanıtım alanı
 //  /api/tmdb/discover?type=&genre=&sort=pop|top|new&page=[&lang=ja] -> bir kategorideki yapımlar
-//  /api/tmdb/recs[?with=ad1,ad2]      -> beğenilenlere göre öneriler (odadakilerle ortak)
+//  /api/tmdb/recs[?with=ad1,ad2]      -> beğenilenlere göre öneriler (odadakilerle ortak);
+//                                        TRAKT_CLIENT_ID varsa Trakt'ın "bunu sevenler" listeleri de katılır
 //  /api/tmdb/torrents?type=&id=[&s=&e=] -> Torrentio'dan torrent seçenekleri
 //  /api/tmdb/season?id=&s=              -> dizinin bir sezonundaki bölümler
 //  /api/profile[?user=<arkadaş>]      -> beğendiklerim / izlediklerim
@@ -24,6 +25,7 @@ import { guessFromName } from "./subfind";
 import { scoresFor, scoresOne, sureImdb, type OmdbEnv, type Scores } from "./omdb";
 import { aniFor, aniFull, baseTitle, seasonKey, seasonList, type AniBrief, type AniEnv, type AniRef } from "./anilist";
 import { fanartArt, FANART_LOGO_RATIO, type FanartEnv } from "./fanart";
+import { related as traktRelated, trending as traktTrending, traktOn, type TraktEnv, type TraktRef } from "./trakt";
 
 const API = "https://api.themoviedb.org/3";
 const LANG = "tr-TR";
@@ -66,7 +68,7 @@ function cleanSrc(v: any): ContSrc | undefined {
 }
 const MAX_CONT = 30;
 
-export type TmEnv = { TMDB_API_KEY?: string; TMDB_BASE?: string; TORRENTIO_BASE?: string } & OmdbEnv & FanartEnv & AniEnv;
+export type TmEnv = { TMDB_API_KEY?: string; TMDB_BASE?: string; TORRENTIO_BASE?: string } & OmdbEnv & FanartEnv & AniEnv & TraktEnv;
 
 const json = (data: unknown, status = 200, cache = "") =>
   new Response(JSON.stringify(data), {
@@ -812,14 +814,29 @@ async function recs(env: TmEnv, profiles: ProfItem[][]) {
     delete x.overview;
     return x;
   };
+  // Trakt'tan gelen yapımın afişi ve Türkçe adı TMDB'den (yalnızca ilk `cap` tanesi sorulur).
+  const hydrate = async (refs: TraktRef[], cap: number): Promise<(TmItem | null)[]> => {
+    let n = 0;
+    return Promise.all(refs.map((r) => {
+      if (known.has(keyOf(r)) || n++ >= cap) return null;
+      return tm(env, `/${r.type}/${r.id}`, { language: LANG }, 24 * 3600).then((d) => slim(d, r.type)).catch(() => null);
+    }));
+  };
   // Bu hafta çok izlenenler: beğeni yokken tek kaynak, öneri az kalınca dolgu.
+  // Trakt anahtarı varsa Trakt'ın o an çok izlenenleri TMDB'ninkilerle sırayla karışır.
   const trending = async (skip: Set<string>, max: number): Promise<TmItem[]> => {
-    const pages = await Promise.all([1, 2, 3].map((page) =>
-      tm(env, "/trending/all/week", { language: LANG, page }, 6 * 3600).catch(() => null)));
+    const [pages, tk] = await Promise.all([
+      Promise.all([1, 2, 3].map((page) =>
+        tm(env, "/trending/all/week", { language: LANG, page }, 6 * 3600).catch(() => null))),
+      traktTrending(env).then((refs) => hydrate(refs.filter((r) => !skip.has(keyOf(r))).slice(0, 12), 12)),
+    ]);
+    const a = pages.flatMap((d) => (d?.results || []).map((r: any) => slim(r)));
+    const b = tk;
     const out: TmItem[] = [];
-    for (const d of pages) for (const r of d?.results || []) {
-      const x = slim(r);
-      if (x && !skip.has(keyOf(x)) && out.length < max) { skip.add(keyOf(x)); out.push(x); }
+    for (let i = 0; out.length < max && (i < a.length || i < b.length); i++) {
+      for (const x of [b[i], a[i]]) {
+        if (x && !skip.has(keyOf(x)) && out.length < max) { skip.add(keyOf(x)); out.push(x); }
+      }
     }
     return out;
   };
@@ -844,8 +861,18 @@ async function recs(env: TmEnv, profiles: ProfItem[][]) {
     if (few) jobs.push({ s, path: base + "/similar", page: 1, weight: 0.4 });
     if (seeds.length <= 3) jobs.push({ s, path: base + "/similar", page: 2, weight: 0.25 });
   }
-  const lists = await Promise.all(jobs.map((j) =>
-    tm(env, j.path, { language: LANG, page: j.page }, 24 * 3600).catch(() => null)));
+  // Trakt "bunu sevenler bunu da sevdi": kişi başına sırayla en fazla 6 film (anahtar yoksa boş).
+  const tSeeds: (typeof seeds)[number][] = [];
+  if (traktOn(env)) {
+    const byWho = profiles.map((_, who) => seeds.filter((s) => s.who === who));
+    for (let i = 0; tSeeds.length < 6 && byWho.some((l) => i < l.length); i++) {
+      for (const l of byWho) if (l[i] && tSeeds.length < 6) tSeeds.push(l[i]);
+    }
+  }
+  const [lists, tLists] = await Promise.all([
+    Promise.all(jobs.map((j) => tm(env, j.path, { language: LANG, page: j.page }, 24 * 3600).catch(() => null))),
+    Promise.all(tSeeds.map((s) => traktRelated(env, s.item, () => imdbOf(env, s.item)).catch(() => []))),
+  ]);
   lists.forEach((d, i) => {
     const { s, weight } = jobs[i];
     (d?.results || []).slice(0, 20).forEach((r: any, rank: number) => {
@@ -859,12 +886,36 @@ async function recs(env: TmEnv, profiles: ProfItem[][]) {
       if (w > c.best) { c.best = w; c.because = s.item.title; }
     });
   });
+  // Trakt listesi TMDB önerisi kadar ağır sayılır; iki kaynak aynı yapımda buluşursa o öne geçer.
+  // TMDB'de çıkmamış olanların afişi sonra (yalnızca listeye girecek kadar iyiyse) TMDB'den alınır.
+  tLists.forEach((refs, i) => {
+    const s = tSeeds[i];
+    refs.slice(0, 20).forEach((r, rank) => {
+      if (known.has(keyOf(r))) return;
+      const w = 1 / (rank + 4);
+      let c = cands.get(keyOf(r));
+      if (!c) {
+        c = { item: { id: r.id, type: r.type, title: r.title, year: r.year, poster: "", rating: 0 }, score: 0, who: new Set(), because: s.item.title, best: 0 };
+        cands.set(keyOf(r), c);
+      }
+      c.score += w;
+      c.who.add(s.who);
+      if (w > c.best) { c.best = w; c.because = s.item.title; }
+    });
+  });
   // Önce kabaca sırala, en iyi adaylara IMDb puanı ekle: puanı düşük olanlar
   // (yeterince oy almışsa 6'nın altı) atılır, sıralamada TMDB yerine IMDb puanı kullanılır.
   const ranked = [...cands.values()]
     .map((c) => ({ c, base: c.score * (1 + 0.6 * (c.who.size - 1)) }))
-    .sort((a, b) => b.base * (0.7 + b.c.item.rating / 20) - a.base * (0.7 + a.c.item.rating / 20))
+    .sort((a, b) => b.base * (0.7 + (b.c.item.rating || 7) / 20) - a.base * (0.7 + (a.c.item.rating || 7) / 20))
     .slice(0, MAX_RECS + 20);
+  // Yalnızca Trakt'tan gelenler (afişsiz) TMDB'den tamamlanır; en fazla 14 istek, gerisi atılır.
+  const bare = ranked.filter((x) => !x.c.item.poster);
+  if (bare.length) {
+    const full = await hydrate(bare.map((x) => x.c.item as TraktRef), 14);
+    bare.forEach((x, i) => { if (full[i]) x.c.item = full[i]!; });
+    for (let i = ranked.length - 1; i >= 0; i--) if (!ranked[i].c.item.poster) ranked.splice(i, 1);
+  }
   const sc = await withScores(env, ranked.map((x) => x.c.item));
   const lowKeys = new Set<string>();
   const items: (TmItem & { because?: string; both?: boolean; imdb?: number })[] = ranked
