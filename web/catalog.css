@@ -267,7 +267,7 @@
 .exCats .genreChips { flex-wrap: wrap; }
 .genreChip { flex: none; padding: 8px 15px; border-radius: 99px; background: var(--surface-2); color: var(--text); font-size: 13px; font-weight: 500; white-space: nowrap; transition: background .2s ease, color .2s ease, transform .12s ease; }
 .genreChip:active { transform: scale(.95); }
-#pgHome:not([data-kind="all"]) #homeCont, #pgHome.inGenre #homeCont, #pgHome.inGenre #aiBox, #pgHome.inGenre #frInvites { display: none; }
+#pgHome.inGenre #homeCont, #pgHome.inGenre #aiBox, #pgHome.inGenre #frInvites { display: none; }
 .rowAll { margin: -4px -6px -4px auto; align-self: center; padding: 9px 12px; border-radius: 99px; font-size: 13px; font-weight: 500; color: var(--accent); }
 .genreHead { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .genreHead h3 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -.01em; }
