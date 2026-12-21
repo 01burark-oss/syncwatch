@@ -158,8 +158,10 @@ video.addEventListener("loadedmetadata", () => {
   // Önizleme yalnızca cihazdaki dosyada: linkte ikinci kez indirmesin.
   // Telefonda ikinci bir video oynatıcı açmak bellek yetmezliğinde sekmeyi
   // çökertebiliyor: önizleme küçük resmi yalnızca bilgisayarda.
+  $("seekPrev").classList.remove("hasThumb"); // önceki videonun karesi kalmasın
+  thumbBusy = false; thumbHave = null;
   if (video.src && video.src.startsWith("blob:") && !/Android/i.test(navigator.userAgent)) prevVideo.src = video.src;
-  else { prevVideo.removeAttribute("src"); $("seekPrev").classList.remove("hasThumb"); }
+  else prevVideo.removeAttribute("src");
   seekEl.setAttribute("aria-valuemax", String(Math.floor(video.duration || 0)));
 });
 
@@ -256,7 +258,7 @@ function wantThumb(t) {
 }
 prevVideo.addEventListener("seeked", () => {
   const c = $("seekCanvas");
-  try {
+  if (prevVideo.videoWidth) try { // görüntüsü çözülemeyen (yedekle açılan) videoda kare yok
     c.getContext("2d").drawImage(prevVideo, 0, 0, c.width, c.height);
     $("seekPrev").classList.add("hasThumb");
   } catch {}
