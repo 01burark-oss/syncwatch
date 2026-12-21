@@ -118,3 +118,72 @@ video.addEventListener("loadeddata", acOnReady);
 video.addEventListener("canplay", acOnReady);
 video.addEventListener("playing", () => { if (ac) { ac.ready = true; ac.matched = true; ac.artAt = 0; acTick(ac); } });
 video.addEventListener("error", () => { if (ac && !ac.loadPending) acClear(); });
+
+// ---------- Bekleme ekranı ----------
+// Torrent inerken ya da film odadan indirilirken boş oynatıcıda da aynı görünüm:
+// arkada filmin görseli, kartın üstünde filmin başlık logosu. torrent.js
+// renderTorrent() ve transfer.js renderDownload() çağırır; ad boşsa kaldırılır.
+const acWait = new Map();   // kart id -> { name, seq, on }
+let acWaitSeq = 0;
+
+function acWaitArt(name, box) {
+  if (!box) return;
+  name = name || "";
+  const cur = acWait.get(box.id) || { name: "", seq: 0, on: false };
+  if (cur.name === name) return;
+  const s = { name, seq: ++acWaitSeq, on: false };
+  acWait.set(box.id, s);
+  box.querySelector(".acHead")?.remove();
+  box.classList.remove("acHasHead");
+  acWaitBg();
+  if (name) acWaitFill(name, box, s);
+}
+
+async function acWaitFill(name, box, s) {
+  const live = () => acWait.get(box.id) === s;
+  const d = await catApi("/api/tmdb/match?name=" + encodeURIComponent(name));
+  if (!live() || !d || !d.item) return;
+  const it = d.item;
+  const head = document.createElement("div");
+  head.className = "acHead";
+  const t = document.createElement("div");
+  t.className = "acTitle";
+  const text = document.createElement("span");
+  text.className = "acText";
+  text.textContent = it.title;
+  t.appendChild(text);
+  const sub = document.createElement("div");
+  sub.className = "acSub";
+  sub.textContent = Number.isInteger(d.season) && Number.isInteger(d.episode)
+    ? `${d.season}. sezon · ${d.episode}. bölüm` : it.year ? String(it.year) : "";
+  head.append(t, sub);
+  box.prepend(head);
+  box.classList.add("acHasHead");
+  const a = await catApi(`/api/tmdb/art?type=${it.type}&id=${it.id}`);
+  if (!live()) return;
+  const poster = !(a && a.backdrop) && it.poster;
+  const back = a && a.backdrop ? AC_IMG + "w1280" + a.backdrop : poster ? AC_IMG + "w780" + it.poster : "";
+  if (back) acLoadImg(back, () => {
+    if (!live()) return;
+    s.on = true;
+    s.img = back;
+    s.poster = !!poster;
+    acWaitBg();
+  });
+  if (a && a.logo) acLoadImg(AC_IMG + "w500" + a.logo.replace(/\.svg$/, ".png"), (img) => {
+    if (!live()) return;
+    img.alt = it.title;
+    img.className = "acLogo" + (a.logoRatio && a.logoRatio < 1.6 ? " tall" : "");
+    t.replaceChildren(img);
+  });
+}
+
+// Arka plan, görseli hazır olan son kartınkidir; hiçbiri yoksa kalkar.
+function acWaitBg() {
+  const ph = $("placeholder");
+  let pick = null;
+  for (const s of acWait.values()) if (s.on && s.name && (!pick || s.seq > pick.seq)) pick = s;
+  ph.classList.toggle("phArt", !!pick);
+  ph.classList.toggle("phPoster", !!pick && pick.poster);
+  if (pick) ph.style.setProperty("--ph-img", `url("${pick.img}")`);
+}
