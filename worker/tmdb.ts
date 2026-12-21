@@ -788,7 +788,9 @@ async function match(env: TmEnv, name: string) {
 // ---------- IMDb puanları (OMDb) ----------
 // Listedeki yapımlara IMDb puanı ekler (anahtar yoksa ya da önbellekte yoksa eklenmez).
 async function imdbOf(env: TmEnv, r: { type: TmType; id: number }): Promise<string> {
-  const d = await tm(env, `/${r.type}/${r.id}/external_ids`, {}, 7 * 24 * 3600).catch(() => null);
+  // Geçici hata "IMDb kimliği yok" sanılıp puansız saklanmasın: yalnızca 404 boş sayılır.
+  const d = await tm(env, `/${r.type}/${r.id}/external_ids`, {}, 7 * 24 * 3600)
+    .catch((e) => { if (/^tmdb 404/.test(String(e?.message))) return null; throw e; });
   return cleanImdb(d?.imdb_id);
 }
 async function withScores<T extends TmItem>(env: TmEnv, items: T[]): Promise<Map<string, Scores>> {

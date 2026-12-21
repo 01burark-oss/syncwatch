@@ -74,7 +74,8 @@ async function ask(env: OmdbEnv, imdb: string): Promise<Scores | null> {
   const err = String(d?.Error || "");
   // Hak dolunca ya da anahtar geçersizse bir süre hiç sorma.
   if (/limit/i.test(err) || /invalid api key|no api key/i.test(err) || res.status === 401) throw new Limit();
-  if (!res.ok && !d) throw new Error("omdb " + res.status);
+  // Yalnızca "böyle bir yapım yok" yanıtı puansız sayılır; geçici hata günlerce saklanmasın.
+  if (d?.Response !== "True" && !/not found|incorrect imdb id/i.test(err)) throw new Error(`omdb ${res.status} ${err}`);
   return parseOmdb(d);
 }
 
