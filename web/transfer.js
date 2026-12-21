@@ -1256,7 +1256,8 @@ function bgSync() {
   const st = bgState();
   try {
     if (!st) {
-      if (bgOn) { bgOn = false; bgLast = ""; bgNative.stop(); }
+      // Servis torrentle ortak (torrent.js bgTorrent): torrent sürüyorsa kapatma.
+      if (bgOn) { bgOn = false; bgLast = ""; if (typeof tBgOn === "undefined" || !tBgOn) bgNative.stop(); }
       return;
     }
     const key = `${st.title}|${st.text}|${st.pct}`;

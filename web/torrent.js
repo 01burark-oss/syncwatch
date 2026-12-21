@@ -660,7 +660,8 @@ function bgTorrent() {
   try {
     const st = tJob && tJob.st;
     const active = tJob && !tJob.finished && ["meta", "downloading", "done"].includes(tJob.phase);
-    if (!active) { if (tBgOn) { tBgOn = false; bg.stop(); } return; }
+    // Servis odadan indirme/yüklemeyle ortak (transfer.js bgSync): o sürüyorsa kapatma.
+    if (!active) { if (tBgOn) { tBgOn = false; if (bgOn) bgLast = ""; else bg.stop(); } return; }
     const cached = tCached(tJob);
     const pct = cached ? (st.ahead_cap ? Math.min(100, Math.floor((st.ahead_bytes / st.ahead_cap) * 100)) : 0)
       : st && st.total_bytes ? Math.floor((st.done_bytes / st.total_bytes) * 100) : 0;
