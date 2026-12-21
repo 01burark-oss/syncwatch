@@ -363,7 +363,8 @@ async function runSubFind(autoPick) {
       ? `${label} · ${findResults.length} ${langName} altyazı`
       : `${label} için ${langName} altyazı bulunamadı`;
     renderFindList();
-    if (autoPick && findResults.length) await pickFound(findResults[0], label);
+    const best = findResults.find((r) => !r.forced) || findResults[0];
+    if (autoPick && best) await pickFound(best, label);
   } catch (err) {
     if (seq === findSeq) $("sfInfo").textContent = String(err && err.message || err);
   } finally {
@@ -382,8 +383,8 @@ function renderFindList() {
     const strong = document.createElement("strong");
     strong.textContent = r.release;
     const small = document.createElement("small");
-    const state = r.url === findUrl && subCues.length ? "Odada açık" : r.hashMatch ? "Bu dosyayla birebir eşleşiyor" : i === 0 ? "En uygun görünen" : "";
-    small.textContent = [state, r.note].filter(Boolean).join(" · ");
+    const state = r.url === findUrl && subCues.length ? "Odada açık" : r.hashMatch ? "Bu dosyayla birebir eşleşiyor" : i === 0 && !r.forced ? "En uygun görünen" : "";
+    small.textContent = [state, r.forced ? "Yalnızca yabancı dildeki konuşmalar" : "", r.note].filter(Boolean).join(" · ");
     span.append(strong, small);
     b.append(span);
     b.addEventListener("click", () => pickFound(r));
@@ -1139,7 +1140,18 @@ async function subAutoAnswer(m) {
   subAutoWait = null;
   if (!m.ok || w.seq !== subAutoSeq || !subAutoOn) return;
   // İlk birkaç sonuçtan inebilen ilki (bazı arşivler RAR ya da bozuk olabilir).
-  for (const r of w.results.slice(0, 4)) {
+  // "Forced" (yalnızca yabancı dildeki birkaç satır) altyazı kendiliğinden seçilmez;
+  // adında yazmasa da satırı filme göre çok az olan dosya da öyle sayılır, başka
+  // seçenek kalmazsa en son o açılır.
+  let thin = null;
+  const use = (r, name, buf) => {
+    if (!shareSubtitle(name, buf, { toast: "Türkçe altyazı bulundu ve eklendi" })) return false;
+    findUrl = r.url;
+    // Dosyayla birebir eşleşen altyazı zaten doğru zamanlıdır.
+    if (!r.hashMatch) setTimeout(() => { if (w.seq === subAutoSeq) autoSync(true); }, 300);
+    return true;
+  };
+  for (const r of w.results.filter((x) => !x.forced).slice(0, 4)) {
     if (w.seq !== subAutoSeq) return;
     try {
       const res = await fetch(`/api/subs/get?u=${encodeURIComponent(r.url)}`);
@@ -1147,13 +1159,22 @@ async function subAutoAnswer(m) {
       const buf = await res.arrayBuffer();
       if (w.seq !== subAutoSeq) return;
       const name = r.name || (/\.(srt|vtt|ass|ssa)$/i.test(r.release) ? r.release : r.release + ".srt");
-      if (!shareSubtitle(name, buf, { toast: "Türkçe altyazı bulundu ve eklendi" })) continue;
-      findUrl = r.url;
-      // Dosyayla birebir eşleşen altyazı zaten doğru zamanlıdır.
-      if (!r.hashMatch) setTimeout(() => { if (w.seq === subAutoSeq) autoSync(true); }, 300);
-      return;
+      if (looksForced(buf)) { if (!thin) thin = { r, name, buf }; continue; }
+      if (use(r, name, buf)) return;
     } catch (err) {
       console.warn("otomatik altyazı indirme", err);
     }
   }
+  if (thin && w.seq === subAutoSeq) use(thin.r, thin.name, thin.buf);
+}
+
+// Filmin süresine göre çok az satırı olan altyazı (forced ya da yarım dosya).
+// Normal bir filmde dakikada 6-15 satır olur; forced dosyada çoğu zaman 1'in altı.
+function looksForced(buf) {
+  const dur = isFinite(video.duration) ? video.duration : 0;
+  if (dur < 20 * 60) return false;
+  let text = "";
+  try { text = new TextDecoder("utf-8").decode(buf.slice(0, 2_000_000)); } catch { return false; }
+  const lines = (text.match(/-->|^Dialogue:/gm) || []).length;
+  return lines > 0 && lines < (dur / 60) * 1.5;
 }

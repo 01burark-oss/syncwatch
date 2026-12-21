@@ -149,7 +149,7 @@ async function search(url: URL, keys: ExtraKeys): Promise<Response> {
   const nameNorm = norm(name.replace(/\.[a-z0-9]{2,4}$/i, ""));
   // Sinema çekimi (CAM/TS) altyazıları, dosya da öyle değilse sona atılır: zamanlaması tutmaz.
   const camFile = CAM.test(nameNorm);
-  type Row = { url: string; release: string; hashMatch: boolean; note?: string; name?: string; score: number };
+  type Row = { url: string; release: string; hashMatch: boolean; note?: string; name?: string; score: number; forced?: boolean };
   const rows: Row[] = subs
     .filter((s) => s && s.lang === lang && typeof s.url === "string" && okSubUrl(s.url))
     .map((s) => {
@@ -252,6 +252,12 @@ async function search(url: URL, keys: ExtraKeys): Promise<Response> {
     });
   }
 
+  // "Forced" altyazılar yalnızca yabancı dildeki birkaç satırı içerir; tam altyazının
+  // önüne geçip otomatik seçilmesinler (yine listede, en altta durur).
+  for (const r of rows) {
+    if (FORCED.test(`${r.release} ${r.name || ""}`)) { r.score -= 200; r.forced = true; }
+  }
+
   const results = rows
     .sort((a, b) => b.score - a.score)
     .slice(0, 30)
@@ -272,6 +278,7 @@ async function search(url: URL, keys: ExtraKeys): Promise<Response> {
   });
 }
 
+const FORCED = /(^|[^a-z])(forced|zorunlu)([^a-z]|$)/i;
 const CAM = /\b(cam|camrip|hdcam|ts|hdts|telesync|tc|hdtc|telecine)\b/;
 const SOURCE_WORD = /^(bluray|blu ray|bdrip|brrip|web dl|webdl|web|webrip|web rip|hdtv|hdrip|dvdrip|dvd|netrip|hdtv 720p|remux|720p|1080p|2160p)$/;
 
