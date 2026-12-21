@@ -957,15 +957,16 @@ const GENRES: Record<TmType, Genre[]> = {
     { id: 10762, name: "Çocuk" }, { id: 37, name: "Vahşi Batı" },
   ],
 };
-const DISCOVER_PAGES = 20;
+const DISCOVER_PAGES = 99; // TMDB 500 sayfaya kadar verir; sonsuz kaydırma için bol
 type Sort = "pop" | "top" | "new";
 // Kategori sorgusu. lang: "ja" yalnızca Japon yapımları (anime).
 type Disc = { type: TmType; genre: number; lang?: "ja"; sort?: Sort };
 function discoverParams(d: Disc): Record<string, string | number> {
   const date = d.type === "movie" ? "primary_release_date" : "first_air_date";
   const params: Record<string, string | number> = {
-    language: LANG, with_genres: d.genre, include_adult: "false", include_video: "false",
+    language: LANG, include_adult: "false", include_video: "false",
   };
+  if (d.genre) params.with_genres = d.genre; // 0: tür seçilmemiş (Filmler sekmesinin sonundaki "Tüm filmler")
   if (d.lang) params.with_original_language = d.lang;
   const few = d.lang || d.genre === 99; // anime ve belgeselde oy sayısı az olur
   if (d.sort === "top") {
@@ -1272,7 +1273,7 @@ export async function catalogApi(req: Request, url: URL, env: TmEnv, acc: Profil
       const type = q.get("type");
       if (type !== "movie" && type !== "tv") return json({ error: "Kategori bulunamadı" }, 400);
       const genre = Number(q.get("genre"));
-      if (!GENRES[type].some((g) => g.id === genre)) return json({ error: "Kategori bulunamadı" }, 400);
+      if (genre !== 0 && !GENRES[type].some((g) => g.id === genre)) return json({ error: "Kategori bulunamadı" }, 400);
       const sort = (q.get("sort") || "pop") as Sort;
       if (!["pop", "top", "new"].includes(sort)) return json({ error: "Sıralama geçersiz" }, 400);
       const lang = q.get("lang");
