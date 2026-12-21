@@ -158,7 +158,9 @@ function showAuth(needCode) {
 $("logoutBtn").addEventListener("click", async () => {
   // Çıkış yapan cihaza artık bildirim gelmesin.
   if (typeof pushSignOut === "function") await pushSignOut();
-  try { await fetch("/api/auth/logout", { method: "POST" }); } catch {}
+  // Çerezi yalnızca sunucu silebilir: ulaşılamadıysa oturum hâlâ açıktır, çıkılmış gibi davranma.
+  const ok = await fetch("/api/auth/logout", { method: "POST" }).then((r) => r.ok, () => false);
+  if (!ok) { toast("Çıkış yapılamadı. İnternetini kontrol edip tekrar dene."); return; }
   try { sessionStorage.removeItem("sw-in"); } catch {}
   location.replace(location.pathname + location.search);
 });
