@@ -380,6 +380,28 @@ const stUI = (function () {
       pill: "Yenile",
       onClick: () => location.reload(),
     });
+    if (nativeApp || desktopApp) {
+      // Uygulamanın kendisi (APK / kurulum dosyası) için yeni sürüm var mı, şimdi sor.
+      let checking = false;
+      const up = action(a, {
+        icon: "down", title: "Güncellemeleri denetle",
+        desc: "Uygulamanın yeni sürümü var mı bakar",
+        pill: "Denetle",
+        onClick: async () => {
+          if (checking || typeof window.swCheckUpdate !== "function") return;
+          checking = true;
+          up.desc.textContent = "Denetleniyor…";
+          let r = { state: "error" };
+          try { r = await window.swCheckUpdate(); } catch {}
+          checking = false;
+          const n = r.cur ? ` · derleme ${r.cur}` : "";
+          up.desc.textContent =
+            r.state === "update" ? `Yeni sürüm var (derleme ${r.latest}) · alttaki karttan güncelle` :
+            r.state === "current" ? `Güncelsin${n}` :
+            "Denetlenemedi, internetini kontrol edip tekrar dene";
+        },
+      });
+    }
     if (!nativeApp && !desktopApp && !onIOS) {
       const android = /Android/i.test(UA);
       const rows = [

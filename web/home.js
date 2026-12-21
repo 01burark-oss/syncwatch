@@ -143,6 +143,7 @@ async function drawKindBar() {
   box.hidden = !box.firstChild.children.length;
 }
 
+const homeCache = {}; // tür → { recs, home, t }
 async function loadHome(force) {
   if (homeGenre) return;
   if (!force && Date.now() - homeLoaded < 10 * 60 * 1000) return;
@@ -151,14 +152,27 @@ async function loadHome(force) {
   const kind = homeKind;
   drawKindBar();
   const box = $("homeRows");
-  if (force || !box.children.length) { box.textContent = ""; box.appendChild(catNote("Yükleniyor…")); }
   const withRecs = kind === "all" || kind === "movie" || kind === "tv";
-  const [recs, home] = await Promise.all([
-    withRecs ? catApi("/api/tmdb/recs") : Promise.resolve({}),
-    catApi("/api/tmdb/home" + (kind === "all" ? "" : "?type=" + kind)),
-  ]);
-  if (my !== homeSeq || homeGenre) return;
+  // Sekmeler arası geçişte sayfa boşalıp "Yükleniyor…"a düşmesin (titreme, kayma):
+  // daha önce açılmış tür bellekten hemen çizilir; yoksa eski sıralar soluk kalır,
+  // yenisi gelince yerine geçer.
+  const cached = homeCache[kind];
+  let recs, home;
+  if (force && cached && Date.now() - cached.t < 10 * 60 * 1000) {
+    ({ recs, home } = cached);
+  } else {
+    if (!box.children.length) box.appendChild(catNote("Yükleniyor…"));
+    else if (force) { box.style.minHeight = box.offsetHeight + "px"; box.classList.add("homeSwap"); }
+    [recs, home] = await Promise.all([
+      withRecs ? catApi("/api/tmdb/recs") : Promise.resolve({}),
+      catApi("/api/tmdb/home" + (kind === "all" ? "" : "?type=" + kind)),
+    ]);
+    if (my !== homeSeq || homeGenre) return;
+    if (!home.nokey && !home.error) homeCache[kind] = { recs, home, t: Date.now() };
+  }
+  box.classList.remove("homeSwap");
   box.textContent = "";
+  requestAnimationFrame(() => { if (my === homeSeq) box.style.minHeight = ""; });
   if (home.nokey) { box.appendChild(catNote("Film kataloğu henüz ayarlanmadı.")); homeLoaded = 0; return; }
   if (home.error) { box.appendChild(catNote(home.error)); homeLoaded = 0; return; }
   const recItems = (recs.items || []).filter((x) => kind === "all" || x.type === kind);
@@ -174,6 +188,7 @@ async function loadHome(force) {
     box.appendChild(recRow(r.title, r.items, null, "", onAll));
   }
   if (!box.children.length) box.appendChild(catNote("Şu an gösterilecek bir şey yok."));
+  getGenres(); // Filmler / Diziler'e geçince kategori düğmeleri beklemeden çizilsin
 }
 
 function drawProfilePage() {
@@ -200,6 +215,7 @@ function drawProfilePage() {
 function onProfileChanged() {
   if (joinEl.dataset.tab === "profile") drawProfilePage();
   homeLoaded = 0; // öneriler bir sonraki açılışta yenilensin
+  for (const k in homeCache) delete homeCache[k];
 }
 
 function showTab(tab) {

@@ -278,3 +278,8 @@
   #homeGenres { overflow: visible; }
   #homeGenres .genreChips { flex-wrap: wrap; }
 }
+
+/* Uzun özet: birkaç satır, "Devamını oku" ile tamamı */
+.filmOverview.clamp:not(:empty) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; line-clamp: 5; overflow: hidden; }
+.filmMore { justify-self: start; align-self: flex-start; width: auto; margin-top: -8px; padding: 4px 0; background: none; color: var(--accent); font-size: 13.5px; font-weight: 600; }
+.filmMore:hover { text-decoration: underline; }

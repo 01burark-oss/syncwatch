@@ -211,6 +211,17 @@
     // Yerel (CI dışı) derlemede numara 0'dır ama köprü vardır: uyarma.
     if (cur === 0 && canSelfUpdate) return;
     try { if (sessionStorage.getItem(KEY) === String(latest)) return; } catch {}
-    build(latest);
+    if (!card || !card.isConnected) build(latest);
   })();
+
+  // Ayarlar > "Güncellemeleri denetle": şimdi sorar; yeni sürüm varsa kartı ("Sonra" denmiş
+  // olsa bile) yeniden gösterir. { state: "current" | "update" | "error", cur, latest }
+  window.swCheckUpdate = async function () {
+    const [cur, latest] = await Promise.all([currentBuild(), latestBuild()]);
+    if (!latest) return { state: "error", cur };
+    if (cur === null || cur >= latest || (cur === 0 && canSelfUpdate)) return { state: "current", cur, latest };
+    try { sessionStorage.removeItem(KEY); } catch {}
+    if (!card || !card.isConnected) build(latest);
+    return { state: "update", cur, latest };
+  };
 })();
