@@ -48,7 +48,7 @@ const MAX_CHAT = 1000;
 const MAX_MSG = 64 * 1024;
 const MAX_SUB = 900 * 1024;          // altyazı (JSON) en fazla ~900 KB
 const MAX_SYNC_AUDIO = 4 * 1024 * 1024; // eşitleme için ses parçası
-const SYNC_PER_DAY = 30;             // oda başına günlük yapay zekâ eşitleme hakkı
+const SYNC_PER_DAY = 120;            // oda başına günlük yapay zekâ eşitleme hakkı (her ses parçası bir hak; bir eşitleme 3-4 parça)
 const REACTIONS = ["❤️", "😂", "😮", "😢", "😡", "👍", "🔥", "🍿"];
 const MAX_FILE = 5 * 1024 ** 3; // 5 GB
 const PART_SIZE = 5 * 1024 * 1024; // 5 MB (R2 alt sınırı); son parça hariç hepsi bu boyutta
@@ -839,7 +839,8 @@ export class Room extends DurableObject<Env> {
         const film = typeof m.film === "string" && /^tt\d{1,10}(:\d{1,3}:\d{1,4})?$/.test(m.film) ? m.film : undefined;
         this.sub = { name: cleanText(m.name, 200) || "Altyazı", data: m.data, by: me.name, offset: 0, ...(film ? { film } : {}) };
         await this.ctx.storage.put("sub", this.sub);
-        this.broadcast({ type: "subtitle", ...this.sub });
+        // quiet: aynı altyazının yeniden ölçeklenmiş hâli (eşitleme), "altyazı ekledi" denmesin.
+        this.broadcast({ type: "subtitle", ...this.sub, ...(m.quiet ? { quiet: true } : {}) });
         break;
       }
 
