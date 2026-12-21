@@ -79,6 +79,8 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(ScreenBridge(this), "SyncWatchScreen")
     // Uygulamadan çıkınca video küçük pencerede oynamaya devam etsin (televizyonda yok).
     if (pipSupported) webView.addJavascriptInterface(PipBridge(this), "SyncWatchPip")
+    // Uygulama içinden güncelleme: yeni APK'yı indirip kurulum ekranını açar.
+    webView.addJavascriptInterface(UpdateBridge(this), "SyncWatchUpdate")
     PushService.refreshToken(applicationContext)
     // Uygulama arka plandayken sayfanın işlemi düşük öncelikli sayılıp kapatılmasın.
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

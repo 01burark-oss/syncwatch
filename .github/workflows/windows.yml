@@ -52,9 +52,12 @@ jobs:
 
       - name: Kurulum dosyasını derle (Tauri, NSIS)
         working-directory: mobile
+        env:
+          SYNCWATCH_BUILD: ${{ github.run_number }}
         run: |
           npm ci
-          npx tauri build --bundles nsis
+          # Sürüm her derlemede büyüsün: kurulum eskisinin üstüne "güncelleme" olarak kurulur.
+          npx tauri build --bundles nsis --config '{"version":"1.0.${{ github.run_number }}"}'
           cp src-tauri/target/release/bundle/nsis/*-setup.exe syncwatch-kurulum.exe
           ls -l syncwatch-kurulum.exe
 
@@ -76,7 +79,9 @@ jobs:
             git clean -fdq
             mkdir -p web/indir
             cp "$RUNNER_TEMP/syncwatch-kurulum.exe" web/indir/syncwatch-kurulum.exe
-            git add web/indir/syncwatch-kurulum.exe
+            # Uygulama bu numarayı kendi numarasıyla karşılaştırıp "Yeni sürüm var" der.
+            echo '{"build":${{ github.run_number }}}' > web/indir/windows.json
+            git add web/indir/syncwatch-kurulum.exe web/indir/windows.json
             git commit -m "Windows uygulaması güncellendi (derleme ${{ github.run_number }})"
             if git push origin HEAD:main; then exit 0; fi
             sleep 5

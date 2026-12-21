@@ -1053,6 +1053,37 @@ body.immersive #camLayer.posL { left: max(12px, env(safe-area-inset-left)); }
 .recGap { margin: 0 0 18px; }
 .profHead { flex-wrap: wrap; row-gap: 10px; }
 
+/* Uygulama içi güncelleme kartı (guncelle.js) */
+.updCard {
+  position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom));
+  transform: translateX(-50%); z-index: 60;
+  width: min(460px, calc(100vw - 24px));
+  display: flex; align-items: center; gap: 14px;
+  padding: 14px 14px 14px 18px; border-radius: var(--radius);
+  background: rgba(24, 24, 24, .96); backdrop-filter: blur(10px);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, .55);
+  animation: updIn .25s ease;
+}
+@keyframes updIn { from { opacity: 0; transform: translate(-50%, 12px); } }
+.updText { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.updText b { font-size: 15px; font-weight: 600; }
+.updMsg { color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+.updBar { height: 4px; border-radius: 99px; background: var(--surface-2); overflow: hidden; margin-top: 4px; }
+.updBar[hidden] { display: none; }
+.updBar i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 99px; transition: width .3s; }
+.updBtns { display: flex; align-items: center; gap: 6px; flex: none; }
+.updBtns button { border: 0; border-radius: 99px; padding: 9px 16px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.updBtns button[hidden] { display: none; }
+.updGo { background: var(--accent); color: var(--accent-ink); }
+.updGo:disabled { opacity: .75; cursor: default; }
+.updLater { background: transparent; color: var(--muted); }
+.updLater:hover { color: var(--text); }
+@media (max-width: 520px) {
+  .updCard { flex-direction: column; align-items: stretch; bottom: calc(84px + env(safe-area-inset-bottom)); }
+  .updBtns { flex-direction: row-reverse; }
+  .updBtns button { flex: 1; }
+}
+
 /* ---------- Profil > İndirilenler (indirilenler.js) ---------- */
 .dlAsk .endAskCard { max-width: 440px; max-height: calc(100dvh - 40px); }
 .dlList { list-style: none; margin: 14px 0 16px; padding: 0; width: 100%; display: grid; gap: 8px; overflow-y: auto; min-height: 0; flex: 0 1 auto; }
