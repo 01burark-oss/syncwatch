@@ -565,7 +565,10 @@ type ChatMsg = { from: string; text: string; time: number };
 type ListItem = { id: string; title: string; by: string; t: number; done?: number; tm?: TmRef };
 type PlayState = { playing: boolean; position: number; serverTime: number; touched: boolean };
 // film: altyazının ait olduğu yapım ("tt0133093" ya da "tt0944947:1:3"); otomatik altyazı buna bakar.
-type SubState = { name: string; data: string; by: string; offset: number; film?: string };
+// assz: .ass metni (gzip + base64), gerçek haliyle çizilir. embed: altyazı videonun
+// (MKV) içindeki bir izdir; herkes kendi videosundan okur, içerik gönderilmez.
+type SubEmbed = { n: number; kind: "ass" | "srt"; lang: string; name: string };
+type SubState = { name: string; data: string; by: string; offset: number; film?: string; assz?: string; embed?: SubEmbed };
 type LinkState = { url: string; by: string };
 // file: torrentte birden fazla video varsa birlikte izlenecek olan.
 type TorrentState = { url: string; by: string; file: { name: string; size: number } | null };
@@ -835,9 +838,15 @@ export class Room extends DurableObject<Env> {
       }
 
       case "subtitle": {
-        if (typeof m.data !== "string" || !m.data || m.data.length > MAX_SUB) return;
+        const data = typeof m.data === "string" ? m.data : "";
+        const assz = typeof m.assz === "string" && /^[A-Za-z0-9+/=]+$/.test(m.assz) ? m.assz : "";
+        const e = m.embed;
+        const embed: SubEmbed | undefined = e && typeof e === "object" && Number.isInteger(e.n) && e.n > 0 && e.n < 1000 && (e.kind === "ass" || e.kind === "srt")
+          ? { n: e.n, kind: e.kind, lang: cleanText(e.lang, 8), name: cleanText(e.name, 80) } : undefined;
+        if (!data && !assz && !embed) return;
+        if (data.length + assz.length > MAX_SUB) return;
         const film = typeof m.film === "string" && /^tt\d{1,10}(:\d{1,3}:\d{1,4})?$/.test(m.film) ? m.film : undefined;
-        this.sub = { name: cleanText(m.name, 200) || "Altyazı", data: m.data, by: me.name, offset: 0, ...(film ? { film } : {}) };
+        this.sub = { name: cleanText(m.name, 200) || "Altyazı", data, by: me.name, offset: 0, ...(film ? { film } : {}), ...(assz ? { assz } : {}), ...(embed ? { embed } : {}) };
         await this.ctx.storage.put("sub", this.sub);
         // quiet: aynı altyazının yeniden ölçeklenmiş hâli (eşitleme), "altyazı ekledi" denmesin.
         this.broadcast({ type: "subtitle", ...this.sub, ...(m.quiet ? { quiet: true } : {}) });

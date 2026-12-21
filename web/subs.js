@@ -25,6 +25,10 @@ let subFilm = "";        // açık videonun yapım kimliği: tt0133093 ya da tt0
 let subAutoName = "";    // en son bakılan video (aynı videoda yeniden aranmasın)
 let subAutoSeq = 0;
 let subAutoWait = null;  // sunucudan izin beklenen arama sonucu
+// .ass/.ssa: ham metin (gerçek haliyle çizilir, assub.js) ya da videonun içindeki iz
+let subAss = "";         // dosyadan/internetten gelen ASS metni
+let subEmbed = null;     // { n, kind, lang, name }: videonun (MKV) içindeki altyazı izi
+let subMsgSeq = 0;
 
 const subLayer = $("subLayer");
 
@@ -42,6 +46,7 @@ function shareSubtitle(name, buf, opts) {
   let text;
   try { text = new TextDecoder("utf-8", { fatal: true }).decode(buf); }
   catch { text = new TextDecoder("windows-1254").decode(buf); }
+  if (assIs(name, text)) return shareAss(name, text, opts);
   const cues = parseSubs(text);
   if (!cues.length) { toast("Bu dosyada altyazı satırı bulunamadı"); return false; }
   const data = JSON.stringify(cues.map((c) => [round2(c.start), round2(c.end), c.text]));
@@ -57,6 +62,27 @@ function shareSubtitle(name, buf, opts) {
 }
 
 const round2 = (x) => Math.round(x * 100) / 100;
+
+// .ass/.ssa: odaya sıkıştırılmış ham metin (assz) gider, herkes gerçek haliyle görür.
+// Eski sayfalar için sığarsa düz satırlar (data) da eklenir.
+function shareAss(name, text, opts) {
+  const cues = assCues(text);
+  if (!cues.length) { toast("Bu dosyada altyazı satırı bulunamadı"); return false; }
+  if (text.length > 12 * 1024 * 1024) { toast("Altyazı dosyası çok büyük"); return false; }
+  setSubs(name, cues, 0, { ass: text });
+  const film = subFilm;
+  assPack(text).then((assz) => {
+    if (assz.length > 880 * 1024) { toast("Altyazı odaya gönderilemeyecek kadar büyük, yalnızca sende görünüyor"); return; }
+    let data = JSON.stringify(cues.map((c) => [round2(c.start), round2(c.end), c.text]));
+    if (data.length + assz.length > 880 * 1024) data = "";
+    const msg = { type: "subtitle", name, data, assz };
+    if (film) msg.film = film;
+    if (opts && opts.quiet) msg.quiet = true;
+    send(msg);
+  }).catch((err) => console.warn("ass paylaşma", err));
+  if (!(opts && opts.quiet)) toast(opts && opts.toast || "Altyazı eklendi · odadaki herkeste görünür");
+  return true;
+}
 
 function parseTime(s) {
   const m = s.trim().match(/^(?:(\d+):)?(\d{1,2}):(\d{1,2})[,.](\d{1,3})/);
@@ -99,6 +125,22 @@ function safeHtml(t) {
 // ---------- Odadan gelenler ----------
 function onSubMessage(m) {
   if (m.type === "subtitle") {
+    const seq = ++subMsgSeq;
+    if (m.embed && typeof m.embed === "object") {
+      if (!sameEmbed(m.embed, subEmbed)) setSubs(m.name, [], Number(m.offset) || 0, { embed: m.embed });
+      else { subName = m.name; subOffset = Number(m.offset) || 0; renderSubMenu(); }
+      if (!m.quiet && m.by !== myName) toast(`${m.by} videodaki altyazıyı açtı`);
+      return;
+    }
+    if (typeof m.assz === "string" && m.assz) {
+      assUnpack(m.assz).then((text) => {
+        if (seq !== subMsgSeq) return;
+        if (text === subAss && m.name === subName) { subOffset = Number(m.offset) || 0; renderSubMenu(); return; }
+        setSubs(m.name, assCues(text), Number(m.offset) || 0, { ass: text });
+        if (!m.quiet && m.by !== myName) toast(`${m.by} altyazı ekledi`);
+      }).catch((err) => console.warn("ass açılamadı", err));
+      return;
+    }
     let cues = [];
     try {
       cues = JSON.parse(m.data)
@@ -120,15 +162,27 @@ function onSubMessage(m) {
   }
 }
 
-function setSubs(name, cues, offset) {
+function setSubs(name, cues, offset, extra) {
   subName = name;
   // HTML her zaman burada, güvenli biçimde üretilir.
   for (const c of cues) c.html = safeHtml(c.text);
   subCues = cues;
   subOffset = offset;
+  const ass = (extra && extra.ass) || "";
+  const embed = (extra && extra.embed) || null;
+  const was = subAss, wasEmbed = subEmbed;
+  subAss = ass;
+  subEmbed = embed;
+  if (embed) { if (!sameEmbed(embed, wasEmbed)) embedOpen(); }
+  else {
+    embedStop();
+    if (ass && ass !== was) assOpenText(ass);
+    else if (!ass) assHide();
+  }
   renderSubMenu();
   renderSubNow(true);
 }
+function sameEmbed(a, b) { return !!a && !!b && a.n === b.n && a.kind === b.kind; }
 
 // ---------- Ekrana çizme ----------
 let lastSubHtml = null;
@@ -153,6 +207,7 @@ function renderSubNow(force) {
 }
 (function loop() {
   if (subCues.length) renderSubNow(false);
+  if (assInst) assApply();
   requestAnimationFrame(loop);
 })();
 
@@ -204,18 +259,23 @@ function setOffset(o, auto) {
 
 // ---------- Menü (oynatıcıdaki altyazı butonu) ----------
 function renderSubMenu() {
-  const has = subCues.length > 0;
+  const has = subCues.length > 0 || !!subEmbed || !!subAss;
+  if (typeof renderEmbedList === "function") renderEmbedList();
   $("smEmpty").hidden = has || findOpen;
   $("smHas").hidden = !has || findOpen;
   $("smFind").hidden = !findOpen;
   $("cSubs").classList.toggle("on", has && subOn);
   if (typeof renderSubAuto === "function") renderSubAuto();
   if (!has) return;
-  $("smName").textContent = subName;
+  // .ass kendi boyut ve konumuyla çizilir; bu ayarlar yalnızca düz altyazı için.
+  const assLook = (subAss || (subEmbed && subEmbed.kind === "ass")) && assSupported();
+  for (const el of document.querySelectorAll("#smHas .smLook")) el.hidden = assLook;
+  $("smName").textContent = subName + (subEmbed && embMissing ? " · açtığın videoda bu iz yok" : "");
   $("smShow").setAttribute("aria-checked", subOn ? "true" : "false");
   $("smOffset").textContent = fmtOffset(subOffset);
-  $("smAuto").disabled = syncBusy || !aiAvailable;
-  if (!syncBusy) $("smAutoSub").textContent = aiAvailable
+  $("smAuto").disabled = syncBusy || !aiAvailable || !!subEmbed;
+  if (subEmbed) $("smAutoSub").textContent = "Videonun kendi altyazısı, zaten eşit";
+  else if (!syncBusy) $("smAutoSub").textContent = aiAvailable
     ? "Yapay zekâ ~45 sn sesi dinleyip altyazıyı konuşmaya oturtur"
     : "Şu an kullanılamıyor, ±0,5 ile ayarla";
 }
@@ -340,7 +400,7 @@ async function pickFound(r) {
     const res = await fetch(`/api/subs/get?u=${encodeURIComponent(r.url)}`);
     if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error || "Altyazı indirilemedi"); }
     const buf = await res.arrayBuffer();
-    const name = r.name || (/\.(srt|vtt)$/i.test(r.release) ? r.release : r.release + ".srt");
+    const name = r.name || (/\.(srt|vtt|ass|ssa)$/i.test(r.release) ? r.release : r.release + ".srt");
     if (shareSubtitle(name, buf)) findUrl = r.url;
   } catch (err) {
     toast(String(err && err.message || err));
@@ -411,7 +471,7 @@ function syncSource() {
 // 23,976 fps) göre yapılmış olabilir, o zaman altyazı ölçeklenip yeniden denenir.
 // Ses izi okunamazsa eski yol: tek parça, gerçek zamanlı dinleme.
 async function autoSync(quiet) {
-  if (syncBusy || !subCues.length) return;
+  if (syncBusy || !subCues.length || subEmbed) return;
   const source = syncSource();
   if (!source) { if (quiet) return; toast(typeof linkMode !== "undefined" && linkMode ? "Otomatik eşitleme linkten izlerken çalışmaz, ±0,5 ile ayarlayabilirsin" : "Önce video dosyasını seç"); return; }
   syncBusy = true;
@@ -458,7 +518,10 @@ async function autoSync(quiet) {
       r = solveSync(slowWins, spansList);
     }
     if (subKey() !== cuesAtStart) return;
-    if (r.scale !== 1) {
+    if (r.scale !== 1 && subAss) {
+      // .ass: metindeki zamanlar ölçeklenip odaya yeniden paylaşılır.
+      shareAss(subName, assRescale(subAss, r.scale), { quiet: true });
+    } else if (r.scale !== 1) {
       // Kare hızı farkı: satırlar ölçeklenip odaya yeniden paylaşılır.
       const scaled = subCues.map((c) => ({ start: round2(c.start * r.scale), end: round2(c.end * r.scale), text: c.text }));
       const data = JSON.stringify(scaled.map((c) => [c.start, c.end, c.text]));
@@ -795,6 +858,161 @@ function toWav16k(chunks, rate) {
   return new Blob([buf], { type: "audio/wav" });
 }
 
+// ---------- Videonun içindeki altyazılar (MKV) ----------
+// Tarayıcı MKV'deki altyazı izlerini göstermez. mkvsub.js dosyayı kendisi okur.
+// Odaya yalnızca "videonun şu izi" bilgisi gider (embed); herkes kendi
+// videosundan okur, böylece büyük anime altyazıları ve yazı tipleri ağdan geçmez.
+let embProbeCache = null;   // { key, src, p }
+let embFontCache = null;    // { key, p }
+let embTracks = [];         // açık videodaki altyazı izleri (menü için)
+let embScan = null;
+let embRun = 0;
+let embMissing = false;
+
+function embedSource() {
+  if (myFileObj) return { src: myFileObj, key: `f:${myFileObj.name}:${myFileObj.size}` };
+  if (typeof linkMode === "undefined" || linkMode !== "stream") return null;
+  const st = (typeof tStream !== "undefined" && tStream) || (typeof dls !== "undefined" && dls) || null;
+  const cur = video.currentSrc || video.src || "";
+  if (!st || !st.size || !/^https?:/.test(cur)) return null;
+  try {
+    const u = new URL(cur);
+    u.searchParams.set("n", `m${Date.now()}`);
+    return { src: { url: u.href, size: st.size }, key: `u:${st.name || ""}:${st.size}` };
+  } catch { return null; }
+}
+function embProbe() {
+  const s = embedSource();
+  if (!s) return Promise.resolve(null);
+  if (embProbeCache && embProbeCache.key === s.key) return embProbeCache.p;
+  const p = mkvProbe(s.src).catch((err) => { console.warn("mkv okunamadı", err); return null; });
+  embProbeCache = { key: s.key, src: s.src, p };
+  return p;
+}
+function embFind(info, e) {
+  if (!info || !e) return null;
+  return info.tracks.find((t) => t.num === e.n && t.kind === e.kind) || info.tracks.find((t) => t.kind === e.kind && t.lang === e.lang) || null;
+}
+const EMB_LANGS = { tur: "Türkçe", tr: "Türkçe", eng: "İngilizce", en: "İngilizce", jpn: "Japonca", ja: "Japonca", ara: "Arapça", ger: "Almanca", deu: "Almanca", fre: "Fransızca", fra: "Fransızca", spa: "İspanyolca", ita: "İtalyanca", por: "Portekizce", rus: "Rusça" };
+function embLabel(t) {
+  const lang = EMB_LANGS[t.lang] || "";
+  const name = t.name && t.name.toLowerCase() !== (lang || "").toLowerCase() ? t.name : "";
+  return [lang, name].filter(Boolean).join(" · ") || `Altyazı ${t.num}`;
+}
+function embTurkish(tracks) {
+  const tr = tracks.filter((t) => t.lang === "tur" || t.lang === "tr" || /türk|turk/i.test(t.name));
+  const score = (t) => (t.kind === "ass" ? 4 : 0) + (t.forced || /forced|zorunlu|şarkı|song|sign/i.test(t.name) ? -8 : 0) + (t.def ? 1 : 0);
+  return tr.sort((a, b) => score(b) - score(a))[0] || null;
+}
+
+function shareEmbed(t, opts) {
+  const e = { n: t.num, kind: t.kind, lang: String(t.lang || "").slice(0, 8), name: embLabel(t).slice(0, 80) };
+  const name = `${e.name} (videonun içinden)`;
+  setSubs(name, [], 0, { embed: e });
+  send({ type: "subtitle", name, data: "", embed: e });
+  toast((opts && opts.toast) || "Videodaki altyazı açıldı · odadaki herkeste görünür");
+}
+
+function embedStop() {
+  embRun++;
+  embMissing = false;
+  if (embScan) { embScan.stop(); embScan = null; }
+}
+
+function embAddCue(c) {
+  c.html = safeHtml(c.text);
+  let i = subCues.length;
+  while (i > 0 && subCues[i - 1].start > c.start) i--;
+  subCues.splice(i, 0, c);
+}
+
+async function embedOpen() {
+  embedStop();
+  const run = embRun;
+  const want = subEmbed;
+  const s = embedSource();
+  const info = await embProbe();
+  if (run !== embRun || want !== subEmbed) return;
+  const tr = embFind(info, want);
+  subCues = [];
+  lastSubHtml = null;
+  if (!tr) {
+    assHide();
+    embMissing = !!s;
+    renderSubMenu();
+    return;
+  }
+  if (tr.kind === "ass") assShow(assHeader(tr.header)).then((ok) => { if (ok && run === embRun) assLoadVideoFonts(); });
+  else assHide();
+  embScan = mkvScan(s.src, info, {
+    track: tr,
+    getTime: () => video.currentTime,
+    onEvents: (evs) => {
+      if (run !== embRun) return;
+      for (const ev of evs) {
+        let text;
+        if (tr.kind === "ass") { assChunk(ev); text = assChunkText(ev.data); }
+        else text = cleanCueText(ev.data);
+        if (text) embAddCue({ start: ev.start, end: ev.end, text });
+      }
+      renderSubNow(true);
+      if (subCues.length === evs.length) renderSubMenu();
+    },
+  });
+}
+
+// Videodaki (MKV) yazı tipleri: ASS çizilirken kullanılır.
+async function assLoadVideoFonts() {
+  const info = await embProbe();
+  const c = embProbeCache;
+  if (!info || !info.fonts.length || !c) return;
+  if (!embFontCache || embFontCache.key !== c.key) embFontCache = { key: c.key, p: mkvFontData(c.src, info).catch(() => []) };
+  const key = embFontCache.key;
+  const list = await embFontCache.p;
+  assAddFonts(key, list);
+}
+async function assOpenText(text) {
+  if (await assShow(text)) assLoadVideoFonts();
+}
+
+function renderEmbedList() {
+  const box = $("smEmbed");
+  if (!box) return;
+  box.hidden = findOpen || !embTracks.length;
+  if (box.hidden) return;
+  box.textContent = "";
+  const head = document.createElement("p");
+  head.className = "smEmbedHead";
+  head.textContent = "Videodaki altyazılar";
+  box.append(head);
+  for (const t of embTracks) {
+    const b = document.createElement("button");
+    b.type = "button";
+    const cur = subEmbed && subEmbed.n === t.num && subEmbed.kind === t.kind && !embMissing;
+    b.className = "vmRow" + (cur ? " current" : "");
+    const span = document.createElement("span");
+    const strong = document.createElement("strong");
+    strong.textContent = embLabel(t);
+    const small = document.createElement("small");
+    small.textContent = [cur ? "Odada açık" : "", t.kind === "ass" ? "Renkli, efektli (ASS)" : "Düz yazı", t.forced ? "Yalnızca yazılar" : ""].filter(Boolean).join(" · ");
+    span.append(strong, small);
+    b.append(span);
+    b.addEventListener("click", () => { if (!cur) shareEmbed(t); setTimeout(renderSubMenu, 0); });
+    box.append(b);
+  }
+}
+
+// Yeni video açılınca: izleri listele; odadaki altyazı videonun içindense yeniden oku.
+// Cihazdaki dosyada app.js çağırır (dosya hazır olunca), akışta video olayı.
+video.addEventListener("loadedmetadata", () => { if (!myFileObj && embedSource()) onSubVideoReady(); });
+async function onSubVideoReady() {
+  const info = await embProbe();
+  embTracks = info ? info.tracks : [];
+  if (subEmbed) embedOpen();
+  else if (subAss && assInst) assLoadVideoFonts();
+  renderSubMenu();
+}
+
 // ---------- Otomatik Türkçe altyazı ----------
 // Video açılınca (meta yüklenince) dosya adından film bulunur, Türkçe altyazılar
 // sunucudan alınır. Odada bu filmin altyazısı yoksa sunucuya "ben arıyorum"
@@ -825,6 +1043,16 @@ async function subAutoStart() {
   subAutoWait = null;
   const seq = ++subAutoSeq;
   try {
+    // Önce videonun içine bak (anime MKV'lerinde altyazı çoğu zaman içindedir).
+    const info = await embProbe();
+    if (seq !== subAutoSeq) return;
+    if (subEmbed && embedSource() && !embFind(info, subEmbed)) {
+      // Odadaki altyazı önceki videonun içindendi (ör. sıradaki bölüme geçildi).
+      send({ type: "subClear" });
+      setSubs("", [], 0);
+    }
+    const tr = info && subAutoOn && !subCues.length && !subAss && !subEmbed ? embTurkish(info.tracks) : null;
+    if (tr) { shareEmbed(tr, { toast: "Videodaki Türkçe altyazı açıldı" }); return; }
     const p = new URLSearchParams({ name, lang: "tur" });
     if (myFileObj) {
       const h = await movieHash(myFileObj).catch(() => "");
@@ -856,7 +1084,7 @@ async function subAutoAnswer(m) {
       if (!res.ok) continue;
       const buf = await res.arrayBuffer();
       if (w.seq !== subAutoSeq) return;
-      const name = r.name || (/\.(srt|vtt)$/i.test(r.release) ? r.release : r.release + ".srt");
+      const name = r.name || (/\.(srt|vtt|ass|ssa)$/i.test(r.release) ? r.release : r.release + ".srt");
       if (!shareSubtitle(name, buf, { toast: "Türkçe altyazı bulundu ve eklendi" })) continue;
       findUrl = r.url;
       // Dosyayla birebir eşleşen altyazı zaten doğru zamanlıdır.

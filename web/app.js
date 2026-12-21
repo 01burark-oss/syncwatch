@@ -840,6 +840,7 @@ function loadFile(f) {
     if (typeof renderOffer === "function") { renderOffer(); renderUploadUi(); }
     send({ type: "file", file: myFile });
     if (typeof onMyFileChanged === "function") onMyFileChanged();
+    if (typeof onSubVideoReady === "function") onSubVideoReady();
     $("readyOverlay").hidden = false;
     checkFiles();
     watchAudio(f, ext);
@@ -958,7 +959,7 @@ function handleDb() {
   });
 }
 async function saveHandle(f) {
-  if (!f || !f._handle || !window.indexedDB || /\.(srt|vtt)$/i.test(f.name)) return;
+  if (!f || !f._handle || !window.indexedDB || /\.(srt|vtt|ass|ssa)$/i.test(f.name)) return;
   try {
     const db = await handleDb();
     const tx = db.transaction("h", "readwrite");
@@ -1061,7 +1062,7 @@ function watchAudio(f, ext) {
 // Seçilen/bırakılan dosyalar: video + altyazı birlikte gelebilir.
 function openFiles(list, src) {
   const files = [...(list || [])];
-  const isSub = (x) => /\.(srt|vtt)$/i.test(x.name);
+  const isSub = (x) => /\.(srt|vtt|ass|ssa)$/i.test(x.name);
   const vid = files.find((x) => !isSub(x));
   // Birkaç bölüm birlikte seçildiyse diğerleri sıradaki bölüm için akılda tutulur.
   if (typeof cwQueueFiles === "function") cwQueueFiles(files.filter((x) => !isSub(x)));
@@ -1079,7 +1080,7 @@ for (const id of ["fileInput", "fileInput2"]) {
       e.preventDefault();
       window.showOpenFilePicker({
         multiple: true,
-        types: [{ description: "Video ve altyazı", accept: { "video/*": [".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi"], "text/plain": [".srt", ".vtt"] } }],
+        types: [{ description: "Video ve altyazı", accept: { "video/*": [".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi"], "text/plain": [".srt", ".vtt", ".ass", ".ssa"] } }],
       }).then(async (hs) => {
         const files = [];
         for (const h of hs) {

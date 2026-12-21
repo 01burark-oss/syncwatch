@@ -164,7 +164,7 @@ function episodeOf(name: string): { s: number | null; e: number } | null {
 }
 
 export async function pickFromZip(b: Uint8Array, season: number | null, episode: number | null): Promise<Uint8Array> {
-  let files = zipEntries(b).filter((f) => /\.(srt|vtt)$/i.test(f.name) && !/(^|\/)(__MACOSX\/|\._)/.test(f.name) && (f.method === 0 || f.method === 8));
+  let files = zipEntries(b).filter((f) => /\.(srt|vtt|ass|ssa)$/i.test(f.name) && !/(^|\/)(__MACOSX\/|\._)/.test(f.name) && (f.method === 0 || f.method === 8));
   if (!files.length) throw new Error("Arşivde .srt altyazı yok");
   if (episode != null) {
     const hit = files.filter((f) => {

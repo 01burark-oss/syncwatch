@@ -632,6 +632,13 @@ body.immersive #fsBtn .fsOut { display: block; }
 .videoWrap:not(.cHidden) .subLayer { bottom: calc(var(--ctrlH, 76px) + 12px); }
 body.immersive .subLayer { font-size: clamp(18px, 3.2vw, 40px); }
 
+/* .ass altyazılar (assub.js): videonun üstündeki tuval. Açıkken düz yazı
+   katmanı görünmez kalır (küçük pencere yazısı için içi dolu tutulur). */
+.assLayer { z-index: 2; pointer-events: none; }
+html.assOn .subLayer { opacity: 0; }
+.videoWrap.empty .assLayer, .ytMode .assLayer { display: none; }
+.smEmbedHead { margin: 6px 0 0; padding: 6px 12px 2px; font-size: 12px; color: var(--muted); }
+
 /* Emoji tepkileri */
 .reactLayer { position: absolute; inset: 0; z-index: 3; pointer-events: none; overflow: hidden; }
 .flyEmoji {

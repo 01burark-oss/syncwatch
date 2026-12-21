@@ -18,7 +18,7 @@ Her şey Cloudflare'de çalışır, ayrı bir sunucu yoktur.
   - 1 saniyeden büyük fark: direkt o saniyeye atlar.
   - 0,15 – 1 saniye arası fark: oynatma hızını %5–10 değiştirerek fark edilmeden yakalar.
 - **Dosya kontrolü:** İki tarafın dosyasının süresi farklıysa uyarı çıkar.
-- **Altyazı:** `.srt` veya `.vtt` dosyası yerelden yüklenir.
+- **Altyazı:** `.srt`, `.vtt` ya da `.ass`/`.ssa` dosyası yerelden yüklenir. `.ass` altyazılar (anime) renk, konum, yazı tipi ve efektleriyle gerçek haliyle çizilir (JASSUB, libass). MKV'nin içindeki altyazılar (ASS ya da düz SRT) ve ekli yazı tipleri de okunur; videoda Türkçe altyazı varsa kendiliğinden açılır.
 - **iPhone:** Safari kullanıcı dokunmadan video başlatmadığı için dosya seçildikten sonra bir kez "Hazırım" butonuna basılır.
 - Biri odadan çıkarsa video herkeste durur.
 - **Kısa kopmalar:** Bağlantısı kendiliğinden kopan kişi 15 saniye beklenir. O sürede dönerse film hiç durmaz, sesli sohbet ve kamera da kopmaz. Dönmezse film onun kaldığı yere alınıp durur.
@@ -62,9 +62,9 @@ Tarayıcılar MKV / HEVC / gömülü altyazıların çoğunu oynatmaz. En soruns
 
 ```sh
 ffmpeg -i bolum.mkv -c:v libx264 -preset veryfast -crf 22 -c:a aac -b:a 160k -movflags +faststart bolum.mp4
-# gömülü altyazıyı ayrı dosyaya çıkarmak için:
-ffmpeg -i bolum.mkv -map 0:s:0 bolum.srt
 ```
+
+MKV'nin içindeki altyazıları çıkarmaya gerek yoktur: uygulama onları dosyadan kendisi okur (Altyazı menüsü > "Videodaki altyazılar"). MP4'e dönüştürürsen altyazı ve yazı tipleri kaybolur; anime için MKV olarak bırakmak daha iyidir.
 
 Video zaten H.264 ise yalnızca kapsayıcıyı değiştirmek çok daha hızlıdır: `ffmpeg -i bolum.mkv -c:v copy -c:a aac bolum.mp4`
 

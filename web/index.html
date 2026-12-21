@@ -330,7 +330,7 @@
               <p class="menuHead">Altyazı</p>
               <div id="smEmpty">
                 <button id="smFind1" class="vmRow" type="button"><span><strong>✨ Altyazı bul</strong><small>Film adına göre internette arar, odaya ekler</small></span></button>
-                <button id="smAdd" class="vmRow" type="button"><span><strong>Altyazı ekle</strong><small>.srt veya .vtt · odadaki herkeste görünür</small></span></button>
+                <button id="smAdd" class="vmRow" type="button"><span><strong>Altyazı ekle</strong><small>.srt, .vtt ya da .ass · odadaki herkeste görünür</small></span></button>
               </div>
               <div id="smHas" hidden>
                 <button id="smShow" class="vmRow" type="button" role="menuitemcheckbox" aria-checked="true">
@@ -368,6 +368,7 @@
                 <button id="smReplace" class="vmRow" type="button"><span><strong>Dosyadan altyazı seç</strong></span></button>
                 <button id="smClear" class="vmRow danger" type="button"><span><strong>Altyazıyı kaldır</strong></span></button>
               </div>
+              <div id="smEmbed" class="smEmbed" hidden></div>
               <button id="smAutoFind" class="vmRow" type="button" role="menuitemcheckbox" aria-checked="true">
                 <span><strong>Otomatik Türkçe altyazı</strong><small>Film açılınca bulur, ekler ve zamanlar</small></span>
                 <span class="switch" aria-hidden="true"></span>
@@ -398,7 +399,7 @@
 
           <div id="placeholder" class="dropzone">
             <label class="pick">
-              <input id="fileInput" type="file" accept="video/*,.mkv,.mp4,.webm,.mov,.m4v,.srt,.vtt" multiple>
+              <input id="fileInput" type="file" accept="video/*,.mkv,.mp4,.webm,.mov,.m4v,.srt,.vtt,.ass,.ssa" multiple>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
               <strong>İzlenecek dosyayı seç</strong>
               <span>ya da buraya sürükle</span>
@@ -478,10 +479,10 @@
           <span class="spacer"></span>
           <a id="saveLink" class="ghost small deskOnly" hidden>Cihaza kaydet</a>
           <label class="ghost small deskOnly">
-            <input id="subInput" type="file" accept=".srt,.vtt">
+            <input id="subInput" type="file" accept=".srt,.vtt,.ass,.ssa">
             Altyazı
           </label>
-          <input id="fileInput2" type="file" accept="video/*,.mkv,.mp4,.webm,.mov,.m4v,.srt,.vtt" multiple hidden>
+          <input id="fileInput2" type="file" accept="video/*,.mkv,.mp4,.webm,.mov,.m4v,.srt,.vtt,.ass,.ssa" multiple hidden>
           <button id="changeBtn" class="ghost small deskOnly" type="button" aria-haspopup="true">Değiştir</button>
           <div id="fileMenu" class="voiceMenu fileMenu" hidden>
             <p class="menuHead">Son açtıkların</p>
@@ -663,6 +664,8 @@
   <script src="list.js"></script>
   <script src="catalog.js"></script>
   <script src="home.js"></script>
+  <script src="mkvsub.js"></script>
+  <script src="assub.js"></script>
   <script src="subs.js"></script>
   <script src="player.js"></script>
   <script src="ambi.js"></script>
