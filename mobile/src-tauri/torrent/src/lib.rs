@@ -650,6 +650,9 @@ impl Engine {
             }
             return Ok(());
         }
+        // Disk hatasında (ör. yer bitti) librqbit torrenti kapatır ama
+        // wait_until_completed hiç dönmez; hata burada yakalanır. Torrent oturumdan da
+        // silinir, yoksa "Tekrar dene" aynı hatalı kaydı geri alırdı.
         if let Some(store) = store {
             // Önbellekle izleme: dosya hiç "bitmez"; pencere oynatılan yerle ilerler.
             let mut ready = false;
@@ -658,6 +661,11 @@ impl Engine {
                 if self.inner.lock().unwrap().gen != gen {
                     session.ratelimits.set_download_bps(None);
                     return Ok(());
+                }
+                if let Some(e) = handle.stats().error {
+                    session.ratelimits.set_download_bps(None);
+                    let _ = session.delete(handle.id().into(), false).await;
+                    anyhow::bail!(e);
                 }
                 ready |= self.cache_tick(&handle, &store);
                 let (play, ahead, cap) = {
@@ -675,7 +683,21 @@ impl Engine {
                 tokio::time::sleep(Duration::from_millis(ms)).await;
             }
         }
-        handle.wait_until_completed().await?;
+        let done = loop {
+            if let Ok(r) = tokio::time::timeout(Duration::from_secs(1), handle.wait_until_completed()).await {
+                break r;
+            }
+            if self.inner.lock().unwrap().gen != gen {
+                return Ok(());
+            }
+            if let Some(e) = handle.stats().error {
+                break Err(anyhow::anyhow!(e));
+            }
+        };
+        if let Err(e) = done {
+            let _ = session.delete(handle.id().into(), false).await;
+            return Err(e);
+        }
         *self.cursor.lock().await = None;
         let path = find_file(&out, &file).ok_or_else(|| anyhow::anyhow!("inen dosya bulunamadı"))?;
         // Önce "bitti" de (inerken izleyen artık dosyadan okusun), sonra torrenti kapat.
