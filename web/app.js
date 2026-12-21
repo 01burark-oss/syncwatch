@@ -683,7 +683,9 @@ function applyState(force) {
   const dur = video.duration || Infinity;
 
   if (state.playing && target >= dur) {
-    if (!video.paused) doPause();
+    // Video saatten biraz geride olabilir: son anını oynatıp kendisi bitsin. Burada
+    // durdurulursa "ended" gelmez, oda da hâlâ oynuyor görünür.
+    if (!video.paused && dur - video.currentTime > HARD_SYNC) doPause();
     return;
   }
 
