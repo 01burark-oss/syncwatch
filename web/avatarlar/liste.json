@@ -1,1 +1,4 @@
-{}
+{
+  "buwwak": { "normal": "buwwak-normal.png", "mutlu": "buwwak-mutlu.png", "gulme": "buwwak-gulme.png", "sasirma": "buwwak-sasirma.png", "uzgun": "buwwak-uzgun.png", "kizgin": "buwwak-kizgin.png" },
+  "yamur": { "normal": "yamur-normal.png", "mutlu": "yamur-mutlu.png", "gulme": "yamur-gulme.png", "sasirma": "yamur-sasirma.png", "uzgun": "yamur-uzgun.png", "kizgin": "yamur-kizgin.png" }
+}

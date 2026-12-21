@@ -18,6 +18,12 @@ body.immersive .videoWrap.cHidden .sitBox { bottom: max(10px, env(safe-area-inse
    biraz yaklaşır, eller ortada buluşur. Hareketler küçük tutulur ki eller ayrılmasın. */
 .sitAv.self svg, .sitAv.self .sitImg { transform: scaleX(-1); }
 .sitBox.duo .sitAv + .sitAv { margin-left: calc(var(--sitW) * -.16); }
+/* Hazır çizimler (avatarlar/): boy ölçülü, genişlik resme göre; eller kenarda buluşur. */
+.sitAv.img { width: auto; }
+.sitAv.img .sitImg { height: calc(var(--sitW) * 1.9); width: auto; }
+.sitBox.duo .sitAv.img + .sitAv.img { margin-left: calc(var(--sitW) * -.12); }
+.sitAv.img .sitBucket { left: 14%; top: 40%; animation: none; }
+.sitAv.img.self .sitBucket { left: auto; right: 14%; }
 .sitAv svg, .sitAv .sitImg {
   display: block; width: 100%; height: auto; overflow: visible;
   image-rendering: pixelated; filter: drop-shadow(0 3px 5px rgba(0,0,0,.55));
@@ -48,9 +54,9 @@ body.immersive .videoWrap.cHidden .sitBox { bottom: max(10px, env(safe-area-inse
 .sitAv[data-mood="laugh"] { animation: sitLaugh .18s ease-in-out 10; }
 .sitAv[data-mood="shock"] { animation: sitJump .6s cubic-bezier(.2,.8,.3,1); }
 .sitAv[data-mood="sad"] { animation: sitDroop 2s ease forwards; }
-.sitAv[data-mood="sad"] > svg, .sitAv[data-mood="sad"] > .sitImg { filter: drop-shadow(0 3px 5px rgba(0,0,0,.55)) saturate(.4) brightness(.85); }
+.sitAv[data-mood="sad"] > svg { filter: drop-shadow(0 3px 5px rgba(0,0,0,.55)) saturate(.4) brightness(.85); }
 .sitAv[data-mood="angry"] { animation: sitShake .1s linear 14; }
-.sitAv[data-mood="angry"] > svg, .sitAv[data-mood="angry"] > .sitImg { filter: drop-shadow(0 3px 5px rgba(0,0,0,.55)) sepia(1) saturate(5) hue-rotate(-40deg); }
+.sitAv[data-mood="angry"] > svg { filter: drop-shadow(0 3px 5px rgba(0,0,0,.55)) sepia(1) saturate(5) hue-rotate(-40deg); }
 .sitAv[data-mood="nod"] { animation: sitHop .45s ease 2; }
 .sitAv[data-mood="hype"] { animation: sitHop .3s ease 4; }
 .sitAv[data-mood="throw"] { animation: sitThrow .5s ease 2; }
