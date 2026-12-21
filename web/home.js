@@ -151,6 +151,9 @@ function drawGenreView(box, view, onBack) {
 function openHomeGenre(view) {
   homeGenre = view;
   $("pgHome").classList.add("inGenre");
+  // Sıralar yenilenirken açıldıysa soluk ve tıklanamaz kalmasın (loadHome artık dokunmaz).
+  $("homeRows").classList.remove("homeSwap");
+  $("homeRows").style.minHeight = "";
   drawGenreView($("homeRows"), view, closeHomeGenre);
   window.scrollTo(0, 0);
 }
