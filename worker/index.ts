@@ -1194,7 +1194,11 @@ export class Room extends DurableObject<Env> {
 
   private async finalLeave(me: Attachment, rest: WebSocket[], g: Ghost | null) {
     const now = Date.now();
-    if (this.hold && this.hold.id === me.id) this.hold = null;
+    if (this.hold && this.hold.id === me.id) {
+      // Film zaten durmuş bekliyor; kalanlar gidenin toparlanmasını beklemesin.
+      this.hold = null;
+      this.broadcast({ ...this.stateMsg(me.name), byId: me.id, text: "left" }, rest);
+    }
     if (this.ask) {
       if (this.ask.id === me.id) this.clearAsk(rest);
       else await this.maybeStart(rest);
