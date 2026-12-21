@@ -147,6 +147,7 @@ function sitBox() {
 // web/avatarlar/liste.json  {"hesapadı": {"normal": "x.png", "gulme": "...", ...,
 //   "seq": {"kizgin": {"src": "x-kizgin-anim.png", "n": 8, "fps": 10, "loop": 1}}}}
 // seq: o tepki için kare kare animasyon (kareler tek şeritte yan yana, normal kareyle aynı boyda).
+// "order": [0,1,2,3,4,3,4] gibi kare sırası (0 tabanlı); yoksa 0..n-1.
 // Hesap adı küçük harfle anahtardır. Olmayan ifade için "normal" kullanılır.
 // Listede olmayan hesaplara yukarıdaki üretilmiş karakter çizilir.
 const SIT_FRAME = { love: "mutlu", comfort: "normal", laugh: "gulme", shock: "sasirma", sad: "uzgun", angry: "kizgin", nod: "mutlu", hype: "mutlu", catch: "mutlu", throw: "normal", startle: "sasirma" };
@@ -239,26 +240,38 @@ function sitAct(el, mood, ms) {
   const im = el.querySelector(".sitImg"), fr = im && sitFrames(el.dataset.n);
   const key = SIT_FRAME[mood];
   const sq = fr && fr.seq && fr.seq[key];
+  clearInterval(el._seqI);
   let seqEl = el.querySelector(".sitSeq");
   if (seqEl) seqEl.remove();
   el.classList.remove("seq");
   if (sq && im.offsetWidth) {
     // Kare kare animasyon: tek şerit resim (kareler yan yana), CSS steps() ile oynar.
+    // Kareler sırayla JS ile değiştirilir; "order" verilirse kareler o sırayla
+    // (tekrarlı) oynar, ör. ayağını 4 kez vurması için 3,4,3,4...
     const n = sq.n || 8, fps = sq.fps || 10, loops = sq.loop || 1;
-    const dur = n / fps;
+    let order = Array.isArray(sq.order) && sq.order.length ? sq.order : [...Array(n).keys()];
+    if (loops > 1) order = [].concat(...Array(loops).fill(order));
+    const dur = order.length / fps;
     seqEl = document.createElement("div");
     seqEl.className = "sitSeq";
     seqEl.style.width = im.offsetWidth + "px";
     seqEl.style.height = im.offsetHeight + "px";
     seqEl.style.backgroundImage = `url("avatarlar/${sq.src}")`;
     seqEl.style.backgroundSize = `${n * 100}% 100%`;
-    seqEl.style.setProperty("--n", n);
-    seqEl.style.animation = `sitSeq ${dur}s steps(${n}, jump-none) ${sq.hold ? 1 : loops} both`;
+    const show = (k) => { seqEl.style.backgroundPosition = `${n > 1 ? (k / (n - 1)) * 100 : 0}% 0`; };
+    show(order[0]);
+    let step = 0;
+    el._seqI = setInterval(() => {
+      step++;
+      if (step >= order.length) { clearInterval(el._seqI); return; }
+      show(order[step]);
+    }, 1000 / fps);
     el.classList.add("seq");
     el.insertBefore(seqEl, im);
-    ms = Math.max(ms, dur * loops * 1000 + (sq.hold || 0));
+    ms = Math.max(ms, dur * 1000 + (sq.hold || 0));
   } else if (fr) im.src = "avatarlar/" + (fr[key] || fr.normal);
   el._sitT = setTimeout(() => {
+    clearInterval(el._seqI);
     el.dataset.mood = "";
     el.classList.remove("seq");
     const q = el.querySelector(".sitSeq");
