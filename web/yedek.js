@@ -18,6 +18,7 @@
   const video = document.getElementById("video");
   if (!video) return;
   const P_MEDIA = HTMLMediaElement.prototype;
+  const P_VIDEO = HTMLVideoElement.prototype;
   const P_EL = Element.prototype;
   const srcDesc = Object.getOwnPropertyDescriptor(P_MEDIA, "src");
 
@@ -44,6 +45,7 @@
   URL.revokeObjectURL = function (u) { blobs.delete(u); return origRevoke(u); };
 
   let mode = 0;      // 0: kapalı, 1: yedek deneniyor, 2: yedek oynatıyor
+  let trySrc = "";   // denenen kaynağın adresi (deneme sürerken kaynak değişti mi?)
   let run = 0;       // her denemede artar (eski denemenin işleri bırakılır)
   let P = null;      // libmedia AVPlayer
   let AV = null;     // AVPlayer sınıfı
@@ -76,6 +78,7 @@
     "durationchange", "timeupdate", "play", "pause", "ratechange", "resize", "volumechange"];
   const onNative = (e) => {
     if (!e.isTrusted) return;
+    dropIfChanged();
     if (mode) { e.stopImmediatePropagation(); return; }
     if (!supported) return;
     const noPicture = e.type === "loadedmetadata" && !video.videoWidth && !video.videoHeight;
@@ -94,19 +97,27 @@
     return modP;
   }
 
+  // Yedek açılırken başka bir video seçildiyse (ya da video kapatıldıysa) denemeyi bırak.
+  function dropIfChanged() { if (mode === 1 && srcDesc.get.call(video) !== trySrc) stop(); }
+
+  const msOf = (sec, bas) => BigInt(Math.round(sec * 1000 + bas));
+
   async function takeOver(s, why) {
     const my = ++run;
     mode = 1;
+    trySrc = srcDesc.get.call(video);
     try { P_MEDIA.pause.call(video); } catch {}
     const t0 = performance.now();
     let p = null;
     let layer = null;
     try {
       await loadLib();
+      dropIfChanged();
       if (my !== run) return;
       layer = document.createElement("div");
       layer.className = "yedekKatman";
       video.after(layer);
+      box = layer;
       p = new AV({
         container: layer,
         wasmBaseUrl: location.origin + LM_BASE,
@@ -118,6 +129,7 @@
       // torrent) her istekte en fazla 1 MB verir, takılınca 503 döner.
       const src = typeof s.src === "string" ? urlLoader(s.src, ext) : s.src;
       await p.load(src, ext ? { ext } : {});
+      dropIfChanged();
       if (my !== run) throw new Error("vazgeçildi");
       const vs = p.getStreams().find((x) => x.mediaType === "Video" && !(x.disposition & 0x400)); // kapak resmi değil
       if (!vs) throw new Error("görüntü izi yok");
@@ -125,22 +137,33 @@
       const w = (cp && cp.width) || 0, h = (cp && cp.height) || 0;
       const dur = Number(p.getDuration()) / 1000;
       if (!w || !h || !(dur > 0)) throw new Error(`boyut/süre yok ${w}x${h} ${dur}`);
+      // MPEG-TS'de zaman 0'dan başlamaz (Blu-ray'de 10 dk, yayın kaydında saatler
+      // olabilir): libmedia'nın saatinden bu başlangıç düşülür. 1 sn'nin altını
+      // libmedia da 0 sayar.
+      let bas = Infinity;
+      for (const x of p.getStreams()) {
+        if (x.mediaType !== "Video" && x.mediaType !== "Audio") continue;
+        const v = Number(x.startTime) * 1000 * x.timeBase.num / x.timeBase.den;
+        if (v >= 0 && v < bas) bas = v; // eksi: bilinmiyor
+      }
+      if (!(bas >= 1000 && bas < Infinity)) bas = 0;
       // Çözücüyü şimdiden yükle ve ilk kareyi çiz: oda "oynat" deyince
       // beklemeden başlasın (yoksa ilk oynatmada takılma sayılıyordu).
       let warm = false;
       try {
         p.setVolume(0);
-        await Promise.race([p.play().then(() => p.pause()).then(() => p.seek(BigInt(0))).then(() => { warm = true; }),
+        await Promise.race([p.play().then(() => p.pause()).then(() => p.seek(msOf(0, bas))).then(() => { warm = true; }),
           new Promise((r) => setTimeout(r, 8000))]);
       } catch (err) { log("ısınma " + (err && err.message || err)); }
+      dropIfChanged();
       if (my !== run) throw new Error("vazgeçildi");
       // Tarayıcının açamadığı kaynağı bırak (olayları zaten gizli).
       const srcStr = srcDesc.get.call(video);
       const vol = video.volume, muted = video.muted, rate = video.playbackRate || 1;
       mode = 2;
-      P = p; box = layer;
-      st = { srcStr, w, h, dur, paused: true, ended: false, seeking: false, seekTo: 0, pos: 0, started: warm,
-        vol, muted, rate, seekGen: 0, q: Promise.resolve(), frame: 0, dirty: true, rvfc: new Map(), rvfcId: 0, raf: 0 };
+      P = p;
+      st = { srcStr, w, h, dur, bas, paused: true, ended: false, seeking: false, seekTo: 0, pos: 0, started: warm,
+        vol, muted, rate, seekGen: 0, q: Promise.resolve(), frame: 0, dirty: true, raf: 0 };
       P_EL.removeAttribute.call(video, "src");
       P_MEDIA.load.call(video);
       install();
@@ -157,8 +180,10 @@
     } catch (err) {
       if (p) p.destroy().catch(() => {});
       if (layer) layer.remove();
+      dropIfChanged();
       if (my !== run) return;
       mode = 0;
+      box = null;
       log(`açamadı (${why}) ${s.name.slice(-40)}: ${err && err.message || err}`);
       // Tarayıcının asıl olayı şimdi uygulamaya gitsin (eski uyarı çıkar).
       fire(why);
@@ -264,7 +289,7 @@
     if (st.seeking) return st.seekTo;
     if (st.ended) return st.dur;
     if (!st.started) return st.pos;
-    const t = Number(P.currentTime) / 1000;
+    const t = (Number(P.currentTime) - st.bas) / 1000;
     return isFinite(t) && t >= 0 ? Math.min(t, st.dur) : st.pos;
   };
   function op(fn) {
@@ -307,7 +332,7 @@
     const p = P;
     return op(async () => {
       if (P !== p) return;
-      if (restart) { await p.seek(BigInt(0)); st.pos = 0; st.ended = false; }
+      if (restart) { await p.seek(msOf(0, st.bas)); st.pos = 0; st.ended = false; }
       if (st.paused) return; // bu arada durduruldu
       await p.play();
       st.started = true;
@@ -343,7 +368,7 @@
     const p = P;
     op(async () => {
       if (P !== p || g !== st.seekGen) return; // daha yeni bir sarma var
-      await p.seek(BigInt(Math.round(v * 1000)));
+      await p.seek(msOf(v, st.bas));
       st.pos = v;
     }).catch((err) => log("sarma " + (err && err.message || err))).finally(() => {
       if (P !== p || g !== st.seekGen) return;
@@ -356,17 +381,38 @@
   }
 
   // requestVideoFrameCallback (JASSUB altyazıları bununla çizer): oynarken her
-  // karede, dururken sarmadan sonra bir kez.
+  // karede, dururken sarmadan sonra bir kez. İstekler yedek kapalıyken de burada
+  // tutulur: kaynak yedeğe geçince ya da yedekten çıkınca bekleyen istek kaybolup
+  // altyazı donmasın.
+  const frames = new Map();
+  let frameId = 0;
+  function nativeFrame(id) {
+    P_VIDEO.requestVideoFrameCallback.call(video, (now, meta) => {
+      const cb = frames.get(id);
+      if (mode === 2 || !cb) return;
+      frames.delete(id);
+      cb(now, meta);
+    });
+  }
+  if ("requestVideoFrameCallback" in P_VIDEO) {
+    video.requestVideoFrameCallback = (cb) => {
+      const id = ++frameId;
+      frames.set(id, cb);
+      if (mode === 2) kickRvfc(); else nativeFrame(id);
+      return id;
+    };
+    video.cancelVideoFrameCallback = (id) => { frames.delete(id); };
+  }
   function kickRvfc() {
-    if (!st || st.raf || !st.rvfc.size) return;
+    if (!st || st.raf || !frames.size) return;
     st.raf = requestAnimationFrame((now) => {
       if (!st) return;
       st.raf = 0;
-      if (!st.rvfc.size) return;
+      if (!frames.size) return;
       if (st.paused && !st.dirty) return;
       st.dirty = false;
-      const cbs = [...st.rvfc.values()];
-      st.rvfc.clear();
+      const cbs = [...frames.values()];
+      frames.clear();
       const meta = { presentationTime: now, expectedDisplayTime: now, width: st.w, height: st.h,
         mediaTime: curTime(), presentedFrames: ++st.frame, processingDuration: 0 };
       for (const cb of cbs) { try { cb(now, meta); } catch (err) { console.error(err); } }
@@ -428,8 +474,6 @@
     load() { stop(); return P_MEDIA.load.call(video); },
     removeAttribute(n) { if (String(n).toLowerCase() === "src") stop(); return P_EL.removeAttribute.call(video, n); },
     setAttribute(n, v) { if (String(n).toLowerCase() === "src") stop(); return P_EL.setAttribute.call(video, n, v); },
-    requestVideoFrameCallback(cb) { if (!st) return 0; const id = ++st.rvfcId; st.rvfc.set(id, cb); kickRvfc(); return id; },
-    cancelVideoFrameCallback(id) { if (st) st.rvfc.delete(id); },
     requestPictureInPicture: pip,
   };
   function install() {
@@ -441,6 +485,7 @@
     for (const k of Object.keys(props)) delete video[k];
     for (const k of Object.keys(methods)) delete video[k];
     video.classList.remove("yedekte");
+    for (const id of frames.keys()) nativeFrame(id);
   }
 
   // Yedeği kapat (yeni kaynak verildi ya da video kapatıldı).
@@ -453,9 +498,11 @@
     if (st && st.raf) cancelAnimationFrame(st.raf);
     if (ro) { ro.disconnect(); ro = null; }
     if (pipVid && document.pictureInPictureElement === pipVid) document.exitPictureInPicture().catch(() => {});
-    const p = P, b = box;
+    const p = P, b = box, s = st;
     P = null; box = null; st = null;
     uninstall();
+    // Yedekteyken değişen ses düzeyi sonraki videoda da geçerli kalsın.
+    if (s) { video.volume = s.vol; video.muted = s.muted; }
     if (p) p.destroy().catch(() => {});
     if (b) b.remove();
     if (wasPlaying) fire("pause");

@@ -404,11 +404,14 @@ impl Engine {
             Phase::Downloading => {
                 if let Some(h) = &g.handle {
                     let s = h.stats();
+                    // Yarım indirme sürdürülürken önce diskteki kısım denetlenir; o sayaç
+                    // inen miktar değildir (%100'e çıkıp gerçek yüzdeye düşerdi).
+                    let checking = matches!(s.state, librqbit::TorrentStatsState::Initializing { .. });
                     // Parça sınırları yüzünden toplam, dosyadan biraz büyük görünebilir.
                     if g.cache.is_some() {
                         // Önbellekte "inen" kısım: oynatılan yerden ilerideki hazır veri.
                         st.done_bytes = (g.play + g.plan.ahead).min(st.total_bytes);
-                    } else if s.total_bytes > 0 && st.total_bytes > 0 {
+                    } else if !checking && s.total_bytes > 0 && st.total_bytes > 0 {
                         let ratio = s.progress_bytes as f64 / s.total_bytes as f64;
                         st.done_bytes = ((st.total_bytes as f64) * ratio.min(1.0)) as u64;
                     }
@@ -472,7 +475,19 @@ impl Engine {
             initial_peers: Some(self.extra_peers.clone()),
             ..Default::default()
         };
-        let res = match tokio::time::timeout(META_TIMEOUT, session.add_torrent(add, Some(opts))).await {
+        // Vazgeçilince (ya da başka torrent açılınca) arama hemen bırakılsın: yoksa
+        // META_TIMEOUT dolana kadar eşlere bağlanmayı sürdürür, modem için sınırlı
+        // bağlantı haklarını harcayıp yeni torrenti bekletir.
+        let dropped = async {
+            while self.inner.lock().unwrap().gen == gen {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        };
+        let res = tokio::select! {
+            r = tokio::time::timeout(META_TIMEOUT, session.add_torrent(add, Some(opts))) => r,
+            _ = dropped => return Ok(()),
+        };
+        let res = match res {
             Err(_) => {
                 self.fail(gen, "meta_timeout", None);
                 return Ok(());
@@ -638,6 +653,9 @@ impl Engine {
             }
             return Ok(());
         }
+        // Disk hatasında (ör. yer bitti) librqbit torrenti kapatır ama
+        // wait_until_completed hiç dönmez; hata burada yakalanır. Torrent oturumdan da
+        // silinir, yoksa "Tekrar dene" aynı hatalı kaydı geri alırdı.
         if let Some(store) = store {
             // Önbellekle izleme: dosya hiç "bitmez"; pencere oynatılan yerle ilerler.
             let mut ready = false;
@@ -646,6 +664,11 @@ impl Engine {
                 if self.inner.lock().unwrap().gen != gen {
                     session.ratelimits.set_download_bps(None);
                     return Ok(());
+                }
+                if let Some(e) = handle.stats().error {
+                    session.ratelimits.set_download_bps(None);
+                    let _ = session.delete(handle.id().into(), false).await;
+                    anyhow::bail!(e);
                 }
                 ready |= self.cache_tick(&handle, &store);
                 let (play, ahead, cap) = {
@@ -663,7 +686,21 @@ impl Engine {
                 tokio::time::sleep(Duration::from_millis(ms)).await;
             }
         }
-        handle.wait_until_completed().await?;
+        let done = loop {
+            if let Ok(r) = tokio::time::timeout(Duration::from_secs(1), handle.wait_until_completed()).await {
+                break r;
+            }
+            if self.inner.lock().unwrap().gen != gen {
+                return Ok(());
+            }
+            if let Some(e) = handle.stats().error {
+                break Err(anyhow::anyhow!(e));
+            }
+        };
+        if let Err(e) = done {
+            let _ = session.delete(handle.id().into(), false).await;
+            return Err(e);
+        }
         *self.cursor.lock().await = None;
         let path = find_file(&out, &file).ok_or_else(|| anyhow::anyhow!("inen dosya bulunamadı"))?;
         // Önce "bitti" de (inerken izleyen artık dosyadan okusun), sonra torrenti kapat.
@@ -708,11 +745,18 @@ impl Engine {
             Some(f) => want.min(f.saturating_sub(150 << 20)).max(want.min(64 << 20)),
             None => want,
         };
+        // Dosyanın inmiş kısmı yerini zaten kaplıyor; yalnızca kalanı için yer aranır.
+        // Yoksa bitmiş ya da yarım film yeniden açılınca silinip önbelleğe geçilirdi.
+        let left = {
+            use fs4::FileExt;
+            let have = std::fs::File::open(file_path(out, file)).and_then(|f| f.allocated_size()).unwrap_or(0);
+            file.size.saturating_sub(have)
+        };
         match mode {
             CacheMode::Off => None,
             CacheMode::Always(limit) => (file.size > limit).then(|| cap(limit)),
             CacheMode::Auto => match free {
-                Some(f) if f < file.size.saturating_add(FREE_MARGIN) && file.size > CACHE_DEFAULT => Some(cap(CACHE_DEFAULT)),
+                Some(f) if left > 0 && f < left.saturating_add(FREE_MARGIN) && file.size > CACHE_DEFAULT => Some(cap(CACHE_DEFAULT)),
                 _ => None,
             },
         }
@@ -1005,8 +1049,13 @@ fn dir_summary(root: &Path) -> (u64, String) {
     (total, best.1)
 }
 
+/// Dosyanın indirme klasöründeki yeri.
+fn file_path(root: &Path, file: &FileEntry) -> PathBuf {
+    file.path.split('/').fold(root.to_path_buf(), |p, c| p.join(c))
+}
+
 fn find_file(root: &Path, file: &FileEntry) -> Option<PathBuf> {
-    let direct = file.path.split('/').fold(root.to_path_buf(), |p, c| p.join(c));
+    let direct = file_path(root, file);
     if std::fs::metadata(&direct).map(|m| m.len() == file.size).unwrap_or(false) {
         return Some(direct);
     }

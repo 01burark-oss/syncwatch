@@ -80,6 +80,9 @@
       return true;
     }
     if (openPopups().length) return closeTopPopup();
+    // Tam ekranda yandan açılan sohbet tam ekrandan önce kapanır.
+    const wrap = $id("videoWrap");
+    if (wrap && wrap.classList.contains("dockOpen") && typeof setDock === "function") { setDock(false); return true; }
     if (typeof pseudoFs !== "undefined" && pseudoFs && typeof updateImmersive === "function") {
       pseudoFs = false; updateImmersive(); return true;
     }
@@ -87,8 +90,6 @@
     if (document.body.classList.contains("immersive") && $id("fsBtn")) { $id("fsBtn").click(); return true; }
     const app = $id("app");
     if (app && !app.hidden) {
-      const wrap = $id("videoWrap");
-      if (wrap && wrap.classList.contains("dockOpen") && typeof setDock === "function") { setDock(false); return true; }
       // Yanlışlıkla kenardan çekince film ortasında odadan atılmasın: ikinci Geri çıkarır.
       if (Date.now() - roomArmed < WINDOW) { roomArmed = 0; hideHint(); $id("leaveBtn").click(); return true; }
       roomArmed = Date.now();

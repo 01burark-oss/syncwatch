@@ -158,8 +158,10 @@ video.addEventListener("loadedmetadata", () => {
   // Önizleme yalnızca cihazdaki dosyada: linkte ikinci kez indirmesin.
   // Telefonda ikinci bir video oynatıcı açmak bellek yetmezliğinde sekmeyi
   // çökertebiliyor: önizleme küçük resmi yalnızca bilgisayarda.
+  $("seekPrev").classList.remove("hasThumb"); // önceki videonun karesi kalmasın
+  thumbBusy = false; thumbHave = null;
   if (video.src && video.src.startsWith("blob:") && !/Android/i.test(navigator.userAgent)) prevVideo.src = video.src;
-  else { prevVideo.removeAttribute("src"); $("seekPrev").classList.remove("hasThumb"); }
+  else prevVideo.removeAttribute("src");
   seekEl.setAttribute("aria-valuemax", String(Math.floor(video.duration || 0)));
 });
 
@@ -256,7 +258,7 @@ function wantThumb(t) {
 }
 prevVideo.addEventListener("seeked", () => {
   const c = $("seekCanvas");
-  try {
+  if (prevVideo.videoWidth) try { // görüntüsü çözülemeyen (yedekle açılan) videoda kare yok
     c.getContext("2d").drawImage(prevVideo, 0, 0, c.width, c.height);
     $("seekPrev").classList.add("hasThumb");
   } catch {}
@@ -272,22 +274,27 @@ prevVideo.addEventListener("error", () => { thumbBusy = false; });
   if (v >= 0 && v <= 1 && safeGet("sw-vol") !== null) video.volume = v;
   renderVolume();
 })();
+// voice.js konuşma sırasında filmi kısar; burada hep kullanıcının seçtiği düzey gösterilir ve saklanır.
+function volNow() { return typeof wantedVolume === "function" ? wantedVolume() : video.volume; }
+function setVol(v) {
+  if (typeof pickVolume === "function") pickVolume(v); else video.volume = v;
+  safeSet("sw-vol", String(v));
+}
 function renderVolume() {
   const muted = video.muted || video.volume === 0;
   pWrap.classList.toggle("muted", muted);
-  $("cVol").value = String(video.muted ? 0 : video.volume);
-  $("cVol").style.setProperty("--v", (video.muted ? 0 : video.volume) * 100 + "%");
+  $("cVol").value = String(video.muted ? 0 : volNow());
+  $("cVol").style.setProperty("--v", (video.muted ? 0 : volNow()) * 100 + "%");
   $("cMute").setAttribute("aria-label", muted ? "Sesi aç" : "Sesi kapat");
 }
 video.addEventListener("volumechange", renderVolume);
 $("cVol").addEventListener("input", (e) => {
   video.muted = false;
-  video.volume = Number(e.target.value);
-  safeSet("sw-vol", String(video.volume));
+  setVol(Number(e.target.value));
 });
 $("cMute").addEventListener("click", (e) => {
   e.stopPropagation();
-  if (video.muted || video.volume === 0) { video.muted = false; if (video.volume === 0) video.volume = 0.6; }
+  if (video.muted || video.volume === 0) { video.muted = false; if (video.volume === 0) setVol(0.6); }
   else video.muted = true;
 });
 
@@ -372,7 +379,9 @@ function onReact(m) {
 // geride kalanın olduğu yere alıp 3-2-1 ile birlikte yeniden başlatır.
 const peerPos = new Map(); // id -> { name, t, at, buffering, ready }
 setInterval(() => {
-  if (!fileLoaded) return;
+  // "Hazırım"a basmamış kişinin videosu başta durur: konum yollarsa karşıda
+  // "geride" görünür, "Eşitle" de filmi başa sarardı.
+  if (!fileLoaded || !unlocked) return;
   send({ type: "pos", t: video.currentTime, buffering: !video.paused && video.readyState < 3, ready: unlocked });
 }, 4000);
 
@@ -494,8 +503,8 @@ document.addEventListener("keydown", (e) => {
   if (k === " " || k === "k") { togglePlay(); e.preventDefault(); }
   else if (k === "ArrowLeft" || k === "j") { skip(-10); tapFx("left", "−10"); e.preventDefault(); }
   else if (k === "ArrowRight" || k === "l") { skip(10); tapFx("right", "+10"); e.preventDefault(); }
-  else if (k === "ArrowUp") { video.muted = false; video.volume = Math.min(1, Math.round(video.volume * 10 + 1) / 10); safeSet("sw-vol", String(video.volume)); showVolHud(); showCtrls(); e.preventDefault(); }
-  else if (k === "ArrowDown") { video.volume = Math.max(0, Math.round(video.volume * 10 - 1) / 10); safeSet("sw-vol", String(video.volume)); showVolHud(); showCtrls(); e.preventDefault(); }
+  else if (k === "ArrowUp") { video.muted = false; setVol(Math.min(1, Math.round(volNow() * 10 + 1) / 10)); showVolHud(); showCtrls(); e.preventDefault(); }
+  else if (k === "ArrowDown") { setVol(Math.max(0, Math.round(volNow() * 10 - 1) / 10)); showVolHud(); showCtrls(); e.preventDefault(); }
   else if (k === "f") $("fsBtn").click();
   else if (k === "m") { $("cMute").click(); showVolHud(); }
 });
@@ -513,7 +522,7 @@ volHud.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z" cla
 pWrap.appendChild(volHud);
 let volHudTimer = 0;
 function showVolHud() {
-  const v = video.muted ? 0 : Math.round(video.volume * 100);
+  const v = video.muted ? 0 : Math.round(volNow() * 100);
   volHud.querySelector("i").style.setProperty("--v", v + "%");
   volHud.querySelector("span").textContent = v ? "%" + v : "Sessiz";
   volHud.classList.add("on");

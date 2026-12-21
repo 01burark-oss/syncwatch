@@ -97,7 +97,10 @@ async function cwReport(force) {
   if (!b) return;
   const key = cwFileKey();
   if (key === cwDoneKey || !cwWatched()) return;
-  if (b.pos >= b.dur * CW_DONE_AT) return cwFinish(b, key);
+  if (b.pos >= b.dur * CW_DONE_AT) {
+    if (!force && Date.now() - cwFailAt < 20000) return;
+    return cwFinish(b, key);
+  }
   if (b.pos < 60) return; // ilk dakika "izlemeye başladı" sayılmaz
   const now = Date.now();
   if (!force && now - cwSentAt < 20000) return;
@@ -108,13 +111,20 @@ async function cwReport(force) {
 
 // Bitti: film listeden çıkar; dizide sunucu sıradaki bölümü söyler.
 let cwFinishing = null;
+let cwFailAt = 0;
 function cwFinish(b, key) {
   if (cwFinishing && cwFinishing.key === key) return cwFinishing.p;
   cwDoneKey = key;
   const tm = nowTm;
   const p = catApi("/api/continue", { ...b, done: true }).then((d) => {
     if (d.items) cwSet(d.items);
-    if (d.error) { if (cwDoneKey === key) cwDoneKey = ""; return; }
+    if (d.error) { 
+      // İstek ulaşmadı: 20 sn sonra yeniden denenebilsin.
+      if (cwDoneKey === key) cwDoneKey = "";
+      if (cwFinishing && cwFinishing.key === key) cwFinishing = null;
+      cwFailAt = Date.now();
+      return;
+    }
     cwNext = d.next ? { key, tm, ...d.next } : { key, none: true };
   });
   cwFinishing = { key, p };

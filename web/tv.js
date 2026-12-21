@@ -652,6 +652,13 @@
   }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["hidden", "class"], childList: true });
   // Odaklı öğe silinince (ör. liste yeniden çizildi) odak boşa düşmesin.
   document.addEventListener("focusout", (e) => { if (!e.relatedTarget) settle(); });
+  // Oynatıcı menüsünde − / + sınıra gelip pasifleşince odak yanındaki düğmeye geçer.
+  document.addEventListener("focusout", (e) => {
+    const b = e.target;
+    if (!b.disabled || !b.closest("#setMenu, #subMenu")) return;
+    const to = [...b.parentElement.querySelectorAll("button")].find((x) => !x.disabled && shown(x));
+    if (to) setTimeout(() => focusEl(to), 0);
+  });
   settle();
   }
 })();

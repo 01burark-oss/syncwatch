@@ -19,6 +19,7 @@ html.pipMode .videoWrap {
 html.pipMode .videoWrap > video { width: 100% !important; height: 100% !important; object-fit: contain; }
 html.pipMode .ctrls,
 html.pipMode .pttBtn,
+html.pipMode .chatDock,
 html.pipMode .camLayer,
 html.pipMode .driftBar,
 html.pipMode .tapFx,

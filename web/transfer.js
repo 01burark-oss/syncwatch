@@ -533,6 +533,25 @@ async function autoOpenCopy(info) {
   loadFile(f);
 }
 
+// İndirme sürerken kullanıcı başka bir video açtıysa inen film onu kapatıp
+// odayı durdurmaz: yalnızca haber verilir, isterse ona geçer.
+function openSource() {
+  if (linkMode && linkInfo) return linkInfo.dl ? "" : `${linkInfo.kind}|${linkInfo.url || linkInfo.name}`;
+  return myFileObj ? `dosya|${myFileObj.name}|${myFileObj.size}` : "";
+}
+let readyNote = null; // checkFiles gösterir; başka video açılınca kalkar
+function openDownloaded(file, before, open) {
+  const now = openSource();
+  if (!now || now === before) { open(); return; }
+  if (now === `dosya|${file.name}|${file.size}`) return; // aynı film zaten açık
+  rememberFile(file);
+  readyNote = { text: `“${file.name}” indirildi.`, action: [
+    { label: "Ona geç", onClick: open },
+    { label: "Kapat", alt: true, onClick: () => { readyNote = null; checkFiles(); } },
+  ] };
+  checkFiles();
+}
+
 async function startDownload(m, resume) {
   const fileInfo = { name: m.file.name, size: m.file.size };
   let sink;
@@ -548,9 +567,10 @@ async function startDownload(m, resume) {
   }
 
   const oldPlan = resume && download && download.sink === sink ? download.plan : null;
+  const before = resume && download ? download.before : openSource();
   const offset = await sink.reopen();
   download = {
-    source: "peer", oldPlan,
+    source: "peer", oldPlan, before,
     peerId: m.id, peerName: m.name, file: fileInfo, received: offset, startAt: offset, sink,
     lastBytes: offset, lastT: performance.now(), speed: 0, state: "connecting",
   };
@@ -694,12 +714,13 @@ async function finishDownload(dl) {
     renderDownload();
     toast("İndirme bitti");
     // Film inerken izleniyorsa oynatma kaldığı yerden bu dosyaya geçer.
-    if (!(typeof dlStreamFinish === "function" && dlStreamFinish(dl, file))) loadFile(file);
-    if (dl.sink.kind !== "disk") offerSave(file);
+    const save = () => { if (dl.sink.kind !== "disk") offerSave(file); };
+    if (typeof dlStreamFinish === "function" && dlStreamFinish(dl, file)) save();
+    else openDownloaded(file, dl.before, () => { loadFile(file); save(); });
   } catch (err) {
     console.warn(err);
     diag(`kaydetme hatası ${err && err.name}: ${err && err.message}`);
-    fail(err && err.name === "QuotaExceededError" ? "Cihazda yer kalmadı. Biraz yer açıp tekrar dene." : "Dosya kaydedilemedi.");
+    fail(err && err.name === "QuotaExceededError" ? "Cihazda yer kalmadı. Ayarlar > İndirilenler'den eski filmleri silip tekrar dene." : "Dosya kaydedilemedi.");
   }
 }
 
@@ -753,13 +774,7 @@ async function opfsSink(fileInfo) {
   const root = await navigator.storage.getDirectory();
   const dir = await root.getDirectoryHandle("indirilenler", { create: true });
   const fname = `${fileInfo.size}-${fileInfo.name.replace(/[\\/:*?"<>|]/g, "_")}`;
-  // Eski indirmeleri sil (yer kaplamasın); aynı dosyanın yarım kalanı kalsın.
-  // Şu an açık olan video silinmesin.
-  const keep = new Set([fname]);
-  if (typeof myFileObj !== "undefined" && myFileObj && myFileObj._opfsName) keep.add(myFileObj._opfsName);
-  for await (const name of dir.keys()) {
-    if (!keep.has(name)) await dir.removeEntry(name).catch(() => {});
-  }
+  // Eski indirmeler durur: kullanıcı Ayarlar > İndirilenler'den kendisi siler.
   const handle = await dir.getFileHandle(fname, { create: true });
   if (!handle.createWritable) return null;
   if (navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -779,33 +794,41 @@ async function opfsSink(fileInfo) {
 }
 
 // ---------- İnerken okunabilen depo (akis-depo.js işçisi) ----------
-let akisW = null;
-let akisSeq = 0;
-let akisOwner = null;        // işçideki açık dosyayı kullanan sink
-const akisWaiters = new Map();
-function akisCall(op, args) {
-  if (!akisW) {
-    akisW = new Worker("akis-depo.js");
-    akisW.onmessage = (e) => {
-      const m = e.data;
-      if (m.writeError) { if (akisOwner) akisOwner.onWriteError(m.writeError); return; }
-      const w = akisWaiters.get(m.id);
-      if (!w) return;
-      akisWaiters.delete(m.id);
-      if (m.error) { const err = new Error(m.error.message); err.name = m.error.name; w.rej(err); } else w.res(m);
-    };
-    akisW.onerror = () => {
-      const err = new Error("depo işçisi çalışmadı");
-      for (const w of akisWaiters.values()) w.rej(err);
-      akisWaiters.clear();
-      akisW = null;
-    };
-  }
-  const id = ++akisSeq;
-  return new Promise((res, rej) => {
-    akisWaiters.set(id, { res, rej });
-    akisW.postMessage({ id, op, ...args });
-  });
+// İşçi tek dosya açık tutar, bu yüzden her sink'in kendi işçisi vardır: odadan
+// inen dosyayla torrentten kopyalanan dosya aynı anda yazılırsa karışmasın.
+function akisIsci(onWriteError) {
+  let w = null;
+  let seq = 0;
+  const waiters = new Map();
+  return {
+    call(op, args) {
+      if (!w) {
+        w = new Worker("akis-depo.js");
+        w.onmessage = (e) => {
+          const m = e.data;
+          if (m.writeError) { onWriteError(m.writeError); return; }
+          const x = waiters.get(m.id);
+          if (!x) return;
+          waiters.delete(m.id);
+          if (m.error) { const err = new Error(m.error.message); err.name = m.error.name; x.rej(err); } else x.res(m);
+        };
+        w.onerror = () => {
+          const err = new Error("depo işçisi çalışmadı");
+          for (const x of waiters.values()) x.rej(err);
+          waiters.clear();
+          w = null;
+        };
+      }
+      const id = ++seq;
+      return new Promise((res, rej) => {
+        waiters.set(id, { res, rej });
+        w.postMessage({ id, op, ...args });
+      });
+    },
+    write(buf, transfer) { if (w) w.postMessage({ op: "write", buf }, transfer || []); },
+    // Dosya kapandı: işçi bırakılır (gerekirse call yenisini açar).
+    end() { if (w && !waiters.size) { w.terminate(); w = null; } },
+  };
 }
 
 // OPFS'te yerinde yazan sink: yazılan kısım indirme sürerken read() ile okunur.
@@ -815,14 +838,15 @@ async function akisSink(dirName, name, handle, only) {
   if (typeof Worker === "undefined" || !navigator.storage || !navigator.storage.getDirectory) return null;
   let written = 0;
   let open = false;
+  const isci = akisIsci((err) => sink.onWriteError(err));
+  const akisCall = isci.call;
   const sink = {
     kind: "disk",
     readable: true,
     async reopen(max) {
       sink.failed = null;
-      if (open && max == null) written = (await akisCall("flush")).size;
+      if (open && max == null) written = (await akisCall("flush", { resume: true })).size;
       else {
-        akisOwner = sink;
         written = (await akisCall("open", { dir: dirName, name, only: !!only, max })).size;
         open = true;
       }
@@ -835,8 +859,7 @@ async function akisSink(dirName, name, handle, only) {
       const n = buf.byteLength;
       const ab = !own ? null : buf instanceof ArrayBuffer ? buf
         : buf.buffer instanceof ArrayBuffer && buf.byteOffset === 0 && buf.byteLength === buf.buffer.byteLength ? buf.buffer : null;
-      if (ab) akisW.postMessage({ op: "write", buf }, [ab]);
-      else akisW.postMessage({ op: "write", buf });
+      isci.write(buf, ab ? [ab] : null);
       written += n;
     },
     onWriteError(err) {
@@ -846,7 +869,7 @@ async function akisSink(dirName, name, handle, only) {
       if (sink.onFail) sink.onFail(err);
       else if (download && download.sink === sink) {
         failDownload(err.name === "QuotaExceededError"
-          ? "Cihazda yer kalmadı. Biraz yer açıp tekrar dene, kaldığı yerden devam eder."
+          ? "Cihazda yer kalmadı. Ayarlar > İndirilenler'den eski filmleri silip tekrar dene, kaldığı yerden devam eder."
           : "Dosya cihaza yazılamadı.");
       }
     },
@@ -858,7 +881,7 @@ async function akisSink(dirName, name, handle, only) {
     async finish() {
       await akisCall("close");
       open = false;
-      if (akisOwner === sink) akisOwner = null;
+      isci.end();
       if (sink.failed) throw sink.failed;
       const f = await handle.getFile();
       f._handle = handle;
@@ -868,13 +891,13 @@ async function akisSink(dirName, name, handle, only) {
     async abort() {
       if (!open) return;
       open = false;
-      if (akisOwner === sink) akisOwner = null;
       await akisCall("close").catch(() => {});
+      isci.end();
     },
     async remove() {
       open = false;
-      if (akisOwner === sink) akisOwner = null;
       await akisCall("remove", { dir: dirName, name }).catch(() => {});
+      isci.end();
     },
   };
   try {
@@ -952,7 +975,7 @@ function diskSink(handle) {
         diag(`diske yazma hatası ${err && err.name}: ${err && err.message} yazılan=${written}`);
         if (download && download.sink === this) {
           failDownload(err && err.name === "QuotaExceededError"
-            ? "Cihazda yer kalmadı. Biraz yer açıp tekrar dene, kaldığı yerden devam eder."
+            ? "Cihazda yer kalmadı. Ayarlar > İndirilenler'den eski filmleri silip tekrar dene, kaldığı yerden devam eder."
             : "Dosya cihaza yazılamadı.");
         }
       });
@@ -1232,7 +1255,8 @@ function bgSync() {
   const st = bgState();
   try {
     if (!st) {
-      if (bgOn) { bgOn = false; bgLast = ""; bgNative.stop(); }
+      // Servis torrentle ortak (torrent.js bgTorrent): torrent sürüyorsa kapatma.
+      if (bgOn) { bgOn = false; bgLast = ""; if (typeof tBgOn === "undefined" || !tBgOn) bgNative.stop(); }
       return;
     }
     const key = `${st.title}|${st.text}|${st.pct}`;
@@ -1355,7 +1379,7 @@ let upload = null; // { file, st, saveKey, sent, speed, lastBytes, lastT, state,
 async function api(path, body) {
   const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || "Sunucu hatası");
+  if (!res.ok) throw Object.assign(new Error(data.error || "Sunucu hatası"), { status: res.status });
   return data;
 }
 
@@ -1482,7 +1506,7 @@ async function startUpload() {
     toast("Dosya odaya yüklendi");
     renderUploadUi();
   } catch (err) {
-    if (err.expired) {
+    if (err.expired || err.status === 404) {
       // Yarım kalan yükleme sunucuda süresi dolmuş: baştan başla.
       try { localStorage.removeItem(saveKey); } catch {}
       upload = null;
@@ -1545,10 +1569,11 @@ async function startCloudDownload(sh, resume) {
     }
   }
   const oldPlan = resume && download && download.sink === sink ? download.plan : null;
+  const before = resume && download ? download.before : openSource();
   const offset = await sink.reopen();
   const ctrl = new AbortController();
   const dl = {
-    source: "cloud", oldPlan, shared: sh, ctrl, file: fileInfo, received: offset, startAt: offset, sink,
+    source: "cloud", oldPlan, before, shared: sh, ctrl, file: fileInfo, received: offset, startAt: offset, sink,
     lastBytes: offset, lastT: performance.now(), speed: 0, state: "connecting",
   };
   download = dl;

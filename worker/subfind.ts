@@ -19,6 +19,7 @@ const SUBS = "https://opensubtitles-v3.strem.io";
 const SUB_HOST = /^subs\d*\.strem\.io$/;
 const MAX_SUB_FILE = 3 * 1024 * 1024;
 const UA = "SyncWatch/1.0";
+const TIMEOUT = 8000; // yanıt vermeyen kaynak diğerlerini bekletmesin
 
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
@@ -56,7 +57,7 @@ export function guessFromName(name: string): Guess {
 type Meta = { id: string; name: string; year: string; type: "movie" | "series" };
 
 async function getJson(url: string): Promise<any> {
-  const res = await fetch(url, { headers: { "user-agent": UA, accept: "application/json" }, cf: { cacheTtl: 3600, cacheEverything: true } } as RequestInit);
+  const res = await fetch(url, { headers: { "user-agent": UA, accept: "application/json" }, signal: AbortSignal.timeout(TIMEOUT), cf: { cacheTtl: 3600, cacheEverything: true } } as RequestInit);
   if (!res.ok) throw new Error(`${res.status} ${url}`);
   return res.json();
 }

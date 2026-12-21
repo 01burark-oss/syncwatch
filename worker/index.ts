@@ -569,7 +569,16 @@ async function api(req: Request, url: URL, env: Env, bucket: R2Bucket, by: strin
       return json({ error: "Eksik bilgi" }, 400);
     }
     const parts = [...body.parts].sort((a, b) => a.partNumber - b.partNumber);
-    const obj = await bucket.resumeMultipartUpload(key, body.uploadId).complete(parts);
+    let obj: R2Object;
+    try {
+      obj = await bucket.resumeMultipartUpload(key, body.uploadId).complete(parts);
+    } catch (err) {
+      if (!/does not exist|NoSuchUpload|10024/i.test(String(err))) throw err;
+      // Önceki istek yüklemeyi bitirmiş ama yanıtı istemciye ulaşmamış olabilir.
+      const done = await bucket.head(key);
+      if (!done) return json({ error: "Yükleme bulunamadı" }, 404);
+      obj = done;
+    }
     const name = key.split("/").slice(2).join("/");
     const stub = env.ROOMS.get(env.ROOMS.idFromName(room));
     const old = await stub.setShared({ key, name, size: obj.size, by: cleanText(by, MAX_NAME) });
@@ -741,7 +750,8 @@ export class Room extends DurableObject<Env> {
       this.ctx.waitUntil(this.accounts().setWhere(uid, roomName).catch(() => {}));
     }
 
-    this.sendTo(server, { type: "welcome", id: me.id, storage: !!this.env.FILES, shared: this.shared, ai: !!this.env.AI, resumed: !!old });
+    this.sendTo(server, { type: "welcome", id: me.id, storage: !!this.env.FILES, shared: this.shared, ai: !!this.env.AI, resumed: !!old,
+      alone: !this.openSockets().some((w) => (w.deserializeAttachment() as Attachment | null)?.id !== me.id) && !Object.keys(this.ghosts).length });
     if (this.sub) this.sendTo(server, { type: "subtitle", ...this.sub, quiet: true });
     if (this.link) this.sendTo(server, { type: "link", ...this.link, quiet: true });
     if (this.torrent) this.sendTo(server, { type: "torrent", ...this.torrent, quiet: true });
@@ -757,6 +767,7 @@ export class Room extends DurableObject<Env> {
   // R2 yüklemesi bitince Worker çağırır. Eski dosyanın anahtarını döndürür.
   async setShared(s: Shared): Promise<string | null> {
     const old = this.shared?.key ?? null;
+    if (old === s.key) return null; // bitirme isteği yeniden denendi, zaten duyuruldu
     this.shared = s;
     await this.ctx.storage.put("shared", s);
     this.broadcast({ type: "shared", shared: s });
@@ -826,7 +837,9 @@ export class Room extends DurableObject<Env> {
         const at = Number(m.at);
         this.play.serverTime = at <= now && at >= now - 1500 ? at : now;
         this.play.touched = true;
-        this.hold = null;
+        // Beklerken sarmak beklemeyi bitirmez: film yeni yerde bekler, takılan toparlanınca
+        // sürer. (Bekleme silinirse film durmuş kalıyor, kendiliğinden devam etmiyordu.)
+        if (m.type !== "seek") this.hold = null;
         this.clearAsk();
         await this.ctx.storage.put("play", this.play);
         this.broadcast({ ...this.stateMsg(me.name), byId: me.id, text: m.type });
@@ -1191,7 +1204,11 @@ export class Room extends DurableObject<Env> {
 
   private async finalLeave(me: Attachment, rest: WebSocket[], g: Ghost | null) {
     const now = Date.now();
-    if (this.hold && this.hold.id === me.id) this.hold = null;
+    if (this.hold && this.hold.id === me.id) {
+      // Film zaten durmuş bekliyor; kalanlar gidenin toparlanmasını beklemesin.
+      this.hold = null;
+      this.broadcast({ ...this.stateMsg(me.name), byId: me.id, text: "left" }, rest);
+    }
     if (this.ask) {
       if (this.ask.id === me.id) this.clearAsk(rest);
       else await this.maybeStart(rest);

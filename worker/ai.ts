@@ -44,7 +44,8 @@ function tmNorm(r: any, type: TmType): TmItem | null {
 
 const tmKeyOf = (x: { type: string; id: number }) => x.type + ":" + x.id;
 const imdbFor = async (env: AiEnv, r: { type: TmType; id: number }): Promise<string> => {
-  const d = await tmFetch(env, `/${r.type}/${r.id}/external_ids`, {}, 7 * 24 * 3600).catch(() => null);
+  const d = await tmFetch(env, `/${r.type}/${r.id}/external_ids`, {}, 7 * 24 * 3600)
+    .catch((e) => { if (/^tmdb 404/.test(String(e?.message))) return null; throw e; });
   return typeof d?.imdb_id === "string" && /^tt\d{5,10}$/.test(d.imdb_id) ? d.imdb_id : "";
 };
 

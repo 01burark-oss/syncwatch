@@ -268,6 +268,7 @@ function openLink(raw, fromRoom) {
   setLinkError("");
   if (linkInfo && linkInfo.url === info.url && fileLoaded) return true;
 
+  const switched = fileLoaded && !fromRoom; // başka bir videodan bu linke geçiliyor
   // Önceki kaynağı bırak (yerel dosya ya da başka link).
   if (myFileObj && typeof savePos === "function") savePos(myFileObj, video.currentTime);
   leaveLinkMode();
@@ -297,6 +298,8 @@ function openLink(raw, fromRoom) {
     myFile = { name: info.name, size: 0, duration: video.duration || 0, link: info.url };
     $("fileName").textContent = shownName(info.name);
     $("cTitle").textContent = shownName(info.name);
+    // Oda hâlâ önceki videonun konumunda: bu linki izleyen yoksa başa al (loadFile da aynısını yapar).
+    if (switched && !members.some((m) => m.id !== myId && sameFile(m.file, myFile))) send({ type: "pause", position: info.start || 0 });
     // Dosya adlı linkler de katalogla eşleşsin (kaldığın yer, izlemeye devam et).
     if (info.kind !== "youtube" && typeof catalogMatch === "function") catalogMatch(info.name, true);
     if (typeof renderOffer === "function") { renderOffer(); renderUploadUi(); }

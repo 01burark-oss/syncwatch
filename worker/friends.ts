@@ -222,6 +222,13 @@ export class Social {
     await this.st.delete("pe:" + (await sha256(endpoint)));
   }
 
+  // Şifre yenilenince bütün cihazların bildirim kaydı silinir (kaybolan telefona
+  // gitmesin); hesabı açık olan cihaz uygulama açılınca kendini yeniden kaydeder.
+  async forgetDevices(id: string): Promise<void> {
+    for (const s of (await this.st.get<PushSub[]>("ps:" + id)) ?? []) await this.dropSub(id, s.endpoint);
+    for (const t of (await this.st.get<FcmTok[]>("fc:" + id)) ?? []) await this.dropFcm(id, t.token);
+  }
+
   // Android uygulaması: Firebase cihaz kaydı.
   async fcmRegister(id: string, token: string): Promise<Result> {
     if (!/^[\w:\-.]{20,4096}$/.test(token)) return fail("Cihaz kaydı geçersiz");

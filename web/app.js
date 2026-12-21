@@ -56,10 +56,18 @@ function normalizeCode(v) {
 // Önce oturum var mı bakılır; yoksa giriş/kayıt formu, varsa oda ekranı açılır.
 (async function initAuth() {
   let me = null;
-  try {
-    const r = await fetch("/api/auth/me", { cache: "no-store" });
-    me = await r.json();
-  } catch {}
+  const lead = $("joinLead"), leadText = lead.textContent;
+  // Sunucuya ulaşılamaması çıkış yapılmış demek değildir: giriş formu yerine yeniden denenir.
+  for (let wait = 1000; ; wait = Math.min(wait * 2, 5000)) {
+    try {
+      const r = await fetch("/api/auth/me", { cache: "no-store" });
+      const d = await r.json();
+      if (r.ok || r.status === 401) { me = d; break; }
+    } catch {}
+    lead.textContent = "Sunucuya ulaşılamadı, yeniden deneniyor…";
+    await new Promise((res) => setTimeout(res, wait));
+  }
+  lead.textContent = leadText;
   if (me && me.ok) { startJoin(me.name); return; }
   showAuth(me && me.signupCode);
 })();
@@ -150,7 +158,9 @@ function showAuth(needCode) {
 $("logoutBtn").addEventListener("click", async () => {
   // Çıkış yapan cihaza artık bildirim gelmesin.
   if (typeof pushSignOut === "function") await pushSignOut();
-  try { await fetch("/api/auth/logout", { method: "POST" }); } catch {}
+  // Çerezi yalnızca sunucu silebilir: ulaşılamadıysa oturum hâlâ açıktır, çıkılmış gibi davranma.
+  const ok = await fetch("/api/auth/logout", { method: "POST" }).then((r) => r.ok, () => false);
+  if (!ok) { toast("Çıkış yapılamadı. İnternetini kontrol edip tekrar dene."); return; }
   try { sessionStorage.removeItem("sw-in"); } catch {}
   location.replace(location.pathname + location.search);
 });
@@ -358,9 +368,10 @@ $("imCode").addEventListener("click", () => { setInviteOpen(false); $("rcCopy").
 // ---------- Bağlantı ----------
 // Sekmenin kimliği: bağlantı kısa süre kopup gelince sunucu aynı kişi olduğunu
 // buradan anlar; film durmaz, sesli sohbet ve kamera kopmaz.
-const clientId = (() => {
+let clientId = newClientId(true);
+function newClientId(keep) {
   let v = null;
-  try { v = sessionStorage.getItem("sw-cid"); } catch {}
+  try { if (keep) v = sessionStorage.getItem("sw-cid"); } catch {}
   if (!v || !/^[a-z0-9]{8,32}$/.test(v)) {
     const a = new Uint8Array(8);
     crypto.getRandomValues(a);
@@ -368,7 +379,7 @@ const clientId = (() => {
     try { sessionStorage.setItem("sw-cid", v); } catch {}
   }
   return v;
-})();
+}
 // Sayfa kapanırken sunucuya "bilerek çıktım" de: karşı taraf boşuna beklemesin.
 window.addEventListener("pagehide", () => { if (ws) { try { ws.close(1000, "leave"); } catch {} } });
 
@@ -393,8 +404,11 @@ function connect() {
     try { m = JSON.parse(e.data); } catch { return; }
     onMessage(m);
   };
-  ws.onclose = async () => {
+  ws.onclose = async (e) => {
     setConn(false);
+    // Sekme çoğaltılınca kimlik de kopyalanır; ikisi birbirini odadan atıp dururdu.
+    // Yerini başkası aldıysa bu sekme yeni bir kimlikle girer.
+    if (e.code === 4000) clientId = newClientId(false);
     // Hiç açılamadıysa oturum düşmüş olabilir: öyleyse giriş ekranına dön.
     if (!opened) {
       try {
@@ -432,6 +446,10 @@ function send(m) {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
 }
 
+let soloDrop = false;     // bağlantı koptuğunda odada başka kimse yoktu
+let roomAlone = false;    // bağlanınca sunucu söyler: odada başka kimse yok
+let firstState = false;   // bağlandıktan sonraki ilk oda durumu bekleniyor
+let offlineAt = 0;        // bağlantı yokken yapılan son eylemin anı (sunucu saati)
 let wasConnected = false;
 let connected = false;
 function setConn(ok) {
@@ -443,6 +461,7 @@ function setConn(ok) {
   if (!ok && wasConnected) toast("Bağlantı koptu, yeniden bağlanıyor…");
   if (ok && wasConnected === "lost") toast("Yeniden bağlandı");
   wasConnected = ok ? true : (wasConnected ? "lost" : false);
+  if (!ok && members.length) soloDrop = members.every((m) => m.id === myId);
   if (!ok) members = [];
   renderPeople();
 }
@@ -465,6 +484,20 @@ function onMessage(m) {
       break;
     }
     case "state":
+      // Bağlantı koptuğunda odada yalnızdık: sunucu filmi durdurdu ama burada
+      // izlemeye devam edildi. Ya da kopukken durdurduk / sardık, sunucu bilmiyor.
+      // İkisinde de odayı buraya al; yoksa film geri sarıp duruyor ya da
+      // durdurduğumuz film kendiliğinden başlıyordu.
+      if (firstState) {
+        const mine = (soloDrop && roomAlone) || offlineAt > m.serverTime;
+        firstState = soloDrop = false;
+        offlineAt = 0;
+        if (mine && fileLoaded && state) {
+          hold = null;
+          send({ type: state.playing ? "play" : "pause", position: expectedPosition() });
+          break;
+        }
+      }
       // Sunucu yeniden başladıysa oda boş açılır (konum 0, durmuş). Bizde
       // izlenen bir şey varsa sıfıra atlamak yerine kendi konumumuzu
       // sunucuya geri yükleriz.
@@ -480,12 +513,15 @@ function onMessage(m) {
       // işlenmiştir ve bizimki üstüne yazacaktır: uygulanmaz. Arka arkaya ±10 /
       // sürükleme ya da aynı anda iki kişi sarınca video ileri geri zıplıyordu.
       if (Date.now() - localActionUntil > 3000) ownPending = 0; // kaybolan yankı sayacı kilitlemesin
+      let echo = false;
       if (ownPending > 0) {
         const own = m.byId && m.byId === myId && /^(play|pause|seek)$/.test(m.text);
         if (own) ownPending--;
         if (ownPending > 0 || !own) break;
+        echo = true;
       }
       state = { playing: !!m.playing, position: m.position || 0, serverTime: m.serverTime };
+      if (echo) soloState = state; // video zaten orada
       hold = m.hold || null;
       if (m.by && (m.byId ? m.byId !== myId : m.by !== myName)) {
         const verb = { play: "oynattı", pause: "durdurdu", seek: "sardı" }[m.text];
@@ -542,11 +578,16 @@ function onMessage(m) {
       if (myId && myId !== m.id && typeof resetVoicePeers === "function") resetVoicePeers();
       if (myId && myId !== m.id && typeof resetCamPeers === "function") resetCamPeers();
       myId = m.id;
-      if (typeof camOn !== "undefined" && camOn) send({ type: "cam", on: true });
+      roomAlone = !!m.alone;
+      firstState = true;
+      ask = null; // kopukken bitmiş olabilir; sürüyorsa sunucu hemen ardından yeniden yollar
+      // resumed: sunucu kopmadan önceki kaydı sürdürüyor; kopukken kapatılanları da bildir.
+      if (typeof camOn !== "undefined" && (camOn || m.resumed)) send({ type: "cam", on: camOn });
+      if (m.resumed && !myFile) send({ type: "file", file: null });
       storageAvailable = !!m.storage;
       if (typeof aiAvailable !== "undefined") aiAvailable = !!m.ai;
       // Sesli sohbet bağlantıdan önce açıldıysa (ya da yeniden bağlandıysak) bildir.
-      if (typeof voiceOn !== "undefined" && voiceOn) send({ type: "voice", on: true });
+      if (typeof voiceOn !== "undefined" && (voiceOn || m.resumed)) send({ type: "voice", on: voiceOn });
       shared = m.shared || null;
       if (typeof renderOffer === "function") { renderOffer(); renderUploadUi(); }
       break;
@@ -621,7 +662,10 @@ function doPlay() {
   expectPaused = false;
   const p = video.play();
   if (p && p.catch) {
-    p.catch(() => {
+    p.catch((err) => {
+      // İzin sorunu değil: video daha başlamadan durduruldu ya da kaynak yeniden
+      // açılıyor (inerken izleme). "Hazırım" ekranı çıkmasın, senkron döngüsü sürdürür.
+      if (err && (err.name === "AbortError" || err.name === "NotSupportedError")) return;
       // Tarayıcı izin vermedi (özellikle iPhone): kullanıcıdan dokunuş iste.
       expectPaused = true;
       unlocked = false;
@@ -637,9 +681,30 @@ function doPause() {
 
 function doSeek(t) {
   ourSeek = true;
+  soloState = state;
   video.currentTime = Math.max(0, t);
   // Senkron için yaptığımız atlama "video ilerliyor" sayılmasın (bkz. takılma).
   stallT = video.currentTime;
+}
+
+// Yalnız izlerken film takılırsa oda saati videoyu bekler: yetişilecek kimse yok.
+// Yoksa saat ilerliyor, "geridesin" uyarısı çıkıyor ve veri gelince film ileri
+// atlıyordu. Video toparlanınca (ya da biri dosyasını açınca) yeni konum odaya gider.
+// soloState: videonun yakalamış olduğu durum; yeni gelen duruma her zaman atlanır.
+let soloState = null;
+let soloLate = false;
+const soloWatch = () => (connected ? members.length > 0 : soloDrop) && !members.some((m) => m.id !== myId && m.file);
+function soloWait() {
+  if (!fileLoaded || !state || !unlocked) return;
+  const late = expectedPosition() - video.currentTime;
+  if (Math.abs(late) <= HARD_SYNC) { if (!soloLate) soloState = state; }
+  else if (late > 0 && state === soloState && state.playing && !video.paused && video.readyState > 0 && soloWatch()) {
+    state = soloState = { playing: true, position: video.currentTime, serverTime: serverNow() };
+    soloLate = true;
+  }
+  if (!soloLate) return;
+  if (state !== soloState) soloLate = false;
+  else if (connected && members.length && ((!video.seeking && video.readyState >= 3) || !soloWatch())) localAction("seek");
 }
 
 function applyState(force) {
@@ -659,7 +724,9 @@ function applyState(force) {
   const dur = video.duration || Infinity;
 
   if (state.playing && target >= dur) {
-    if (!video.paused) doPause();
+    // Video saatten biraz geride olabilir: son anını oynatıp kendisi bitsin. Burada
+    // durdurulursa "ended" gelmez, oda da hâlâ oynuyor görünür.
+    if (!video.paused && dur - video.currentTime > HARD_SYNC) doPause();
     return;
   }
 
@@ -685,7 +752,7 @@ function applyState(force) {
   }
   setSync(Math.abs(diff) <= 0.5);
 }
-setInterval(() => applyState(false), 500);
+setInterval(() => { soloWait(); applyState(false); }, 500);
 
 // ---------- Takılma: karşı tarafı beklet ----------
 // Film oynaması gerekirken bu cihazda ilerlemiyorsa (yükleniyor, cihaz
@@ -758,9 +825,10 @@ function localAction(type) {
   const position = video.currentTime;
   const playing = type === "play" ? true : type === "pause" ? false : (state ? state.playing : false);
   const at = serverNow();
-  state = { playing, position, serverTime: at };
+  state = soloState = { playing, position, serverTime: at };
+  soloLate = false;
   localActionUntil = Date.now() + LOCAL_GRACE_MS;
-  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  if (!ws || ws.readyState !== WebSocket.OPEN) { offlineAt = at; return; }
   ownPending++;
   send(bestRtt < 5000 ? { type, position, at: Math.round(at) } : { type, position });
 }
@@ -830,6 +898,8 @@ function loadFile(f) {
   openDiag(f, `açılıyor (${f._src || "-"})`);
   const prev = myFileObj;
   if (prev) savePos(prev, video.currentTime);
+  const prevLink = prev ? null : myFile; // linkten / akıştan geçiliyor
+  if (typeof readyNote !== "undefined") readyNote = null;
   fileLoaded = false;
   unlocked = false;
   if (video.src) URL.revokeObjectURL(video.src);
@@ -888,7 +958,8 @@ function loadFile(f) {
     // Başka bir dosyadan geçildiyse ve bu dosyayı odada izleyen yoksa odayı
     // bu dosyanın kaldığı yere al (durmuş). Biri zaten izliyorsa ona katıl.
     const watched = members.some((m) => m.id !== myId && sameFile(m.file, myFile));
-    if (prev && fileKey(prev) !== fileKey(f) && !watched) {
+    const changed = prev ? fileKey(prev) !== fileKey(f) : !!prevLink && !sameFile(prevLink, myFile);
+    if (changed && !watched) {
       const pos = loadPos(f);
       send({ type: "pause", position: pos });
       if (pos > 5) toast(`Kaldığın yerden: ${fmtTime(pos)}`);
@@ -1269,7 +1340,8 @@ function sameFile(a, b) {
 function checkFiles() {
   renderPeopleMenu();
   if (typeof refileWarn !== "undefined" && refileWarn) { showNotice(refileWarn.text, refileWarn.action); return; }
-  const cw = codecWarn && codecWarn.file === myFileObj ? codecWarn : null;
+  const cw = codecWarn && codecWarn.file === myFileObj ? codecWarn
+    : typeof readyNote !== "undefined" ? readyNote : null;
   const idle = cw ? cw.text : "";
   if (!myFile) { showNotice(idle, cw && cw.action); return; }
   const others = members.filter((m) => m.id !== myId && m.file);
@@ -1546,9 +1618,9 @@ if (window.visualViewport) visualViewport.addEventListener("resize", () => {
   const input = $("chatInput");
   const vv = window.visualViewport;
   const phone = matchMedia("(max-width: 820px)");
-  let base = 0; // klavye kapalıyken görünen yükseklik
-  let open = false;
   const h = () => (vv ? vv.height : innerHeight);
+  let base = h(); // klavye kapalıyken görünen yükseklik
+  let open = false;
   function check() {
     const typing = document.activeElement === input;
     if (!typing || base === 0) base = Math.max(base, h());
@@ -1601,13 +1673,21 @@ let immersive = false;
 let pseudoFs = false; // Fullscreen API olmayan cihazlar (iPhone) için
 let landDismissed = false; // yan tutarken tam ekrandan çıkıldı (düğme ya da Geri); telefon dönene kadar
 let unread = 0;
+// Kısa telefonda klavye açılınca kalan alan enine uzun olur ve "yan çevrildi" sanılıyordu:
+// genişlik dik haldekiyle aynıysa telefon dönmemiştir, sohbet yazılırken yerinden oynamasın.
+let uprightW = innerHeight > innerWidth ? innerWidth : 0;
+addEventListener("resize", () => { if (innerHeight > innerWidth) uprightW = innerWidth; });
+function keyboardOnly() {
+  const el = document.activeElement;
+  return innerWidth === uprightW && !!el && /^(INPUT|TEXTAREA)$/.test(el.tagName);
+}
 
 function fsElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
 
 function updateImmersive() {
   const wrapEl = $("videoWrap");
   const hasVideo = !wrapEl.classList.contains("empty");
-  const on = hasVideo && (fsElement() === wrapEl || pseudoFs || (landscapeMq.matches && !landDismissed));
+  const on = hasVideo && (fsElement() === wrapEl || pseudoFs || (landscapeMq.matches && !landDismissed && !keyboardOnly()));
   $("chatToggle").hidden = !on;
   if (on === immersive) return;
   immersive = on;

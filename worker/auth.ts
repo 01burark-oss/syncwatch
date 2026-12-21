@@ -89,7 +89,7 @@ export class Accounts extends DurableObject {
   fcmRegister(id: string, token: string) { return this.soc.fcmRegister(id, token); }
   fcmUnregister(id: string, token: string) { return this.soc.fcmUnregister(id, token); }
   friendsList(id: string) { return this.soc.list(id); }
-  friendAdd(id: string, name: string, origin: string) { return this.soc.add(id, name, origin); }
+  async friendAdd(id: string, name: string, origin: string) { return this.soc.add(id, (await this.keyFor(name)).slice(2), origin); }
   friendAnswer(id: string, name: string, accept: boolean, origin: string) { return this.soc.answer(id, name, accept, origin); }
   friendRemove(id: string, name: string) { return this.soc.remove(id, name); }
   friendInvite(id: string, name: string, room: string, origin: string) { return this.soc.invite(id, name, room, origin); }
@@ -115,8 +115,9 @@ export class Accounts extends DurableObject {
   async episodeAired(show: { id: number; title: string; poster: string }, ep: { s: number; e: number; name: string; at: number }, users: string[], origin: string) {
     // Önce işaretle: bildirim yarıda kalsa bile aynı bölüm iki kez bildirilmesin.
     await this.prof.airMark(show.id, `${ep.s}x${ep.e}@${ep.at}`);
-    for (const u of users) await this.prof.contAired(u, show, ep.s, ep.e, ep.name);
-    await this.soc.episodeNotify(users, {
+    const tell: string[] = [];
+    for (const u of users) if (await this.prof.contAired(u, show, ep.s, ep.e, ep.name)) tell.push(u);
+    await this.soc.episodeNotify(tell, {
       title: `${show.title}: yeni bölüm çıktı`,
       body: `${ep.s}. sezon ${ep.e}. bölüm` + (ep.name ? ` · ${ep.name}` : ""),
       url: `/?dizi=${show.id}`, tag: "bolum-" + show.id, kind: "episode",
@@ -137,8 +138,18 @@ export class Accounts extends DurableObject {
     return { ok: true, token: await this.newSession(key, name), name, recovery };
   }
 
-  async login(name: string, password: string): Promise<{ ok: true; token: string; name: string } | { ok: false; error: string; status: number }> {
+  // Yazılan ada karşılık gelen hesap. İngilizce klavyede "ALI" yazan "ali"yi bulsun diye
+  // tam karşılığı yoksa ı/i ayrımı gözetmeden bakılır (yalnızca tek hesap tutuyorsa).
+  private async keyFor(name: string): Promise<string> {
     const key = userKey(name);
+    if (await this.ctx.storage.get(key)) return key;
+    const fold = (k: string) => k.replace(/ı/g, "i");
+    const hits = [...(await this.ctx.storage.list({ prefix: "u:" })).keys()].filter((k) => fold(k) === fold(key));
+    return hits.length === 1 ? hits[0] : key;
+  }
+
+  async login(name: string, password: string): Promise<{ ok: true; token: string; name: string } | { ok: false; error: string; status: number }> {
+    const key = await this.keyFor(name);
     const failKey = "f:" + key;
     const fail = (await this.ctx.storage.get<{ n: number; until: number }>(failKey)) ?? { n: 0, until: 0 };
     if (fail.until > Date.now()) return { ok: false, error: "Çok fazla deneme. Birkaç dakika sonra tekrar dene.", status: 429 };
@@ -169,7 +180,7 @@ export class Accounts extends DurableObject {
   // (dropped: Worker'ın belleğindeki kopyalar da silinsin diye) ve yeni kod döner.
   async reset(name: string, code: string, password: string): Promise<
     { ok: true; token: string; name: string; recovery: string; dropped: string[] } | { ok: false; error: string; status: number }> {
-    const key = userKey(name);
+    const key = await this.keyFor(name);
     const failKey = "r:" + key;
     const fail = (await this.ctx.storage.get<{ n: number; until: number }>(failKey)) ?? { n: 0, until: 0 };
     if (fail.until > Date.now()) return { ok: false, error: "Çok fazla deneme. Birkaç dakika sonra tekrar dene.", status: 429 };
@@ -191,6 +202,7 @@ export class Accounts extends DurableObject {
     }
     for (let i = 0; i < dropped.length; i += 128) await this.ctx.storage.delete(dropped.slice(i, i + 128));
     await this.ctx.storage.put(key, user);
+    await this.soc.forgetDevices(key.slice(2));
     await this.ctx.storage.delete([failKey, "f:" + key]);
     return { ok: true, token: await this.newSession(key, user.name), name: user.name, recovery, dropped: dropped.map((k) => k.slice(2)) };
   }

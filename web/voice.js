@@ -362,6 +362,7 @@ function syncVoicePeers() {
   }
   if (!voiceOn || !myId) return;
   for (const m of inVoice) {
+    if (m.away) continue; // kopukken arama ona ulaşmaz; dönünce presence yeniden aratır
     if (!vpeers.has(m.id) && myId < m.id) callVoicePeer(m.id);
   }
 }
@@ -545,6 +546,13 @@ function setVideoVolume(v) {
   duckSetting = true;
   video.volume = Math.max(0, Math.min(1, v));
   setTimeout(() => { duckSetting = false; }, 0);
+}
+
+// Kullanıcının seçtiği düzey: biri konuşurken film kısık çalsa da ayar bozulmasın.
+function wantedVolume() { return ducked ? userVolume : video.volume; }
+function pickVolume(v) {
+  userVolume = v;
+  setVideoVolume(ducked ? v * DUCK_TO : v);
 }
 
 function duck() {

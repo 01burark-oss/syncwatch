@@ -184,7 +184,8 @@ export async function episodeCron(env: TvEnv, acc: AiredStore): Promise<void> {
     await acc.showChecked(s.id);
     const p = info?.prev;
     if (!p || p.at > now || now - p.at > NEW_FOR) continue;
-    if (s.note === epKey(p)) continue;
+    // Yalnızca bölüm numarasına bakılır: TVmaze yayın saatini sonradan düzeltince yeniden bildirilmesin.
+    if (s.note.split("@")[0] === epKey(p).split("@")[0]) continue;
     await acc.episodeAired(s, p, s.users, origin);
   }
 }

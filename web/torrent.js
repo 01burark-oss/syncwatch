@@ -409,7 +409,8 @@ async function startTorrent(opts) {
   }
   const url = roomTorrent.url;
   tLeft = null; // yeni indirme başlarken uygulama eskisini kendisi durdurur
-  const job = tJob = { url, phase: "meta", st: null, pick, onNone: pick ? next.onNone : null, downloadOnly: mode === "download" };
+  const before = typeof openSource === "function" ? openSource() : "";
+  const job = tJob = { url, before, phase: "meta", st: null, pick, onNone: pick ? next.onNone : null, downloadOnly: mode === "download" };
   renderTorrent();
   try {
     const want = pick ? { name: String(next.name || ""), size: 0 } : wantedFile();
@@ -489,7 +490,9 @@ async function pollTorrent() {
   }
   if (st.phase === "error") {
     clearInterval(tPoll);
-    job.error = T_ERRORS[st.error] || T_ERRORS.failed;
+    // Linux/Android 28, Windows 112: disk dolu.
+    job.error = /No space left|os error (28|112)\b/i.test(st.detail || "") ? "Cihazda yer kalmadı. Ayarlar > İndirilenler'den eski filmleri silip tekrar dene."
+      : T_ERRORS[st.error] || T_ERRORS.failed;
     diag(`torrent hata ${st.error}: ${String(st.detail || "").slice(0, 300)}`);
     sendProgress(0, "error");
   } else if (st.phase === "choose") {
@@ -622,8 +625,7 @@ async function copyToStore(job) {
       saveDownloadedFile(file);
     } else {
       toast("İndirme bitti");
-      loadFile(file);
-      if (typeof offerSave === "function") offerSave(file);
+      openDownloaded(file, job.before, () => { loadFile(file); if (typeof offerSave === "function") offerSave(file); });
     }
   } catch (err) {
     if (sink) sink.abort().catch(() => {});
@@ -631,7 +633,7 @@ async function copyToStore(job) {
     job.copying = false;
     job.phase = "error";
     job.error = err && err.name === "QuotaExceededError"
-      ? "Cihazda yer kalmadı. Biraz yer açıp tekrar dene; inen kısım yeniden indirilmez."
+      ? "Cihazda yer kalmadı. Ayarlar > İndirilenler'den eski filmleri silip tekrar dene; inen kısım yeniden indirilmez."
       : "İnen dosya kaydedilemedi. Tekrar dene; inen kısım yeniden indirilmez.";
     diag(`torrent kopyalama hatası ${err && err.name}: ${err && err.message}`);
     bgTorrent();
@@ -660,7 +662,8 @@ function bgTorrent() {
   try {
     const st = tJob && tJob.st;
     const active = tJob && !tJob.finished && ["meta", "downloading", "done"].includes(tJob.phase);
-    if (!active) { if (tBgOn) { tBgOn = false; bg.stop(); } return; }
+    // Servis odadan indirme/yüklemeyle ortak (transfer.js bgSync): o sürüyorsa kapatma.
+    if (!active) { if (tBgOn) { tBgOn = false; if (bgOn) bgLast = ""; else bg.stop(); } return; }
     const cached = tCached(tJob);
     const pct = cached ? (st.ahead_cap ? Math.min(100, Math.floor((st.ahead_bytes / st.ahead_cap) * 100)) : 0)
       : st && st.total_bytes ? Math.floor((st.done_bytes / st.total_bytes) * 100) : 0;
