@@ -652,7 +652,10 @@ function doPlay() {
   expectPaused = false;
   const p = video.play();
   if (p && p.catch) {
-    p.catch(() => {
+    p.catch((err) => {
+      // İzin sorunu değil: video daha başlamadan durduruldu ya da kaynak yeniden
+      // açılıyor (inerken izleme). "Hazırım" ekranı çıkmasın, senkron döngüsü sürdürür.
+      if (err && (err.name === "AbortError" || err.name === "NotSupportedError")) return;
       // Tarayıcı izin vermedi (özellikle iPhone): kullanıcıdan dokunuş iste.
       expectPaused = true;
       unlocked = false;
