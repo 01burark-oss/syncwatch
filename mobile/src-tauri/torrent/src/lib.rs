@@ -472,7 +472,19 @@ impl Engine {
             initial_peers: Some(self.extra_peers.clone()),
             ..Default::default()
         };
-        let res = match tokio::time::timeout(META_TIMEOUT, session.add_torrent(add, Some(opts))).await {
+        // Vazgeçilince (ya da başka torrent açılınca) arama hemen bırakılsın: yoksa
+        // META_TIMEOUT dolana kadar eşlere bağlanmayı sürdürür, modem için sınırlı
+        // bağlantı haklarını harcayıp yeni torrenti bekletir.
+        let dropped = async {
+            while self.inner.lock().unwrap().gen == gen {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        };
+        let res = tokio::select! {
+            r = tokio::time::timeout(META_TIMEOUT, session.add_torrent(add, Some(opts))) => r,
+            _ = dropped => return Ok(()),
+        };
+        let res = match res {
             Err(_) => {
                 self.fail(gen, "meta_timeout", None);
                 return Ok(());
