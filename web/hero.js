@@ -35,6 +35,9 @@ const heroSrc = (p, size) => /^https:\/\//.test(p) ? p : TM_IMG + size + p;
 const heroTall = () => window.matchMedia("(orientation: portrait) and (max-width: 900px)").matches;
 function heroImg(item) {
   if (heroTall() && item.tall) return heroSrc(item.tall, "w1280");
+  // TV: en fazla 1280 genişlik. "original" 4K görseller az bellekli TV çubuğunda her
+  // geçişte onlarca MB açılıyor, ana sayfa kumandada ağırlaşıyordu.
+  if (document.documentElement.classList.contains("tv")) return heroSrc(item.backdrop, "w1280");
   const px = Math.min(window.innerWidth, 1500) * (window.devicePixelRatio || 1);
   return heroSrc(item.backdrop, px > 1280 || heroTall() ? "original" : "w1280");
 }
@@ -191,7 +194,10 @@ function heroFocused() {
 function heroArm() {
   clearTimeout(heroTimer);
   heroTimer = setTimeout(() => {
-    const visible = !document.hidden && !heroBox.hidden && joinEl && !joinEl.hidden && joinEl.dataset.tab === "home";
+    // Aşağı kaydırılıp tanıtım ekrandan çıktıysa da dönmez (görünmeyen büyük görselin
+    // geçişi, sıralarda gezerken boşuna çizim yükü).
+    const visible = !document.hidden && !heroBox.hidden && joinEl && !joinEl.hidden && joinEl.dataset.tab === "home" &&
+      heroBox.getBoundingClientRect().bottom > 0;
     if (visible && !heroHold && !heroCalm() && !heroFocused()) heroGo(1);
     else heroArm();
   }, HERO_EVERY);

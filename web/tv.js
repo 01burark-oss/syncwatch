@@ -56,8 +56,12 @@
   const joinEl = $id("join");
   const appEl = $id("app");
 
+  const fastVis = typeof Element !== "undefined" && "checkVisibility" in Element.prototype;
   function shown(el) {
-    if (!el || !el.getClientRects().length) return false;
+    if (!el) return false;
+    // Yeni WebView'de tek çağrı (gizli üst öğe, visibility); eskisinde stil okunur.
+    if (fastVis) return el.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true }) && el.getClientRects().length > 0;
+    if (!el.getClientRects().length) return false;
     const s = getComputedStyle(el);
     return s.visibility !== "hidden" && s.display !== "none";
   }
@@ -65,10 +69,33 @@
     const open = [...document.querySelectorAll(POPUPS)].filter(shown);
     return open.length ? open[open.length - 1] : document.body;
   }
-  function candidates(sc) {
-    return [...sc.querySelectorAll(FOCUSABLE)].filter((el) =>
-      !el.disabled && el.tabIndex !== -2 && !el.matches(SKIP) && !el.closest("[inert], [aria-hidden=true]") && shown(el) &&
-      (el.offsetWidth > 1 || el.offsetHeight > 1));
+  // Ana sayfada yüzlerce afiş var: ekranın çok uzağındakiler (iki ekran yukarı, üç ekran
+  // aşağı) baştan elenir, pahalı görünürlük denetimi yalnızca yakındakilere yapılır.
+  // Zayıf TV işlemcisinde her tuşta bu liste kuruluyor.
+  function candidates(sc, all) {
+    const far = !all && sc === document.body;
+    const top = -innerHeight * 2, bottom = innerHeight * 3;
+    // Video ekranı kaplarken (tam ekran) altta kalan oda düğmeleri görünmez ama odaklanabiliyordu:
+    // tam ekran düğmesinden sağa basınca odak gizli "Odadan çık"a gidiyor, Tamam odadan atıyordu.
+    // Videonun dışındaki öğe yalnızca gerçekten üstte görünüyorsa sayılır.
+    const wrap = $id("videoWrap");
+    const cover = sc === document.body && document.body.classList.contains("immersive") && wrap && shown(wrap) ? wrap : null;
+    const onTop = (el, r) => {
+      const x = Math.min(innerWidth - 1, Math.max(0, r.left + r.width / 2)), y = Math.min(innerHeight - 1, Math.max(0, r.top + r.height / 2));
+      const hit = document.elementFromPoint(x, y);
+      return !!hit && (hit === el || el.contains(hit) || !cover.contains(hit));
+    };
+    return [...sc.querySelectorAll(FOCUSABLE)].filter((el) => {
+      if (el.disabled || el.tabIndex === -2) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width <= 1 && r.height <= 1) return false;
+      if (far && (r.bottom < top || r.top > bottom)) return false;
+      // Yatayda ekranın tamamen dışında: yalnızca kayan bir sıranın (afişler) içindeyse sayılır;
+      // değilse kapalı bir çekmece ya da kaydırılmış bir panel, odak oraya kaçmasın.
+      if ((r.right <= 0 || r.left >= innerWidth) && !scrollerOf(el, "x")) return false;
+      if (!(!el.matches(SKIP) && !el.closest("[inert], [aria-hidden=true]") && shown(el))) return false;
+      return !cover || cover.contains(el) || onTop(el, r);
+    });
   }
 
   // ---------- Sol şerit (ana sayfa gezinmesi) ----------
@@ -276,6 +303,9 @@
     el.setAttribute("role", "button");
     el.setAttribute("data-tv-start", "");
   }
+
+  // Profil açılınca odak sağ üstteki "Ayarlar" yerine sayfanın kendisine (ilk sekme) gelsin.
+  { const t = document.querySelector("#pgTabs button"); if (t) t.setAttribute("data-tv-start", ""); }
 
   // ---------- Oynatıcı ----------
   const pWrap = $id("videoWrap");
@@ -523,7 +553,7 @@
       navEnterAt = 0;
       setTimeout(() => {
         if (!inNav(document.activeElement)) return;
-        const list = candidates(document.body);
+        const list = candidates(document.body, true);
         enterContent(list);
       }, 90);
     }).observe(joinEl, { attributes: true, attributeFilter: ["data-tab"] });
@@ -567,7 +597,7 @@
       // Ayarlar, Profil'in alt sayfasıdır: Geri, Profil'e döner.
       if (tab === "settings" && typeof window.settingsBack === "function") {
         window.settingsBack();
-        setTimeout(() => { const l = candidates(document.body); if (!enterContent(l)) focusEl(navActive()); }, 90);
+        setTimeout(() => { const l = candidates(document.body, true); if (!enterContent(l)) focusEl(navActive()); }, 90);
         return true;
       }
       // Sol şeritli düzende Geri önce şeride (açık sekmenin düğmesine) ve sayfanın başına
@@ -590,6 +620,8 @@
   function dialogStart(sc, list) {
     const auto = sc.querySelector("[autofocus]");
     if (auto && list.includes(auto)) return auto;
+    const mark = list.find((el) => el.hasAttribute("data-tv-start"));
+    if (mark) return mark;
     const prim = list.find((el) => el.matches(".primary") && !el.matches(CLOSERS));
     if (prim) return prim;
     const rest = list.filter((el) => !el.matches(CLOSERS) && !el.matches("input, textarea"));
@@ -601,7 +633,7 @@
       if (a && a !== document.body && shown(a) && scope().contains(a)) return;
       const sc = scope();
       if (sc === document.body && returnTo && returnTo.isConnected && shown(returnTo)) { focusEl(returnTo); returnTo = null; return; }
-      const list = candidates(sc);
+      const list = candidates(sc, true);
       if (!list.length) return;
       if (sc !== document.body) focusEl(dialogStart(sc, list));
       else if (railOn()) { if (!enterContent(list)) focusEl(navActive()); }
@@ -620,7 +652,7 @@
       if (a && a !== document.body && a !== root && a.isConnected && shown(a)) return;
       if (playing()) return;
       const sc = scope();
-      const list = candidates(sc).filter((el) => !el.matches("input, textarea, select"));
+      const list = candidates(sc, true).filter((el) => !el.matches("input, textarea, select"));
       if (!list.length) return;
       const back = recover(list);
       if (back && sc.contains(back)) { focusEl(back); return; }

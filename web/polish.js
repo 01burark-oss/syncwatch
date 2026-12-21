@@ -37,7 +37,10 @@
     new MutationObserver(sync).observe(row, { childList: true });
     sync();
   }
-  const fine = matchMedia("(hover: hover) and (pointer: fine)").matches;
+  // TV'de kumandayla gezilir, oklar gereksiz (her kaydırmada yeniden hesaplanıyordu).
+  let tv = / SyncWatchTV/.test(navigator.userAgent);
+  try { tv = tv || new URLSearchParams(location.search).get("tv") === "1" || (localStorage.getItem("sw-tv") === "1" && new URLSearchParams(location.search).get("tv") !== "0"); } catch {}
+  const fine = !tv && matchMedia("(hover: hover) and (pointer: fine)").matches;
   function scan(root) {
     if (!fine || !root.querySelectorAll) return;
     if (root.classList && root.classList.contains("recsRow")) addArrows(root);

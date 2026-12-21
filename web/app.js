@@ -391,6 +391,7 @@ function connect() {
 
   ws.onopen = () => {
     opened = true;
+    lastHeard = Date.now();
     createRoom = false; // oda artık var; yeniden bağlanırken tekrar oluşturma
     setConn(true);
     reconnectDelay = 1000;
@@ -400,6 +401,7 @@ function connect() {
     if (myFile) send({ type: "file", file: myFile });
   };
   ws.onmessage = (e) => {
+    lastHeard = Date.now();
     let m;
     try { m = JSON.parse(e.data); } catch { return; }
     onMessage(m);
@@ -467,7 +469,19 @@ function setConn(ok) {
 }
 
 function sendPing() { send({ type: "ping", t: Date.now() }); }
-setInterval(sendPing, 10000);
+// Yarı açık bağlantı (Wi-Fi uyudu, TV bekleme kipinden döndü): soket açık görünür ama
+// hiçbir şey gelmez. 25 sn boyunca sunucudan tek mesaj gelmezse kapatıp yeniden bağlan.
+let lastHeard = Date.now();
+setInterval(() => {
+  sendPing();
+  if (ws && ws.readyState === WebSocket.OPEN && Date.now() - lastHeard > 25000) {
+    lastHeard = Date.now();
+    const old = ws;
+    try { old.close(4001, "sessiz"); } catch {}
+    // close() kapanış el sıkışmasını bekler; ölü bağlantıda hiç bitmeyebilir.
+    setTimeout(() => { if (ws === old && old.onclose) { const f = old.onclose; old.onclose = null; old.onmessage = null; f({ code: 4001 }); } }, 3000);
+  }
+}, 10000);
 
 function onMessage(m) {
   switch (m.type) {
@@ -610,6 +624,9 @@ function onMessage(m) {
       break;
     case "react":
       if (typeof onReact === "function") onReact(m);
+      break;
+    case "intro":
+      if (typeof onIntroMessage === "function") onIntroMessage(m);
       break;
     case "pos":
       if (typeof onPos === "function") onPos(m);

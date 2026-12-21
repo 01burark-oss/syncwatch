@@ -41,8 +41,10 @@
       t.style.removeProperty("--mxD");
     }
   });
+  // TV: afiş belirme hareketi yok. Yüzlerce afişi izleyen gözcü ve kayarken oynayan
+  // animasyonlar zayıf TV işlemcisinde kumandayı ağırlaştırıyordu.
   function rise(el) {
-    if (!io || calm()) return;
+    if (!io || calm() || isTv()) return;
     const k = keyOf(el);
     const now = Date.now();
     const last = seen.get(k);
@@ -55,7 +57,7 @@
 
   // ---------- Afiş resimleri yüklenince belirir ----------
   function fadeImg(img) {
-    if (calm() || img.complete || !img.closest(".poster")) return;
+    if (calm() || isTv() || img.complete || !img.closest(".poster")) return;
     img.classList.add("mxImg");
     const on = () => img.classList.add("mxImgOn");
     img.addEventListener("load", on, { once: true });
