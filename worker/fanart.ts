@@ -7,7 +7,8 @@
 // Anahtar geçersizse ya da hak dolarsa bir saat hiç sorulmaz.
 
 export type FanartEnv = { FANART_API_KEY?: string; FANART_BASE?: string; FILES?: R2Bucket };
-export type FanartArt = { logo: string; backdrop: string };
+// poster: dik afiş, yazısız olanı (tall) ya da yazılısı (tallText); ana sayfa tanıtımı dik telefonda kullanır.
+export type FanartArt = { logo: string; backdrop: string; tall?: string; tallText?: string };
 
 const API = "https://webservice.fanart.tv/v3/";
 const DAY = 86400_000;
@@ -49,7 +50,10 @@ export function parseFanart(d: any, type: "movie" | "tv"): FanartArt | null {
     : pick([d.hdtvlogo, d.clearlogo], ["tr", "en", "00", ""]);
   // Arka planlarda yazı olmaması iyi: dilsizler önce.
   const backdrop = pick([type === "movie" ? d.moviebackground : d.showbackground], ["00", "", "en", "tr"]);
-  return logo || backdrop ? { logo, backdrop } : null;
+  const posters = [type === "movie" ? d.movieposter : d.tvposter];
+  const tall = pick(posters, ["00", ""]);
+  const tallText = tall ? "" : pick(posters, ["tr", "en"]);
+  return logo || backdrop || tall || tallText ? { logo, backdrop, tall, tallText } : null;
 }
 
 async function load(env: FanartEnv, k: string): Promise<Saved | null> {
@@ -76,7 +80,8 @@ async function save(env: FanartEnv, k: string, s: Saved) {
 // Hiçbir durumda hata fırlatmaz; bulamazsa ya da anahtar yoksa null döner.
 export async function fanartArt(env: FanartEnv, type: "movie" | "tv", id: number | null | undefined): Promise<FanartArt | null> {
   if (!hasKey(env) || !id || !Number.isInteger(id) || id <= 0) return null;
-  const k = `fanart/${type}-${id}.json`;
+  // v2: dik afişler eklendi; eski kayıtlarda yoktu.
+  const k = `fanart/v2/${type}-${id}.json`;
   const s = await load(env, k);
   if (s) return s.a;
   if (Date.now() < blockedUntil) return null;
