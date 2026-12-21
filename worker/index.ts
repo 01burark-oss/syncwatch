@@ -827,7 +827,9 @@ export class Room extends DurableObject<Env> {
         const at = Number(m.at);
         this.play.serverTime = at <= now && at >= now - 1500 ? at : now;
         this.play.touched = true;
-        this.hold = null;
+        // Beklerken sarmak beklemeyi bitirmez: film yeni yerde bekler, takılan toparlanınca
+        // sürer. (Bekleme silinirse film durmuş kalıyor, kendiliğinden devam etmiyordu.)
+        if (m.type !== "seek") this.hold = null;
         this.clearAsk();
         await this.ctx.storage.put("play", this.play);
         this.broadcast({ ...this.stateMsg(me.name), byId: me.id, text: m.type });
