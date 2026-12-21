@@ -371,7 +371,9 @@ function onReact(m) {
 // geride kalanın olduğu yere alıp 3-2-1 ile birlikte yeniden başlatır.
 const peerPos = new Map(); // id -> { name, t, at, buffering, ready }
 setInterval(() => {
-  if (!fileLoaded) return;
+  // "Hazırım"a basmamış kişinin videosu başta durur: konum yollarsa karşıda
+  // "geride" görünür, "Eşitle" de filmi başa sarardı.
+  if (!fileLoaded || !unlocked) return;
   send({ type: "pos", t: video.currentTime, buffering: !video.paused && video.readyState < 3, ready: unlocked });
 }, 4000);
 
