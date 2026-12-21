@@ -1210,6 +1210,7 @@ function renderPeople() {
     s.textContent = "+" + (others.length - 4);
     box.appendChild(s);
   }
+  if (typeof sitRender === "function") sitRender();
 }
 
 // ---------- Telefon: seçenekler paneli ----------
