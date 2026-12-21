@@ -1,6 +1,6 @@
 /* Ayarlar sayfası (settings.js). Gruplu kartlar, satır başına simge + yazı + kontrol. */
 .join.tabs[data-tab="settings"] #pgSettings { display: grid; }
-#pgSettings { max-width: 680px; gap: 22px; padding-bottom: 28px; }
+#pgSettings { max-width: 680px; gap: 22px; padding-bottom: 48px; }
 
 .stHead { gap: 10px; margin-left: -6px; }
 .stBack {

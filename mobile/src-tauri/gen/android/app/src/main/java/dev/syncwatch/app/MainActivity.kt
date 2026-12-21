@@ -296,6 +296,10 @@ class MainActivity : TauriActivity() {
   @Deprecated("Deprecated in Java")
   override fun onBackPressed() {
     if (fullscreenView != null) { exitFullscreen(); return }
+    // Telefonda Geri önce sayfanın geçmişine gider (web/geri.js: pencere, sekme, ana sayfa,
+    // "çıkmak için tekrar geri"). Buraya ancak sayfa bırakınca gelinir: uygulama kapanmaz,
+    // arka plana geçer; süren indirme, torrent ve küçük pencere devam eder.
+    if (!isTv) { moveTaskToBack(true); return }
     @Suppress("DEPRECATION")
     super.onBackPressed()
   }

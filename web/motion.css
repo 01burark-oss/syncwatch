@@ -207,3 +207,7 @@ html.calm .videoWrap.cHidden .cBottom,
 html.calm .videoWrap.cHidden .cCenter { transform: none; }
 html.calm .mxRipple { display: none; }
 html.calm .join.slide #pgHome, html.calm .join.slide .page, html.calm .join.slide .joinCard { animation: none !important; }
+
+/* Ana sayfada tür değişirken (Filmler → Diziler) eski sıralar boşalmadan soluklaşır. */
+.homeRows { transition: opacity var(--dur-2) ease; }
+.homeRows.homeSwap { opacity: .4; pointer-events: none; }

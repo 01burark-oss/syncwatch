@@ -209,6 +209,20 @@ function renderWhere(pr) {
   }
 }
 
+// Uzun özet telefonda kartı doldurup düğmeleri aşağı itmesin: birkaç satır görünür,
+// "Devamını oku" ile tamamı açılır.
+function fitOverview() {
+  const ov = $("filmOverview");
+  ov.classList.add("clamp");
+  const more = $("filmMore");
+  more.hidden = true;
+  requestAnimationFrame(() => { more.hidden = !(ov.scrollHeight > ov.clientHeight + 2); });
+}
+$("filmMore").addEventListener("click", () => {
+  $("filmOverview").classList.remove("clamp");
+  $("filmMore").hidden = true;
+});
+
 async function openFilm(item) {
   filmOpen = item;
   const key = tmKey(item);
@@ -217,6 +231,7 @@ async function openFilm(item) {
   $("filmRating").hidden = !item.rating;
   $("filmRating").textContent = item.rating ? "★ " + item.rating.toFixed(1).replace(".", ",") : "";
   $("filmOverview").textContent = item.overview || "";
+  fitOverview();
   $("filmCast").hidden = true;
   $("filmWhere").textContent = "";
   const poster = posterEl(item, "big", "w342");
@@ -240,6 +255,7 @@ async function openFilm(item) {
   if (d.genres.length) meta.push(d.genres.slice(0, 3).join(", "));
   $("filmMeta").textContent = meta.filter(Boolean).join(" · ");
   $("filmOverview").textContent = d.overview || "Bu film için özet yok.";
+  if ($("filmOverview").classList.contains("clamp")) fitOverview();
   const people = [];
   if (d.by.length) people.push((d.type === "tv" ? "Yaratan: " : "Yönetmen: ") + d.by.join(", "));
   if (d.cast.length) people.push("Oyuncular: " + d.cast.join(", "));
