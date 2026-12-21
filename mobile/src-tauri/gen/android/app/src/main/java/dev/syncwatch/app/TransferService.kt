@@ -27,6 +27,13 @@ class TransferService : Service() {
     @Volatile var running = false
       private set
 
+    // Başlatma istendi ama servis henüz öne geçmedi. Bu sırada stopService çağrılırsa
+    // Android uygulamayı çökertir (startForeground hiç çağrılmamış sayılır); durdurma
+    // isteği servis öne geçince yerine getirilir.
+    private val lock = Any()
+    private var starting = false
+    private var stopWanted = false
+
     private fun ensureChannel(ctx: Context) {
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
       val nm = ctx.getSystemService(NotificationManager::class.java)
@@ -60,6 +67,7 @@ class TransferService : Service() {
     /** Servisi başlatır; uygulama ön plandayken çağrılmalı (indirme dokunuşla başlar). */
     fun start(ctx: Context, title: String, text: String, pct: Int): Boolean {
       if (running) { update(ctx, title, text, pct); return true }
+      synchronized(lock) { starting = true; stopWanted = false }
       return try {
         val i = Intent(ctx, TransferService::class.java)
           .putExtra("title", title).putExtra("text", text).putExtra("pct", pct)
@@ -67,6 +75,7 @@ class TransferService : Service() {
         true
       } catch (e: Exception) {
         // Android 12+ arka plandan ön plan servisi başlatmaya izin vermez.
+        synchronized(lock) { starting = false }
         false
       }
     }
@@ -80,6 +89,10 @@ class TransferService : Service() {
     }
 
     fun stop(ctx: Context) {
+      synchronized(lock) {
+        if (starting) { stopWanted = true; return }
+        running = false
+      }
       try { ctx.stopService(Intent(ctx, TransferService::class.java)) } catch (_: Exception) {}
     }
   }
@@ -102,10 +115,19 @@ class TransferService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
       )
     } catch (e: Exception) {
+      synchronized(lock) { starting = false }
       stopSelf()
       return START_NOT_STICKY
     }
-    running = true
+    val drop = synchronized(lock) {
+      starting = false
+      running = !stopWanted
+      stopWanted
+    }
+    if (drop) {
+      stopSelf(startId)
+      return START_NOT_STICKY
+    }
     acquireLocks()
     return START_NOT_STICKY
   }

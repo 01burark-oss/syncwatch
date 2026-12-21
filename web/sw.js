@@ -31,8 +31,11 @@ async function akisFetch(e, u) {
     if (status === 416 && r.total) h["Content-Range"] = `bytes */${r.total}`;
     return new Response("", { status, headers: h });
   }
-  const len = r.buf.byteLength;
-  return new Response(r.buf, {
+  // Sayfa hep 1 MB'a kadar verir; daha azı istendiyse fazlası kesilir (Safari
+  // videoyu açarken önce 2 bayt ister, uymayan yanıtı kabul etmez).
+  const buf = end >= start ? r.buf.slice(0, end - start + 1) : r.buf;
+  const len = buf.byteLength;
+  return new Response(buf, {
     status: 206,
     headers: {
       ...H,

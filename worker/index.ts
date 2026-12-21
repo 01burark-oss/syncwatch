@@ -569,7 +569,16 @@ async function api(req: Request, url: URL, env: Env, bucket: R2Bucket, by: strin
       return json({ error: "Eksik bilgi" }, 400);
     }
     const parts = [...body.parts].sort((a, b) => a.partNumber - b.partNumber);
-    const obj = await bucket.resumeMultipartUpload(key, body.uploadId).complete(parts);
+    let obj: R2Object;
+    try {
+      obj = await bucket.resumeMultipartUpload(key, body.uploadId).complete(parts);
+    } catch (err) {
+      if (!/does not exist|NoSuchUpload|10024/i.test(String(err))) throw err;
+      // Önceki istek yüklemeyi bitirmiş ama yanıtı istemciye ulaşmamış olabilir.
+      const done = await bucket.head(key);
+      if (!done) return json({ error: "Yükleme bulunamadı" }, 404);
+      obj = done;
+    }
     const name = key.split("/").slice(2).join("/");
     const stub = env.ROOMS.get(env.ROOMS.idFromName(room));
     const old = await stub.setShared({ key, name, size: obj.size, by: cleanText(by, MAX_NAME) });
@@ -758,6 +767,7 @@ export class Room extends DurableObject<Env> {
   // R2 yüklemesi bitince Worker çağırır. Eski dosyanın anahtarını döndürür.
   async setShared(s: Shared): Promise<string | null> {
     const old = this.shared?.key ?? null;
+    if (old === s.key) return null; // bitirme isteği yeniden denendi, zaten duyuruldu
     this.shared = s;
     await this.ctx.storage.put("shared", s);
     this.broadcast({ type: "shared", shared: s });
