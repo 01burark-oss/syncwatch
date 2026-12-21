@@ -211,3 +211,49 @@ html.calm .join.slide #pgHome, html.calm .join.slide .page, html.calm .join.slid
 /* Ana sayfada tür değişirken (Filmler → Diziler) eski sıralar boşalmadan soluklaşır. */
 .homeRows { transition: opacity var(--dur-2) ease; }
 .homeRows.homeSwap { opacity: .4; pointer-events: none; }
+
+/* ---------- Açılış ve giriş ekranı ---------- */
+/* Oturum anlaşılınca form ya da sekmeler süzülerek gelir (önce boş kart, sonra ani değişim vardı). */
+.authForm:not([hidden]) { animation: mxRise var(--dur-3) var(--ease-out) backwards; }
+.joinCard:has(#authForm:not([hidden])) .hint { animation: mxFade var(--dur-3) ease .08s backwards; }
+/* Girişten sonra ilk açılan sayfa (sonraki geçişlerde .slide kayması var) */
+.join.tabs:not(.slide) > .page { animation: mxFade var(--dur-2) ease backwards; }
+/* Giriş ↔ Kayıt ↔ Şifre yenile: yeni çıkan alanlar yumuşakça belirir */
+#authForgotHead:not([hidden]), #authRecField:not([hidden]), #authCodeField:not([hidden]), #authForgotHelp:not([hidden]) {
+  animation: mxRise var(--dur-2) var(--ease-out) backwards;
+}
+/* Hata yazısı hafifçe sallanır; kullanıcı neyin ters gittiğini hemen görür */
+.joinErr:not([hidden]) { animation: mxShake .36s var(--ease-out); }
+@keyframes mxShake { 0%, 100% { transform: none; } 20% { transform: translateX(-6px); } 45% { transform: translateX(5px); } 70% { transform: translateX(-3px); } }
+.passEye:active { transform: translateY(-50%) scale(.9); }
+
+/* ---------- Bildirim (motion.js odanın dışındaki kopyası) ---------- */
+.toast.gToast { animation: mxToast 2.4s var(--ease-out) forwards; }
+
+/* ---------- Alttan/ortadan açılan sorular (kurtarma kodu, film bitti, indirilenler) ---------- */
+.endAskCard { transition: opacity var(--dur-2) ease, transform var(--dur-3) var(--ease-out); }
+.endAskBackdrop { transition: opacity var(--dur-2) ease; }
+@media (max-width: 520px) {
+  /* Telefonda alttan çıkan kart aşağıdan gelir */
+  .endAskCard { transform: translateY(40px); }
+  .endAsk.open .endAskCard { transform: none; }
+}
+
+/* ---------- Güncelleme kartı ---------- */
+.updCard { animation: mxUpd var(--dur-3) var(--ease-out) backwards; }
+@keyframes mxUpd { from { opacity: 0; transform: translate(-50%, 16px) scale(.98); } }
+
+/* Televizyon, az hareket ve sistem "hareketi azalt": yukarıdakiler kapalı */
+html.tv .join.tabs:not(.slide) > .page, html.tv .authForm:not([hidden]) { animation: none; }
+html.calm .authForm, html.calm .joinCard .hint, html.calm .join.tabs > .page,
+html.calm #authForgotHead, html.calm #authRecField, html.calm #authCodeField, html.calm #authForgotHelp,
+html.calm .joinErr, html.calm .updCard { animation: none !important; }
+html.calm .toast.gToast { animation: fade 2.4s ease forwards; }
+html.calm .endAskCard, html.calm .endAskBackdrop { transition-duration: .01s; }
+html.calm .authTabs::before, html.calm #pgTabs::before { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .authForm, .joinCard .hint, .join.tabs > .page, #authForgotHead, #authRecField, #authCodeField,
+  #authForgotHelp, .joinErr, .updCard { animation: none !important; }
+  .toast.gToast { animation: fade 2.4s ease forwards; }
+  .endAskCard, .endAskBackdrop, .authTabs::before, #pgTabs::before { transition: none !important; }
+}

@@ -15,7 +15,8 @@
 //
 // app.js / transfer.js'teki genel değişken ve fonksiyonları kullanır:
 //   $, send, toast, showNotice, members, myId, myName, myFile, fileLoaded,
-//   nativeApp, desktopApp, WIN_APP_URL, onWindows, loadFile, opfsSink, opfsCopy, fmtSize, fmtDuration, diag
+//   nativeApp, desktopApp, WIN_APP_URL, onWindows, loadFile, opfsSink, opfsCopy, fmtSize, diag,
+//   hizOlcer, fmtKalan, setBar, setStatLine, setPlainLine, miniText
 "use strict";
 
 let roomTorrent = null;      // { url, by, file: {name,size} | null }
@@ -453,6 +454,7 @@ async function pollTorrent() {
   job.st = st;
   job.phase = st.phase;
   if (st.phase === "idle") { stopJob(); return; }
+  tMeasure(job, st);
   // Sıradaki bölüm isteniyordu ama uygulama başka dosyayı seçti (torrentte tek
   // video var): bu torrentte sıradaki bölüm yok.
   if (job.pick && !job.picked && st.file && (st.phase === "downloading" || st.phase === "done")) {
@@ -495,6 +497,23 @@ async function pollTorrent() {
   }
   bgTorrent();
   renderTorrent();
+}
+
+// Hız ve kalan süre: uygulamanın bildirdiği anlık hız saniyeden saniyeye çok
+// oynuyor; inen toplamdan birkaç saniyelik ortalama alınır (transfer.js hizOlcer).
+function tMeasure(job, st) {
+  if (st.phase !== "downloading") { job.meter = null; job.eta = null; return; }
+  if (tCached(job) || !st.total_bytes) {
+    // Önbellekle izlemede inen toplam anlamlı değil: bildirilen hız yumuşatılır.
+    job.spd = job.spd > 0 ? job.spd * 0.75 + (st.speed || 0) * 0.25 : (st.speed || 0);
+    job.eta = null;
+    return;
+  }
+  const meter = job.meter || (job.meter = hizOlcer());
+  meter.add(st.done_bytes);
+  job.spd = meter.speed() || st.speed || 0;
+  job.eta = meter.speed() > 0 ? meter.eta(st.total_bytes - st.done_bytes)
+    : st.speed > 0 ? (st.total_bytes - st.done_bytes) / st.speed : null;
 }
 
 // İstenen dosya torrentte yok: işi bırak, soranı haberdar et.
@@ -661,32 +680,42 @@ function renderTorrent() {
     }
   }
 
+  // Satır iki parça (bkz. transfer.js setStatLine): solda yüzde/boyut, sağda
+  // hız, kalan süre ve kaynak sayısı. Hız ve kalan süre yumuşatılır, zıplamaz.
   let pct = 0;
-  let line = "";
+  let left = "", right = "", plain = "", mainMini = "";
   if (job) {
+    const spd = job.spd > 0 ? job.spd : 0;
+    const peersTxt = st && st.peers ? `${st.peers} kaynak` : "kaynak aranıyor…";
     if (job.copying) {
       pct = st.file.size ? (job.copied / st.file.size) * 100 : 100;
-      line = `Kaydediliyor… %${Math.floor(pct)}`;
-    } else if (job.phase === "meta") line = "Torrent bilgisi alınıyor… Bu bir dakika kadar sürebilir.";
-    else if (job.phase === "choose") line = "";
+      plain = mainMini = `Kaydediliyor… %${Math.floor(pct)}`;
+    } else if (job.phase === "meta") {
+      plain = "Torrent bilgisi alınıyor… Bu bir dakika kadar sürebilir.";
+      mainMini = "Torrent bilgisi alınıyor…";
+    }
+    else if (job.phase === "choose") plain = "";
     else if (job.phase === "downloading" && st && tCached(job)) {
       pct = st.ahead_cap ? Math.min(100, (st.ahead_bytes / st.ahead_cap) * 100) : 0;
-      line = `Önbellek: ileride ${fmtSize(st.ahead_bytes)} hazır`;
-      if (st.speed > 0) line += ` · ${fmtSize(st.speed)}/sn`;
-      line += st.peers ? ` · ${st.peers} kaynak` : " · kaynak aranıyor…";
+      left = mainMini = `Önbellek: ileride ${fmtSize(st.ahead_bytes)} hazır`;
+      right = [spd > 0 ? `${fmtSize(spd)}/sn` : "", peersTxt].filter(Boolean).join(" · ");
     } else if (job.phase === "downloading" && st && st.total_bytes) {
       pct = (st.done_bytes / st.total_bytes) * 100;
-      line = `%${Math.floor(pct)} · ${fmtSize(st.done_bytes)} / ${fmtSize(st.total_bytes)}`;
-      if (st.speed > 0) line += ` · ${fmtSize(st.speed)}/sn · ${fmtDuration((st.total_bytes - st.done_bytes) / st.speed)} kaldı`;
-      line += st.peers ? ` · ${st.peers} kaynak` : " · kaynak aranıyor…";
-    } else if (job.phase === "downloading") line = "Başlıyor…";
-    else if (job.phase === "error") line = job.error;
+      const eta = job.eta != null ? fmtKalan(job.eta) : "";
+      left = `%${Math.floor(pct)} · ${fmtSize(st.done_bytes)} / ${fmtSize(st.total_bytes)}`;
+      right = [spd > 0 ? `${fmtSize(spd)}/sn` : "", eta ? `${eta} kaldı` : "", peersTxt].filter(Boolean).join(" · ");
+      mainMini = `%${Math.floor(pct)}` + (eta ? ` · ${eta} kaldı` : spd > 0 ? ` · ${fmtSize(spd)}/sn` : ` · ${peersTxt}`);
+    } else if (job.phase === "downloading") plain = mainMini = "Başlıyor…";
+    else if (job.phase === "error") plain = job.error;
   }
   const others = othersLine();
   $("tProg").hidden = !(job && (job.phase === "downloading" || job.copying));
-  $("tBar").style.width = pct.toFixed(1) + "%";
-  $("tLine").textContent = [line, others].filter(Boolean).join(job && job.phase === "error" ? " " : " — ");
-  $("tLine").hidden = !$("tLine").textContent;
+  $("tProg").classList.toggle("failed", !!job && job.phase === "error");
+  setBar($("tBar"), pct);
+  const tl = $("tLine");
+  if (left) setStatLine(tl, left, right, others);
+  else setPlainLine(tl, [plain, others].filter(Boolean).join(job && job.phase === "error" ? " " : " — "));
+  tl.hidden = !tl.textContent;
 
   const go = $("tGo"), open = $("tOpen");
   go.hidden = !(tNative && rt && (!job || job.phase === "error"));
@@ -723,9 +752,12 @@ function renderTorrent() {
   $("tNote").hidden = !note;
 
   if (showMini) {
-    $("tMiniFill").style.width = pct.toFixed(1) + "%";
+    setBar($("tMiniFill"), pct);
+    mini.classList.toggle("failed", job.phase === "error");
     const hint = job.streaming && typeof bufHint === "function" ? bufHint() : "";
-    $("tMiniText").textContent = job.streaming ? `İnerken izleniyor · ${hint ? hint + " · " : ""}${line || "hazırlanıyor…"}` : `“${title || "torrent"}” ${line || "hazırlanıyor…"}`;
+    const sub = job.phase === "error" ? job.error
+      : job.streaming ? "İnerken izleniyor" + (hint ? ` · ${hint}` : "") : (title || "torrent");
+    miniText($("tMiniText"), job.phase === "error" ? "İndirme durdu" : (mainMini || "Hazırlanıyor…"), sub);
   }
 }
 
