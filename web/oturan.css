@@ -39,22 +39,27 @@ body.immersive .videoWrap.cHidden .sitBox { bottom: max(10px, env(safe-area-inse
 .sitAv[data-mood="laugh"] .mSmile, .sitAv[data-mood="hype"] .mSmile, .sitAv[data-mood="catch"] .mSmile { display: none; }
 .sitAv[data-mood="laugh"] .mBig, .sitAv[data-mood="hype"] .mBig, .sitAv[data-mood="catch"] .mBig { display: inline; }
 .sitAv[data-mood="love"] .blush, .sitAv[data-mood="comfort"] .blush { display: inline; }
-.sitAv[data-mood="shock"] .mSmile { display: none; }
-.sitAv[data-mood="shock"] .mO { display: inline; }
+.sitAv[data-mood="shock"] .mSmile, .sitAv[data-mood="startle"] .mSmile { display: none; }
+.sitAv[data-mood="shock"] .mO, .sitAv[data-mood="startle"] .mO { display: inline; }
 .sitAv[data-mood="sad"] .mSmile, .sitAv[data-mood="angry"] .mSmile { display: none; }
 .sitAv[data-mood="sad"] .mSad, .sitAv[data-mood="angry"] .mSad, .sitAv[data-mood="sad"] .tear, .sitAv[data-mood="angry"] .brow { display: inline; }
 
 /* Hareketler */
-.sitAv[data-mood="laugh"] { animation: sitLaugh .2s ease-in-out 7; }
+.sitAv[data-mood="laugh"] { animation: sitLaugh .18s ease-in-out 10; }
 .sitAv[data-mood="shock"] { animation: sitJump .6s cubic-bezier(.2,.8,.3,1); }
-.sitAv[data-mood="sad"] { animation: sitDroop 1.6s ease forwards; }
-.sitAv[data-mood="angry"] { animation: sitShake .12s linear 8; }
+.sitAv[data-mood="sad"] { animation: sitDroop 2s ease forwards; }
+.sitAv[data-mood="sad"] > svg, .sitAv[data-mood="sad"] > .sitImg { filter: drop-shadow(0 3px 5px rgba(0,0,0,.55)) saturate(.4) brightness(.85); }
+.sitAv[data-mood="angry"] { animation: sitShake .1s linear 14; }
+.sitAv[data-mood="angry"] > svg, .sitAv[data-mood="angry"] > .sitImg { filter: drop-shadow(0 3px 5px rgba(0,0,0,.55)) sepia(1) saturate(5) hue-rotate(-40deg); }
 .sitAv[data-mood="nod"] { animation: sitHop .45s ease 2; }
 .sitAv[data-mood="hype"] { animation: sitHop .3s ease 4; }
 .sitAv[data-mood="throw"] { animation: sitThrow .5s ease 2; }
 .sitAv[data-mood="catch"] { animation: sitHop .4s ease .45s 2; }
-.sitAv[data-mood="love"] { animation: sitBeat .4s ease 3; }
+.sitAv[data-mood="love"] { animation: sitBeat .4s ease 4; }
 .sitAv[data-mood="comfort"] { animation: sitLeanIn 1.6s ease; }
+.sitAv[data-mood="startle"] { animation: sitStartle 1.4s cubic-bezier(.2,.8,.3,1); }
+.sitAv.self[data-mood="startle"] { --lean: 1; }
+.sitAv:not(.self)[data-mood="startle"] { --lean: -1; }
 .sitAv.self[data-mood="comfort"] { --lean: -1; }
 .sitAv:not(.self)[data-mood="comfort"] { --lean: 1; }
 
@@ -62,16 +67,98 @@ body.immersive .videoWrap.cHidden .sitBox { bottom: max(10px, env(safe-area-inse
 .sitBox.duo.lean .sitAv:not(.self) { animation: sitLeanR 2.2s ease; }
 .sitBox.duo.lean .sitAv.self { animation: sitLeanL 2.2s ease; }
 
-@keyframes sitLaugh { 0%,100% { transform: translateY(0) rotate(0); } 50% { transform: translateY(-3px) rotate(-4deg); } }
+@keyframes sitLaugh { 0%,100% { transform: translateY(0) rotate(0) scale(1); } 50% { transform: translateY(-4px) rotate(-6deg) scale(1.08, .92); } }
 @keyframes sitJump { 0% { transform: translateY(0) scale(1); } 15% { transform: translateY(1px) scale(1.06, .94); } 45% { transform: translateY(-5px) scale(.97, 1.05); } 80% { transform: translateY(0) scale(1.03, .97); } 100% { transform: none; } }
-@keyframes sitDroop { 0% { transform: none; } 25%,80% { transform: translateY(3px) scale(1.04, .9); } 100% { transform: none; } }
-@keyframes sitShake { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-2px); } 75% { transform: translateX(2px); } }
+@keyframes sitDroop { 0% { transform: none; } 25%,85% { transform: translateY(5px) scale(1.08, .82); } 100% { transform: none; } }
+@keyframes sitShake { 0%,100% { transform: translateX(0) scale(1.06); } 25% { transform: translateX(-3px) rotate(-3deg) scale(1.06); } 75% { transform: translateX(3px) rotate(3deg) scale(1.06); } }
 @keyframes sitHop { 0%,100% { transform: translateY(0); } 40% { transform: translateY(-4px); } }
-@keyframes sitThrow { 0%,100% { transform: rotate(0); } 35% { transform: rotate(-10deg); } 60% { transform: rotate(6deg); } }
-@keyframes sitBeat { 0%,100% { transform: scale(1); } 40% { transform: scale(1.1); } }
+@keyframes sitThrow { 0%,100% { transform: rotate(0); } 35% { transform: rotate(-12deg) scale(1.05); } 60% { transform: rotate(8deg); } }
+@keyframes sitBeat { 0%,100% { transform: scale(1); } 40% { transform: scale(1.18); } }
+@keyframes sitStartle { 0% { transform: none; } 12% { transform: translateY(-6px) scale(.94, 1.1) rotate(calc(var(--lean, 1) * 10deg)); } 30%,70% { transform: rotate(calc(var(--lean, 1) * 9deg)); } 100% { transform: none; } }
 @keyframes sitLeanIn { 0%,100% { transform: none; } 25%,75% { transform: rotate(calc(var(--lean, 1) * 6deg)); } }
 @keyframes sitLeanR { 0%,100% { transform: none; } 20%,80% { transform: translateX(2px) rotate(7deg); } }
 @keyframes sitLeanL { 0%,100% { transform: none; } 20%,80% { transform: translateX(-2px) rotate(-7deg); } }
+
+/* Abartı: ikisi birlikte zıplar / sallanır (eller ayrılmasın diye kutu hareket eder) */
+.sitBox.fx-jump { animation: sitBJump .9s cubic-bezier(.2,.8,.3,1); }
+.sitBox.fx-hop { animation: sitBHop .45s ease 3; }
+.sitBox.fx-hype { animation: sitBHop .32s ease 6; }
+.sitBox.fx-laugh { animation: sitBRock .3s ease-in-out 6; }
+.sitBox.fx-shake { animation: sitBShake .09s linear 14; }
+.sitBox.fx-stomp { animation: sitBStomp .38s cubic-bezier(.3,.7,.4,1) 5; }
+.sitBox.fx-love { animation: sitBLove 2s ease; }
+.sitBox.fx-sad { animation: sitBSad 2s ease; }
+@keyframes sitBJump {
+  0% { transform: none; } 12% { transform: translateY(3px) scale(1.12, .85); }
+  40% { transform: translateY(-34px) scale(.92, 1.1); } 70% { transform: translateY(0) scale(1.1, .9); }
+  85% { transform: translateY(-6px); } 100% { transform: none; }
+}
+@keyframes sitBHop { 0%,100% { transform: translateY(0) scale(1); } 15% { transform: translateY(2px) scale(1.06, .94); } 50% { transform: translateY(-16px) scale(.97, 1.04); } }
+@keyframes sitBRock { 0%,100% { transform: rotate(0); } 25% { transform: rotate(-6deg) translateY(-3px); } 75% { transform: rotate(6deg) translateY(-3px); } }
+@keyframes sitBStomp { 0%,100% { transform: translateY(0) scale(1.08, .9); } 45% { transform: translateY(-18px) scale(.95, 1.06); } 80% { transform: translateY(0) scale(1.1, .88); } }
+@keyframes sitBShake { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+@keyframes sitBLove { 0%,100% { transform: scale(1); } 15% { transform: scale(1.15) translateY(-6px); } 30% { transform: scale(1.05); } 45% { transform: scale(1.15) translateY(-6px); } 60% { transform: scale(1.05); } }
+@keyframes sitBSad { 0%,100% { transform: none; } 20%,80% { transform: translateY(4px) scale(1, .94); } }
+.sitBox { transform-origin: 50% 100%; }
+
+/* Saçılan parçacıklar */
+.sitFx {
+  position: absolute; bottom: 70%; font-size: calc(var(--sitW) * .38); line-height: 1; opacity: 0;
+  animation: sitFx 1.3s cubic-bezier(.2,.7,.3,1) forwards;
+}
+.sitFx.txt {
+  font-weight: 800; color: #fff; font-size: calc(var(--sitW) * .3); letter-spacing: .5px;
+  text-shadow: 0 0 3px #000, 0 2px 0 #000; font-family: "Poppins", sans-serif;
+}
+@keyframes sitFx {
+  0% { transform: translate(0, 0) scale(.3) rotate(0); opacity: 0; }
+  15% { opacity: 1; transform: translate(calc(var(--dx) * .2), calc(var(--dy) * .3)) scale(1.3) rotate(var(--r)); }
+  100% { transform: translate(var(--dx), var(--dy)) scale(.9) rotate(var(--r)); opacity: 0; }
+}
+/* Buhar (kızgın) */
+.sitSteam {
+  position: absolute; top: 4%; width: calc(var(--sitW) * .22); height: calc(var(--sitW) * .22);
+  border-radius: 50%; background: #f4f4f4; box-shadow: 0 0 0 1px rgba(0,0,0,.25); opacity: 0;
+  animation: sitSteam .85s ease-out forwards;
+}
+@keyframes sitSteam {
+  0% { transform: translate(-50%, 0) scale(.3); opacity: .95; }
+  100% { transform: translate(calc(-50% + var(--dx)), var(--dy)) scale(1.6); opacity: 0; }
+}
+/* Korku: mısır kovası (boştaki elde, dış tarafta) */
+.sitBucket {
+  position: absolute; top: 52%; left: -14%; font-size: calc(var(--sitW) * .4); line-height: 1;
+  animation: sitBucket 1.9s ease forwards;
+}
+.sitAv.self .sitBucket { left: auto; right: -14%; }
+@keyframes sitBucket {
+  0% { transform: scale(.4); opacity: 0; } 10% { transform: scale(1.1) rotate(-15deg); opacity: 1; }
+  18% { transform: translateY(-6px) rotate(20deg); } 26% { transform: rotate(-10deg); }
+  85% { opacity: 1; transform: rotate(0); } 100% { opacity: 0; }
+}
+.sitKernel {
+  position: absolute; left: 40%; top: 0; width: 4px; height: 4px; background: #fff6d8;
+  box-shadow: 1px 1px 0 #e8b84a; opacity: 0;
+  animation: sitKernel 1.1s cubic-bezier(.2,.6,.5,1) forwards;
+}
+@keyframes sitKernel {
+  0% { transform: translate(0, 0); opacity: 1; }
+  45% { transform: translate(var(--dx), var(--dy)); opacity: 1; }
+  100% { transform: translate(calc(var(--dx) * 1.3), calc(var(--dy) + var(--fall) + 30px)); opacity: 0; }
+}
+
+/* Yağmur bulutu */
+.sitCloud { position: absolute; left: 50%; bottom: 100%; width: 0; animation: sitCloudIn 2s ease forwards; }
+.sitCloud b { position: absolute; left: 0; bottom: 6px; transform: translateX(-50%); font-size: calc(var(--sitW) * .6); line-height: 1; }
+.sitCloud i {
+  position: absolute; bottom: 0; font-style: normal; font-size: calc(var(--sitW) * .2); line-height: 1; opacity: 0;
+  animation: sitDrop .5s linear infinite;
+}
+.sitCloud i:nth-of-type(1) { left: -10px; }
+.sitCloud i:nth-of-type(2) { left: -2px; animation-delay: .17s; }
+.sitCloud i:nth-of-type(3) { left: 6px; animation-delay: .33s; }
+@keyframes sitCloudIn { 0% { opacity: 0; transform: translateY(-6px); } 15%,85% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+@keyframes sitDrop { 0% { transform: translateY(0); opacity: 1; } 100% { transform: translateY(26px); opacity: 0; } }
 
 /* Başın üstündeki küçük emoji */
 .sitPop {
@@ -91,7 +178,7 @@ body.immersive .videoWrap.cHidden .sitBox { bottom: max(10px, env(safe-area-inse
 }
 @keyframes sitCorn {
   0% { transform: translate(0, 0) rotate(0); opacity: 1; }
-  45% { transform: translate(calc(var(--dx) * .5), -22px) rotate(180deg); opacity: 1; }
+  45% { transform: translate(calc(var(--dx) * .5), var(--up, -22px)) rotate(180deg); opacity: 1; }
   100% { transform: translate(var(--dx), 4px) rotate(360deg); opacity: 0; }
 }
 
@@ -106,6 +193,7 @@ body.immersive .videoWrap.cHidden .sitBox { bottom: max(10px, env(safe-area-inse
 }
 html.tv .sitBox { --sitW: 52px; }
 @media (prefers-reduced-motion: reduce) {
-  .sitAv, .sitBox .sitAv, .sitPop, .sitCorn { animation-duration: .01s !important; animation-iteration-count: 1 !important; }
+  .sitAv, .sitBox, .sitBox .sitAv, .sitPop, .sitCorn, .sitFx, .sitCloud, .sitCloud i, .sitSteam, .sitBucket, .sitKernel { animation-duration: .01s !important; animation-iteration-count: 1 !important; }
 }
-html.calm .sitAv, html.calm .sitBox .sitAv { animation: none !important; }
+html.calm .sitAv, html.calm .sitBox, html.calm .sitBox .sitAv { animation: none !important; }
+html.calm .sitFx, html.calm .sitCorn, html.calm .sitSteam, html.calm .sitKernel { display: none; }
