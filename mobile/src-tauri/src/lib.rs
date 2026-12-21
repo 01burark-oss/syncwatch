@@ -112,6 +112,10 @@ async fn torrent_read(engine: Torrent<'_>, offset: u64, len: usize) -> Result<St
 // İstenen kısım henüz inmediyse bir süre beklenir, indirici de oraya öncelik verir.
 const STREAM_CHUNK: usize = 1024 * 1024;
 const STREAM_WAIT: std::time::Duration = std::time::Duration::from_secs(25);
+/// Yan okumalar (adreste `aux=1`: altyazı eşitleme, ayrı ses çözücü) kısa bekler.
+/// Android'de bu protokolün istekleri sırayla karşılanabiliyor: uzun bekleyen bir
+/// yan okuma videonun ve sayfanın öbür isteklerini de bekletir (uygulama donar).
+const STREAM_WAIT_AUX: std::time::Duration = std::time::Duration::from_secs(3);
 
 fn stream_mime(name: &str) -> &'static str {
     match name.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
@@ -158,7 +162,9 @@ async fn stream_response(engine: Arc<Engine>, request: tauri::http::Request<Vec<
         .map(|e| e.saturating_sub(start).saturating_add(1))
         .unwrap_or(u64::MAX)
         .min(STREAM_CHUNK as u64) as usize;
-    match engine.stream_read(start, want, STREAM_WAIT).await {
+    let aux = request.uri().query().is_some_and(|q| q.split('&').any(|kv| kv == "aux=1"));
+    let wait = if aux { STREAM_WAIT_AUX } else { STREAM_WAIT };
+    match engine.stream_read_as(start, want, wait, aux).await {
         Ok(c) if !c.data.is_empty() => base()
             .status(StatusCode::PARTIAL_CONTENT)
             .header(header::CONTENT_TYPE, stream_mime(&c.name))

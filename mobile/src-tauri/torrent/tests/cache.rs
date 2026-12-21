@@ -125,6 +125,21 @@ async fn plays_through_a_small_cache() {
     assert_eq!(st.phase, Phase::Downloading, "önbellekte dosya hiç bitmez: {st:?}");
     assert!(st.ahead_bytes > 0 && st.ahead_cap > 0, "{st:?}");
 
+    // Yan okuma (altyazı eşitleme): önbellekte olmayan ileri bir yeri istemek
+    // beklemeden "hazır değil" döner ve önbellek penceresini oraya kaydırmaz.
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let before = e.status().ahead_bytes;
+    let t0 = std::time::Instant::now();
+    let far = e.stream_read_as(10_500_000, 100_000, Duration::from_secs(5), true).await;
+    assert!(matches!(far, Err(syncwatch_torrent::StreamError::Timeout)), "uzak yan okuma");
+    assert!(t0.elapsed() < Duration::from_millis(500), "yan okuma beklememeli");
+    // Önbellekte duran yer yan okumayla da okunur.
+    let near = e.stream_read_as(5_420_000, 50_000, Duration::from_secs(5), true).await.ok().expect("yakın yan okuma");
+    assert!(near.data[..] == film[5_420_000..5_420_000 + near.data.len()]);
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let after = e.status().ahead_bytes;
+    assert!(after >= before, "pencere kaymamalı: {before} -> {after}");
+
     // Durdurunca önbellek silinir.
     e.cancel(false).await;
     assert_eq!(disk_size(&out), 0, "önbellek silinmeli");

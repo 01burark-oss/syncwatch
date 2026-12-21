@@ -124,6 +124,17 @@ impl CacheStore {
         Some(t.saturating_sub(g.file_off))
     }
 
+    /// Dosyadaki `offset` baytının parçası inmiş ve önbellekte mi?
+    pub fn has(&self, offset: u64, have: &[bool]) -> bool {
+        let st = self.st.lock().unwrap();
+        let Some(g) = st.geo.as_ref() else { return false };
+        if offset >= g.file_len {
+            return false;
+        }
+        let p = g.piece_at(g.file_off + offset);
+        have.get(p as usize).copied().unwrap_or(false) && st.slot_of.contains_key(&p)
+    }
+
     pub fn limit(&self) -> u64 {
         self.limit
     }

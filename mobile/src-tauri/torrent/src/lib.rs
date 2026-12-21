@@ -772,6 +772,15 @@ impl Engine {
     /// O kısım henüz inmediyse en çok `wait` kadar bekler; bu sırada indirici
     /// istenen yere öncelik verir. İndirme bittiyse doğrudan dosyadan okur.
     pub async fn stream_read(self: &Arc<Self>, offset: u64, max: usize, wait: Duration) -> Result<StreamChunk, StreamError> {
+        self.stream_read_as(offset, max, wait, false).await
+    }
+
+    /// `aux`: yan okuma (altyazı eşitleme, ayrı ses çözücü). Oynatılan yeri
+    /// değiştirmez, indirme önceliğini oraya taşımaz; önbellekle izlerken
+    /// önbellekte olmayan bir yer istenirse beklemeden "hazır değil" döner.
+    /// Yoksa filmin ilerisinden okuyan yan okuma önbellek penceresini oraya
+    /// kaydırır, oynatılan yerin parçaları silinir ve görüntü donar.
+    pub async fn stream_read_as(self: &Arc<Self>, offset: u64, max: usize, wait: Duration, aux: bool) -> Result<StreamChunk, StreamError> {
         let (gen, phase, file, handle) = {
             let g = self.inner.lock().unwrap();
             (g.gen, g.phase, g.file.clone(), g.handle.clone())
@@ -797,17 +806,25 @@ impl Engine {
         let store = {
             let mut g = self.inner.lock().unwrap();
             let tail = g.cache.as_ref().and_then(|c| c.tail_start()).unwrap_or(file.size);
-            if g.gen == gen && g.cache.is_some() && (offset < tail || offset == 0) {
+            if !aux && g.gen == gen && g.cache.is_some() && (offset < tail || offset == 0) {
                 g.play = offset;
             }
             g.cache.clone()
         };
         if let Some(store) = &store {
-            self.cache_tick(&handle, store);
+            if aux {
+                let have = handle.live().and_then(|l| l.syncwatch_have());
+                if !have.is_some_and(|h| store.has(offset, &h)) {
+                    return Err(StreamError::Timeout);
+                }
+            } else {
+                self.cache_tick(&handle, store);
+            }
         }
         let fail = |e: anyhow::Error| StreamError::Failed(format!("{e:#}"));
         // İmleci istenen yere taşı: bu istek bittikten sonra da öncelik orada kalsın.
-        {
+        // Yan okuma önceliği değiştirmez.
+        if !aux {
             let mut c = self.cursor.lock().await;
             if c.as_ref().map(|c| c.gen) != Some(gen) {
                 *c = None;
