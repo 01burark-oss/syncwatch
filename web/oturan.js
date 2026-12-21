@@ -154,7 +154,7 @@ fetch("avatarlar/liste.json", { cache: "no-cache" })
   .catch(() => ({}))
   .then((d) => {
     sitList = d && typeof d === "object" ? d : {};
-    for (const k of Object.keys(sitList)) for (const f of Object.values(sitList[k] || {})) { const i = new Image(); i.src = "avatarlar/" + f; }
+    for (const k of Object.keys(sitList)) for (const f of Object.values(sitList[k] || {})) if (typeof f === "string" && f.endsWith(".png")) { const i = new Image(); i.src = "avatarlar/" + f; }
     const box = document.getElementById("sitBox");
     if (box) { box.textContent = ""; sitRender(); }
   });
@@ -178,6 +178,7 @@ function sitChar(box, id, name, self) {
       im.className = "sitImg";
       im.alt = "";
       im.src = "avatarlar/" + fr.normal;
+      im.addEventListener("load", () => sitHands(), { once: true });
       el.appendChild(im);
     } else el.innerHTML = sitSprite(name || "?");
     const tag = document.createElement("span");
@@ -208,7 +209,23 @@ function sitRender() {
   }
   box.classList.toggle("on", want.length > 0);
   box.classList.toggle("duo", want.length > 1);
+  sitHands();
 }
+
+// Hazır çizimlerde boşta duran karede uzanan elin ucu resmin "el" oranındadır
+// (soldan); sağdaki aynalı. İkinciyi elleri buluşacak kadar sola çeker.
+function sitHands() {
+  const box = document.getElementById("sitBox");
+  if (!box) return;
+  const [a, b] = box.querySelectorAll(".sitAv");
+  if (!a || !b) return;
+  const fa = sitFrames(a.dataset.n), fb = sitFrames(b.dataset.n);
+  const ia = a.querySelector(".sitImg"), ib = b.querySelector(".sitImg");
+  if (!fa || !fb || !ia || !ib || !ia.offsetWidth || !ib.offsetWidth) { b.style.removeProperty("--hold"); return; }
+  const hold = -((1 - (fa.el || 0.85)) * ia.offsetWidth + (1 - (fb.el || 0.85)) * ib.offsetWidth) - 2;
+  b.style.setProperty("--hold", Math.round(hold) + "px");
+}
+addEventListener("resize", () => sitHands());
 
 function sitAct(el, mood, ms) {
   if (!el) return;
@@ -290,7 +307,8 @@ function sitReact(m) {
   }
   if (map.fx) sitBurst(b, map.fx, map.n || 6, !!map.text);
   if (map.cloud && sender) sitCloud(sender);
-  if (map.steam && sender) sitSteam(sender);
+  const drawn = sender && sitFrames(sender.dataset.n);
+  if (map.steam && sender && !(drawn && (drawn.cizili || []).includes("buhar"))) sitSteam(sender);
   if (map.bucket) sitBucket(sender || b.querySelector(".sitAv"));
 }
 
@@ -315,6 +333,11 @@ function sitBucket(el) {
   const k = document.createElement("span");
   k.className = "sitBucket";
   if (!el.classList.contains("img")) k.textContent = "🍿"; // hazır çizimde kova zaten elinde
+  const fr = el.classList.contains("img") && sitFrames(el.dataset.n);
+  if (fr && fr.kova) { // çizimdeki kovanın yeri (aynalıysa ters)
+    const x = el.classList.contains("self") ? 1 - fr.kova[0] : fr.kova[0];
+    k.style.left = x * 100 + "%"; k.style.right = "auto"; k.style.top = fr.kova[1] * 100 + "%";
+  }
   el.appendChild(k);
   setTimeout(() => k.remove(), 1900);
   const outer = el.classList.contains("self") ? 1 : -1; // boştaki el dış tarafta
