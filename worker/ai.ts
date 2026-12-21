@@ -7,6 +7,7 @@
 // dosya ya da link aramaz.
 import type { ProfItem, ProfileStore, TmItem, TmType } from "./tmdb";
 import { scoresFor, sureImdb, type OmdbEnv } from "./omdb";
+import { related as traktRelated, traktOn, type TraktEnv } from "./trakt";
 
 // tmdb.ts ile aynı kurallar; iki dosya birbirine bağlı kalmasın diye burada kısa hâli durur.
 const TM_API = "https://api.themoviedb.org/3";
@@ -42,10 +43,39 @@ function tmNorm(r: any, type: TmType): TmItem | null {
 }
 
 const tmKeyOf = (x: { type: string; id: number }) => x.type + ":" + x.id;
+const imdbFor = async (env: AiEnv, r: { type: TmType; id: number }): Promise<string> => {
+  const d = await tmFetch(env, `/${r.type}/${r.id}/external_ids`, {}, 7 * 24 * 3600).catch(() => null);
+  return typeof d?.imdb_id === "string" && /^tt\d{5,10}$/.test(d.imdb_id) ? d.imdb_id : "";
+};
+
+// Trakt'ta beğendikleri filmleri sevenlerin sevdikleri (anahtar yoksa boş).
+// Kişi başına sırayla en yeni 4 beğeni; modele ipucu olarak en fazla 24 ad gider.
+async function fanPicks(env: AiEnv, profiles: ProfItem[][], knownNames: Set<string>): Promise<string[]> {
+  if (!traktOn(env)) return [];
+  const byWho = profiles.map((items) => items.filter((x) => x.liked).sort((a, b) => b.liked! - a.liked!));
+  const seeds: ProfItem[] = [];
+  for (let i = 0; seeds.length < 4 && byWho.some((l) => i < l.length); i++) {
+    for (const l of byWho) if (l[i] && seeds.length < 4 && !seeds.some((s) => tmKeyOf(s) === tmKeyOf(l[i]))) seeds.push(l[i]);
+  }
+  const lists = await Promise.all(seeds.map((s) => traktRelated(env, s, () => imdbFor(env, s)).catch(() => [])));
+  const out: string[] = [];
+  const used = new Set<string>();
+  for (let i = 0; i < 10; i++) {
+    for (const l of lists) {
+      const r = l[i];
+      if (!r || out.length >= 24) continue;
+      const n = tmFold(r.title);
+      if (knownNames.has(n) || used.has(n)) continue;
+      used.add(n);
+      out.push(r.title + (r.year ? ` (${r.year})` : "") + (r.type === "tv" ? " [series]" : ""));
+    }
+  }
+  return out;
+}
 const tmFold = (s: string) =>
   s.toLocaleLowerCase("tr").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ı/g, "i").replace(/[^a-z0-9]+/g, " ").trim();
 
-type AiEnv = { AI?: Ai; TMDB_API_KEY?: string; TMDB_BASE?: string } & OmdbEnv;
+type AiEnv = { AI?: Ai; TMDB_API_KEY?: string; TMDB_BASE?: string } & OmdbEnv & TraktEnv;
 type Pick = { title: string; year: number | null; type: TmType; why: string };
 
 const MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
@@ -93,7 +123,7 @@ function names(items: ProfItem[], n: number): string {
   return items.slice(0, n).map((x) => x.title + (x.year ? ` (${x.year})` : "")).join("; ");
 }
 
-function buildPrompt(q: string, people: { name: string; items: ProfItem[] }[], not: string[]): string {
+function buildPrompt(q: string, people: { name: string; items: ProfItem[] }[], not: string[], fans: string[] = []): string {
   const lines: string[] = [];
   lines.push(q ? `Request: """${q}"""` : "Request: (none) Surprise them with picks that fit their taste.");
   const seen: ProfItem[] = [];
@@ -104,6 +134,7 @@ function buildPrompt(q: string, people: { name: string; items: ProfItem[] }[], n
   }
   if (people.length > 1) lines.push(`They will watch together: ${people.map((p) => p.name).join(", ")}.`);
   if (!seen.some((x) => x.liked)) lines.push("No taste notes yet; choose widely loved titles that fit the request.");
+  if (fans.length) lines.push(`People who loved their favorites also loved (good candidates only if they fit the request): ${fans.join("; ")}`);
   const skip = [...new Set(seen.sort((a, b) => b.t - a.t).map((x) => x.title))].slice(0, 60);
   if (skip.length) lines.push(`Already seen (never suggest): ${skip.join("; ")}`);
   if (not.length) lines.push(`Already suggested (never suggest again): ${not.join("; ")}`);
@@ -209,11 +240,12 @@ export async function aiRecs(req: Request, env: AiEnv, acc: ProfileStore, me: st
     const knownNames = new Set<string>(not.map((t: string) => tmFold(t)));
     for (const items of profiles) for (const x of items) { known.add(tmKeyOf(x)); knownNames.add(tmFold(x.title)); }
 
+    const fans = await fanPicks(env, profiles, knownNames).catch(() => []);
     let picks: Pick[];
     try {
       picks = await askModel(env, [
         { role: "system", content: SYSTEM },
-        { role: "user", content: buildPrompt(q, people, not) },
+        { role: "user", content: buildPrompt(q, people, not, fans) },
       ]);
     } catch (err) {
       console.error("ai recs", err);
@@ -235,10 +267,7 @@ export async function aiRecs(req: Request, env: AiEnv, acc: ProfileStore, me: st
       all.push({ ...item, why: picks[i].why });
     });
     // IMDb puanı (OMDb anahtarı varsa): çok oy almış ve puanı 5,5'in altında olanlar önerilmez.
-    const sc = await scoresFor(env, all.slice(0, SHOW + 4), async (r) => {
-      const d = await tmFetch(env, `/${r.type}/${r.id}/external_ids`, {}, 7 * 24 * 3600).catch(() => null);
-      return typeof d?.imdb_id === "string" && /^tt\d{5,10}$/.test(d.imdb_id) ? d.imdb_id : "";
-    }).catch(() => new Map());
+    const sc = await scoresFor(env, all.slice(0, SHOW + 4), (r) => imdbFor(env, r as { type: TmType; id: number })).catch(() => new Map());
     const items = all.filter((x) => {
       const s = sc.get(tmKeyOf(x));
       if (s?.imdb) x.imdb = s.imdb;

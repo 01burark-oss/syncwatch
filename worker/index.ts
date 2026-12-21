@@ -44,6 +44,10 @@ export interface Env {
   // IMDb / Rotten Tomatoes / Metacritic puanları (OMDb, ücretsiz anahtar); yoksa puanlar görünmez.
   OMDB_API_KEY?: string;
   FANART_API_KEY?: string;
+  // Trakt Client ID (yalnızca okuma, "bunu sevenler" ve çok izlenenler); yoksa öneriler yalnızca TMDB'den.
+  TRAKT_CLIENT_ID?: string;
+  // Trakt adresi; yalnızca yerel testte sahte sunucuya yönlendirmek için.
+  TRAKT_BASE?: string;
   OMDB_BASE?: string;
   // AniList adresi; yalnızca yerel testte sahte sunucuya yönlendirmek için.
   ANILIST_BASE?: string;
