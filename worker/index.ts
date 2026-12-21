@@ -744,7 +744,10 @@ export class Room extends DurableObject<Env> {
         if (m.type === "play") this.play.playing = true;
         if (m.type === "pause") this.play.playing = false;
         this.play.position = pos;
-        this.play.serverTime = now;
+        // İstemci eylemin anını (sunucu saatiyle) yollarsa konum o ana yazılır;
+        // böylece diğerleri ağ gecikmesi kadar geride kalmaz. Eski istemci yollamaz.
+        const at = Number(m.at);
+        this.play.serverTime = at <= now && at >= now - 1500 ? at : now;
         this.play.touched = true;
         this.hold = null;
         this.clearAsk();
