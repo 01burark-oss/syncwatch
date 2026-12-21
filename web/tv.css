@@ -60,7 +60,7 @@ html.tv .tile .poster { margin-bottom: 8px; }
 /* Sıralar: büyüyen afiş ve halkası kesilmesin */
 html.tv .recsRow { padding-top: 16px; padding-bottom: 18px; overflow-y: hidden; }
 /* Sıra soldaki şeridin altına kadar uzanır: geride kalan afişler şeridin arkasında kaybolur */
-html.tv .homeRow .recsRow { margin: -8px calc(-1 * var(--tvX)) 0 calc(-1 * (var(--railW) + 28px)); padding: 18px var(--tvX) 20px calc(var(--railW) + 28px); gap: 18px; }
+html.tv .homeRow .recsRow { margin: -4px calc(-1 * var(--tvX)) 0 calc(-1 * (var(--railW) + 28px)); padding: 26px var(--tvX) 20px calc(var(--railW) + 28px); gap: 18px; }
 html.tv .homeRow .recsRow {
   -webkit-mask-image: linear-gradient(to right, transparent calc(var(--railW) - 6px), #000 calc(var(--railW) + 22px));
   mask-image: linear-gradient(to right, transparent calc(var(--railW) - 6px), #000 calc(var(--railW) + 22px));
@@ -191,3 +191,7 @@ html.tv .tapFx { font-size: 22px; }
    taşıyordu. Ekran yüksekliğine göre ölçülür, büyütme payı çıkarılır. */
 html.tv body .videoWrap .subLayer { font-size: calc(3.2vh / var(--tvZoom, 1) * var(--subScale, 1)); }
 html.tv body.immersive .videoWrap .subLayer { font-size: calc(3.8vh / var(--tvZoom, 1) * var(--subScale, 1)); }
+
+/* Kumandayla anlamı olmayanlar: sürükle-bırak ipucu; "Çıkış yap" bağlantısı Beraber izle
+   sayfasında yanlışlıkla basılmasın diye gizli (Profil › Ayarlar'da duruyor). */
+html.tv .pick > span, html.tv #joinForm .who { display: none; }

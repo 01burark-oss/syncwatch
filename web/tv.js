@@ -87,8 +87,37 @@
     if (railOn() && joinEl.contains(t) && !inNav(t) && scope() === document.body) memory[curTab()] = t;
     const row = t.closest && t.closest(".recsRow");
     if (row) rowMem.set(row, t);
+    if (t !== document.body && t !== root) lastAddr = addrOf(t);
     if (nav) nav.classList.toggle("tvOpen", inNav(t));
   });
+  // Odaklı öğenin "adresi": liste yeniden çizilip öğe silinince (ör. ana sayfa önbellekten
+  // sonra sunucudan tazelenince) odak başa atlamasın, aynı afişe ya da aynı yere dönsün.
+  let lastAddr = null;
+  const labelOf = (el) => (el.getAttribute("aria-label") || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 80);
+  function groupOf(el) {
+    const g = el.closest(".homeRow, .roomRecs, .tiles, .genreList, [role=dialog], .page, #homeNav");
+    if (!g) return null;
+    const h = g.querySelector(".roomRecsHead strong, h2, h3, strong");
+    return { g, key: (g.id || g.className) + "|" + (h ? h.textContent.trim() : "") };
+  }
+  function addrOf(el) {
+    const grp = groupOf(el);
+    const sib = grp ? [...grp.g.querySelectorAll(FOCUSABLE)] : [];
+    return { el, label: labelOf(el), group: grp && grp.key, idx: sib.indexOf(el), tab: curTab(), cls: el.tagName + "." + (el.classList[0] || "") };
+  }
+  function recover(list) {
+    const a = lastAddr;
+    if (!a || (a.el && a.el.isConnected && shown(a.el)) || a.tab !== curTab()) return null;
+    const same = list.filter((el) => el.tagName + "." + (el.classList[0] || "") === a.cls);
+    const byLabel = a.label && same.filter((el) => labelOf(el) === a.label);
+    if (byLabel && byLabel.length === 1) return byLabel[0];
+    if (!a.group) return null;
+    const inGroup = same.filter((el) => { const g = groupOf(el); return g && g.key === a.group; });
+    if (!inGroup.length) return null;
+    const g = groupOf(inGroup[0]).g;
+    const sib = [...g.querySelectorAll(FOCUSABLE)];
+    return inGroup.find((el) => sib.indexOf(el) === a.idx) || inGroup[Math.min(inGroup.length - 1, Math.max(0, a.idx))] || null;
+  }
   function contentList(list) { return list.filter((el) => !inNav(el)); }
   // Sekmenin içindeki ilk mantıklı öğe: önce ana düğme, yazı kutusu en son (klavye açılmasın).
   function pageStart(list) {
@@ -103,6 +132,8 @@
   function enterContent(list) {
     const m = memory[curTab()];
     if (m && m.isConnected && shown(m) && !inNav(m)) { focusEl(m); return true; }
+    const again = m && !m.isConnected && recover(contentList(list));
+    if (again) { focusEl(again); return true; }
     const to = pageStart(list);
     if (to) { focusEl(to); return true; }
     return false;
@@ -137,6 +168,8 @@
   // Kaydırma: hızlı tuşlamada yumuşak kaydırma henüz bitmemiş olur; hedefi hatırlayıp
   // bir sonraki hesabı ondan yaparız, yoksa liste geride kalır.
   const planned = new WeakMap();
+  let fastScroll = false;
+  const scrollHow = () => (fastScroll || root.classList.contains("calm") ? "auto" : "smooth");
   const PLAN_MS = 550;
   function planOf(sc, axis) {
     const p = planned.get(sc);
@@ -179,7 +212,7 @@
       if (left - mL < cur) to = left - mL;
       else if (left + r.width + mR > cur + cw) to = left + r.width + mR - cw;
       to = Math.max(0, Math.min(hs.scrollWidth - cw, Math.round(to)));
-      if (to !== cur) { setPlan(hs, "x", to); hs.scrollTo({ left: to, behavior: "smooth" }); }
+      if (to !== cur) { setPlan(hs, "x", to); hs.scrollTo({ left: to, behavior: scrollHow() }); }
     }
     // Dikey: sıradaki afişlerde sıranın tamamı (başlığıyla) ekranın ortasına gelir;
     // diğer öğelerde yalnızca kenara yaklaşınca kayar.
@@ -205,7 +238,7 @@
     to = Math.max(0, Math.min(max, Math.round(to)));
     if (Math.abs(to - cur) < 2) return;
     setPlan(vs || window, "y", to);
-    (vs || window).scrollTo({ top: to, behavior: "smooth" });
+    (vs || window).scrollTo({ top: to, behavior: scrollHow() });
   }
 
   // Bulunduğun öğeden o yöndeki en yakın öğe: yön eksenindeki uzaklık + yan kayma (ağır basar).
@@ -272,32 +305,47 @@
     if (typeof immersive !== "undefined" && !immersive && !appEl.hidden) tvFull(true);
   });
 
-  // İlerleme çubuğunda basılı tutunca hızlanan sarma. Tuşlar birikir, bırakınca tek
-  // seferde sarılır (karşı tarafa tek "sar" gider); önizleme karesi yolda gösterilir.
-  let scrubT = null, scrubTimer = 0, scrubN = 0, scrubLast = 0;
+  // Sarma (ilerleme çubuğunda ya da video modunda sağ/sol): tuşlar birikir, bırakınca tek
+  // seferde sarılır (karşı tarafa tek "sar" gider, TV her basışta videoyu yeniden aramaz);
+  // önizleme karesi ve hedef süre yolda gösterilir. Basılı tutunca hız zamanla artar,
+  // tuş tekrarı ne kadar hızlı gelirse gelsin adımlar saniyede en fazla ~8 kez atılır.
+  let scrubT = null, scrubTimer = 0, scrubLast = 0, holdFrom = 0, scrubFrom = 0;
   const canScrub = () => typeof previewT !== "undefined" && typeof renderTime === "function" && typeof video !== "undefined" && video.duration > 0;
-  function scrub(dir) {
-    if (!canScrub()) { if (typeof skip === "function") skip(dir === "left" ? -10 : 10); return; }
+  function scrub(dir, repeat) {
+    if (!canScrub()) { if (typeof skip === "function" && !repeat) skip(dir === "left" ? -10 : 10); return; }
     const now = performance.now();
-    scrubN = now - scrubLast < 450 ? scrubN + 1 : 0;
+    if (!repeat || !holdFrom) holdFrom = now;
+    if (repeat && now - scrubLast < 120) return;
     scrubLast = now;
-    const step = scrubN < 4 ? 10 : scrubN < 12 ? 30 : 60;
-    if (scrubT == null) scrubT = video.currentTime;
-    scrubT = Math.max(0, Math.min(video.duration - 0.5, scrubT + (dir === "left" ? -step : step)));
+    const held = now - holdFrom;
+    const dur = video.duration;
+    // Uzun filmde daha büyük adım: 10 sn, sonra 30 sn, sonra süreye göre (en az 60 sn).
+    const step = held < 900 ? 10 : held < 2600 ? 30 : Math.max(60, Math.round(dur / 90 / 10) * 10);
+    if (scrubT == null) { scrubT = video.currentTime; scrubFrom = scrubT; }
+    scrubT = Math.max(0, Math.min(dur - 0.5, scrubT + (dir === "left" ? -step : step)));
     previewT = scrubT;
     try { dragging = true; } catch {}
     renderTime();
     if (typeof showPreview === "function") {
       const r = $id("seek").getBoundingClientRect();
-      try { showPreview(r.left + r.width * (scrubT / video.duration), scrubT); } catch {}
+      try { showPreview(r.left + r.width * (scrubT / dur), scrubT); } catch {}
     }
     if (typeof showCtrls === "function") showCtrls();
+    if (typeof tapFx === "function") {
+      const d = Math.round(scrubT - scrubFrom);
+      tapFx(d < 0 ? "left" : "right", (d < 0 ? "−" : "+") + fmtDelta(Math.abs(d)));
+    }
     clearTimeout(scrubTimer);
     scrubTimer = setTimeout(scrubCommit, 1100);
   }
+  function fmtDelta(s) {
+    if (s < 60) return String(s);
+    const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, r = String(s % 60).padStart(2, "0");
+    return h ? h + ":" + String(m).padStart(2, "0") + ":" + r : m + ":" + r;
+  }
   function scrubCancel() {
     clearTimeout(scrubTimer);
-    scrubT = null; scrubN = 0; previewT = null;
+    scrubT = null; holdFrom = 0; previewT = null;
     try { dragging = false; } catch {}
     const p = $id("seekPrev");
     if (p) p.hidden = true;
@@ -307,7 +355,7 @@
     clearTimeout(scrubTimer);
     if (scrubT == null) return;
     const t = scrubT;
-    scrubT = null; scrubN = 0;
+    scrubT = null; holdFrom = 0;
     previewT = null;
     try { dragging = false; } catch {}
     const prev = $id("seekPrev");
@@ -327,7 +375,7 @@
     return dir === "left" ? !(s === 0 && e === 0) : !(s === el.value.length && e === el.value.length);
   }
 
-  let navEnterAt = 0;
+  let navEnterAt = 0, navAt = 0;
   window.addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const act = document.activeElement;
@@ -340,28 +388,52 @@
       e.preventDefault(); return;
     }
     if ((k === "MediaFastForward" || k === "MediaRewind") && playing()) {
-      skip(k === "MediaRewind" ? -10 : 10);
-      if (typeof tapFx === "function") tapFx(k === "MediaRewind" ? "left" : "right", k === "MediaRewind" ? "−10" : "+10");
+      scrub(k === "MediaRewind" ? "left" : "right", e.repeat);
       e.preventDefault(); return;
+    }
+    if (k === "MediaStop" && playing()) {
+      if (!video.paused) togglePlay();
+      if (typeof showCtrls === "function") showCtrls();
+      e.preventDefault(); return;
+    }
+    // Altyazı (CC) tuşu: altyazı menüsü; Bilgi / Menü tuşu: kontroller.
+    if ((k === "ClosedCaptionToggle" || k === "Subtitle") && playing()) {
+      if (typeof showCtrls === "function") showCtrls();
+      const b = $id("cSubs");
+      if (b && shown(b)) { b.click(); }
+      e.preventDefault(); return;
+    }
+    if ((k === "Info" || k === "ContextMenu") && playing() && scope() === document.body) {
+      playerFocus(); e.preventDefault(); return;
+    }
+    // TV'nin kendi tarayıcısında (?tv=1) kumandanın Geri tuşu.
+    if ((k === "GoBack" || k === "BrowserBack") && typeof window.swTvBack === "function") {
+      window.swTvBack(); e.preventDefault(); return;
     }
 
     const dir = DIRS[k];
     // Video açıkken ve odak hiçbir düğmede değilken: sağ/sol sarar (player.js),
     // yukarı/aşağı kontrolleri açar, Tamam oynatır / durdurur.
+    if (k === "Enter" && scrubT != null) { scrubCommit(); e.preventDefault(); e.stopPropagation(); return; }
     if (playing() && idle(act) && scope() === document.body) {
-      if (dir === "up" || dir === "down") { playerFocus(); e.preventDefault(); e.stopPropagation(); }
-      else if (k === "Enter") { togglePlay(); if (typeof showCtrls === "function") showCtrls(); e.preventDefault(); e.stopPropagation(); }
-      else if ((dir === "left" || dir === "right") && typeof tapFx === "function") tapFx(dir, dir === "left" ? "−10" : "+10");
+      if (dir === "up" || dir === "down") { if (!e.repeat) playerFocus(); e.preventDefault(); e.stopPropagation(); }
+      else if (k === "Enter") { if (!e.repeat) { togglePlay(); if (typeof showCtrls === "function") showCtrls(); } e.preventDefault(); e.stopPropagation(); }
+      // Sağ/sol: biriktirerek sar (player.js'teki her basışta sarma yerine).
+      else if (dir === "left" || dir === "right") { scrub(dir, e.repeat); e.preventDefault(); e.stopPropagation(); }
       return;
     }
 
-    if (k === "Enter" && inNav(act)) navEnterAt = performance.now();
+    if (k === "Enter" && inNav(act)) {
+      navEnterAt = performance.now();
+      // Açık sekmeyi yeniden seçmek: sayfanın başına dönülür (kaldığın yere değil).
+      if (act.dataset.tab && act.dataset.tab === curTab()) { delete memory[curTab()]; lastAddr = null; }
+    }
     if (k === "Enter" && act && act !== document.body && (e.key !== "Enter" ? !act.matches("input, textarea") : !act.matches("button, a, input, select, textarea, summary"))) {
       act.click(); e.preventDefault(); return;
     }
     if (!dir) return;
     if (act && act.matches("input[type=range]") && (dir === "left" || dir === "right")) { e.stopPropagation(); return; }
-    if (act && act.id === "seek" && (dir === "left" || dir === "right")) { scrub(dir); e.preventDefault(); e.stopPropagation(); return; }
+    if (act && act.id === "seek" && (dir === "left" || dir === "right")) { scrub(dir, e.repeat); e.preventDefault(); e.stopPropagation(); return; }
     if (act && act.id === "seek" && scrubT != null) scrubCommit();
     if (act && textCaret(act, dir)) { e.stopPropagation(); return; }
 
@@ -370,9 +442,15 @@
     if (inCtrls(act) && typeof showCtrls === "function") showCtrls();
 
     const sc = scope();
-    let list = candidates(sc);
     e.preventDefault();
     e.stopPropagation(); // player.js okları sarma için kullanmasın
+    // Basılı tutulan yön tuşu: odak saniyede ~9 adımdan hızlı gitmez (zayıf TV'de liste
+    // geride kalmasın), kaydırma da yumuşak değil anında olur.
+    const tNow = performance.now();
+    if (e.repeat && tNow - navAt < 110) return;
+    navAt = tNow;
+    fastScroll = e.repeat;
+    let list = candidates(sc);
     if (!list.length) return;
     const rail = sc === document.body && railOn();
     if (!act || act === document.body || !sc.contains(act) || !shown(act)) {
@@ -422,9 +500,12 @@
 
   // Basılı tutulan sarma tuşu bırakılınca hemen uygula.
   window.addEventListener("keyup", (e) => {
-    if (scrubT != null && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+    fastScroll = false;
+    if (scrubT != null && /^(ArrowLeft|ArrowRight|MediaFastForward|MediaRewind)$/.test(e.key)) {
+      holdFrom = 0;
       clearTimeout(scrubTimer);
-      scrubTimer = setTimeout(scrubCommit, 800);
+      // Kısa bir bekleme: art arda basışlar tek sarmada birleşsin.
+      scrubTimer = setTimeout(scrubCommit, 650);
     }
   }, true);
 
@@ -489,15 +570,16 @@
         setTimeout(() => { const l = candidates(document.body); if (!enterContent(l)) focusEl(navActive()); }, 90);
         return true;
       }
+      // Sol şeritli düzende Geri önce şeride (açık sekmenin düğmesine) ve sayfanın başına
+      // döner; şeritteyken ana sekmeye; ana sekmenin şeridinde uygulamadan çıkar.
+      if (railOn() && !inNav(document.activeElement)) {
+        window.scrollTo({ top: 0, behavior: scrollHow() });
+        focusEl(navActive());
+        return true;
+      }
       if (tab !== "home" && typeof showTab === "function") {
         showTab("home");
         setTimeout(() => focusEl(navActive()), 60);
-        return true;
-      }
-      // Ana sekmede: önce şeride (ve sayfanın başına) dön; ikinci Geri uygulamadan çıkar.
-      if (railOn() && !inNav(document.activeElement)) {
-        window.scrollTo({ top: 0, behavior: "smooth" });
-        focusEl(navActive());
         return true;
       }
     }
@@ -540,6 +622,8 @@
       const sc = scope();
       const list = candidates(sc).filter((el) => !el.matches("input, textarea, select"));
       if (!list.length) return;
+      const back = recover(list);
+      if (back && sc.contains(back)) { focusEl(back); return; }
       if (sc !== document.body) focusEl(dialogStart(sc, list));
       else if (railOn()) { if (!enterContent(list)) focusEl(navActive()); }
       else focusEl(pageStart(list) || first(list));

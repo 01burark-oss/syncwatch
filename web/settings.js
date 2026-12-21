@@ -414,6 +414,13 @@ const stUI = (function () {
 
     // ---- Hesap ----
     const h = section("Hesap");
+    if (!document.documentElement.classList.contains("tv") && typeof window.swTvPairPrompt === "function") {
+      action(h, {
+        icon: "tv", title: "TV'ye giriş yap",
+        desc: "TV'deki 6 karakterlik kodu yaz, şifre gerekmez",
+        onClick: () => window.swTvPairPrompt(""),
+      });
+    }
     action(h, {
       icon: "key", title: "Kurtarma kodu",
       desc: "Şifreni unutursan bununla girersin",

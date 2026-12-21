@@ -1,0 +1,2 @@
+qrcode-generator 1.4.4 (Kazuhiko Arase, MIT): https://github.com/kazuhikoarase/qrcode-generator
+TV giriş ekranındaki QR kodu için (web/tvgiris.js).

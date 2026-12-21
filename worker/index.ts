@@ -17,7 +17,7 @@ import { aiRecs } from "./ai";
 import { introApi } from "./intro";
 import { catalogApi, cleanTm, type ProfileStore, type TmRef } from "./tmdb";
 import { DurableObject } from "cloudflare:workers";
-import { Accounts, AuthUser, cleanRecoveryCode, cleanUsername, readToken, sessionCookie, sha256 } from "./auth";
+import { Accounts, AuthUser, cleanPairCode, cleanRecoveryCode, cleanUsername, readToken, sessionCookie, sha256 } from "./auth";
 export { Accounts };
 
 export interface Env {
@@ -256,6 +256,34 @@ async function authApi(req: Request, url: URL, env: Env): Promise<Response> {
     return new Response(JSON.stringify({ ok: true, name: r.name, token: r.token, recovery: r.recovery }), {
       headers: { "content-type": "application/json", "set-cookie": sessionCookie(r.token, url) },
     });
+  }
+
+  // TV'ye telefonla giriş: TV kod alır ve bekler, telefon onaylar.
+  if (p === "/api/auth/tv/start" && req.method === "POST") {
+    const r = await accounts(env).pairStart();
+    return r ? json({ ok: true, ...r }) : json({ error: "Şu an kod verilemiyor, biraz sonra dene." }, 503);
+  }
+  if (p === "/api/auth/tv/poll" && req.method === "POST") {
+    let body: { code?: unknown; secret?: unknown };
+    try { body = await req.json(); } catch { return json({ error: "Eksik bilgi" }, 400); }
+    const code = cleanPairCode(body.code);
+    const secret = typeof body.secret === "string" && /^[a-f0-9]{48}$/.test(body.secret) ? body.secret : "";
+    if (!code || !secret) return json({ ok: false, state: "gone" }, 400);
+    const r = await accounts(env).pairPoll(code, secret);
+    if (r.state !== "ok") return json({ ok: false, state: r.state }, r.state === "gone" ? 410 : 200);
+    return new Response(JSON.stringify({ ok: true, name: r.name, token: r.token }), {
+      headers: { "content-type": "application/json", "set-cookie": sessionCookie(r.token, url) },
+    });
+  }
+  if (p === "/api/auth/tv/approve" && req.method === "POST") {
+    const u = await currentUser(req, url, env);
+    if (!u) return json({ error: "Önce bu cihazda giriş yap.", auth: false }, 401);
+    let body: { code?: unknown };
+    try { body = await req.json(); } catch { return json({ error: "Eksik bilgi" }, 400); }
+    const code = cleanPairCode(body.code);
+    if (!code) return json({ error: "Kod 6 karakter olmalı." }, 400);
+    const ok = await accounts(env).pairApprove(code, u.user);
+    return ok ? json({ ok: true }) : json({ error: "Kod bulunamadı ya da süresi doldu. TV'deki kodu kontrol et." }, 404);
   }
 
   // Oturumu açık cihazdan yeni kurtarma kodu al (eskisi geçersiz olur).

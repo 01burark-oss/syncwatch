@@ -56,6 +56,11 @@ function newRecoveryCode(): string {
   return out.slice(0, 4) + "-" + out.slice(4, 8) + "-" + out.slice(8);
 }
 // Yazılan kodu karşılaştırılacak biçime getirir (boşluk, tire, küçük harf önemsiz).
+// TV giriş kodu: 6 karakter (REC_CHARS), boşluk/tire/küçük harf önemsiz.
+export function cleanPairCode(v: unknown): string {
+  const s = typeof v === "string" ? v.toLocaleUpperCase("en").replace(/[^A-Z0-9]/g, "") : "";
+  return s.length === 6 && [...s].every((c) => REC_CHARS.includes(c)) ? s : "";
+}
 export function cleanRecoveryCode(v: unknown): string {
   const s = typeof v === "string" ? v.toLocaleUpperCase("en").replace(/[^A-Z0-9]/g, "") : "";
   return s.length === 12 ? s : "";
@@ -173,6 +178,49 @@ export class Accounts extends DurableObject {
     await this.ctx.storage.put(key, user);
     await this.ctx.storage.delete([failKey, "f:" + key]);
     return { ok: true, token: await this.newSession(key, user.name), name: user.name, recovery, dropped: dropped.map((k) => k.slice(2)) };
+  }
+
+  // ---------- TV'ye telefonla giriş ----------
+  // TV kısa bir kod (ve yalnızca kendisinin bildiği bir gizli anahtar) alır, kodu ve QR'ı
+  // gösterir. Oturumu açık telefon kodu onaylayınca o hesaba yeni bir oturum açılır; TV
+  // gizli anahtarıyla sorup oturumu alır. Bekleyen kodlar bellekte durur (10 dakika).
+  private pairs = new Map<string, { sh: string; exp: number; token?: string; name?: string }>();
+  private pairSweep() {
+    const now = Date.now();
+    for (const [c, p] of this.pairs) if (p.exp < now) this.pairs.delete(c);
+  }
+  async pairStart(): Promise<{ code: string; secret: string; exp: number } | null> {
+    this.pairSweep();
+    if (this.pairs.size > 200) return null;
+    let code = "";
+    do {
+      code = "";
+      const b = new Uint8Array(16);
+      crypto.getRandomValues(b);
+      for (const x of b) if (x < 248 && code.length < 6) code += REC_CHARS[x % 31];
+    } while (code.length < 6 || this.pairs.has(code));
+    const secret = randomHex(24);
+    const exp = Date.now() + 10 * 60_000;
+    this.pairs.set(code, { sh: await sha256(secret), exp });
+    return { code, secret, exp };
+  }
+  async pairPoll(code: string, secret: string): Promise<{ state: "wait" } | { state: "gone" } | { state: "ok"; token: string; name: string }> {
+    const p = this.pairs.get(code);
+    if (!p || p.exp < Date.now() || !sameText(await sha256(secret), p.sh)) return { state: "gone" };
+    if (!p.token || !p.name) return { state: "wait" };
+    this.pairs.delete(code);
+    return { state: "ok", token: p.token, name: p.name };
+  }
+  async pairApprove(code: string, id: string): Promise<boolean> {
+    const p = this.pairs.get(code);
+    if (!p || p.exp < Date.now() || p.token) return false;
+    const key = "u:" + id;
+    const user = await this.ctx.storage.get<User>(key);
+    if (!user) return false;
+    p.token = await this.newSession(key, user.name);
+    p.name = user.name;
+    p.exp = Math.min(p.exp, Date.now() + 2 * 60_000); // TV birkaç saniyede alır
+    return true;
   }
 
   async check(tokenHash: string): Promise<AuthUser | null> {
