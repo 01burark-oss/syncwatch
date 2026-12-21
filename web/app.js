@@ -566,11 +566,13 @@ function onMessage(m) {
       myId = m.id;
       roomAlone = !!m.alone;
       firstState = true;
-      if (typeof camOn !== "undefined" && camOn) send({ type: "cam", on: true });
+      // resumed: sunucu kopmadan önceki kaydı sürdürüyor; kopukken kapatılanları da bildir.
+      if (typeof camOn !== "undefined" && (camOn || m.resumed)) send({ type: "cam", on: camOn });
+      if (m.resumed && !myFile) send({ type: "file", file: null });
       storageAvailable = !!m.storage;
       if (typeof aiAvailable !== "undefined") aiAvailable = !!m.ai;
       // Sesli sohbet bağlantıdan önce açıldıysa (ya da yeniden bağlandıysak) bildir.
-      if (typeof voiceOn !== "undefined" && voiceOn) send({ type: "voice", on: true });
+      if (typeof voiceOn !== "undefined" && (voiceOn || m.resumed)) send({ type: "voice", on: voiceOn });
       shared = m.shared || null;
       if (typeof renderOffer === "function") { renderOffer(); renderUploadUi(); }
       break;
