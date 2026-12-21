@@ -251,97 +251,8 @@ async function loadHome(force) {
   // Tek seferde değiştir: ara karede boş sayfa görünmesin.
   box.replaceChildren(frag);
   requestAnimationFrame(() => { if (my === homeSeq) box.style.minHeight = ""; });
-  if ((kind === "movie" || kind === "tv") && !home.error && !home.nokey) homeEndless(box, kind, home.rows || [], my);
   getGenres(); // Filmler / Diziler'e geçince kategori düğmeleri beklemeden çizilsin
 }
-// Filmler / Diziler sonsuz kaydırma: sayfanın sonuna yaklaşınca önce kalan
-// kategoriler sıra sıra (üçer üçer) eklenir, onlar bitince "Tüm filmler" ızgarası
-// sayfa sayfa (TMDB'nin popüler listesi, en fazla 99 sayfa) uzar.
-// TV ve klavye için sonda "Daha fazla göster" düğmesi de durur.
-const ENDLESS_ROWS = 3;
-let homeIo = null;
-function homeEndless(box, kind, shown, my) {
-  if (homeIo) { homeIo.disconnect(); homeIo = null; }
-  const have = new Set(shown.filter((r) => r.disc).map((r) => r.disc.genre));
-  let genres = null, gi = 0, page = 0, done = false, busy = false, grid = null, failed = false;
-  const seen = new Set();
-  const tail = catEl("div", "homeTail");
-  const more = catEl("button", "ghost genreMore", "Daha fazla göster");
-  more.type = "button";
-  tail.appendChild(more);
-  box.appendChild(tail);
-  const alive = () => my === homeSeq && !homeGenre && homeKind === kind && tail.isConnected;
-  const disc = (genre, p) => catGet("/api/tmdb/discover?" + new URLSearchParams({ type: kind, genre, sort: "pop", page: p }), 30 * 60 * 1000);
-  async function step() {
-    if (busy || done || !alive()) return;
-    busy = true;
-    more.disabled = true;
-    more.textContent = "Yükleniyor…";
-    try {
-      if (!genres) genres = ((await getGenres())[kind] || []).filter((g) => !have.has(g.id));
-      if (gi < genres.length) {
-        const part = genres.slice(gi, gi + ENDLESS_ROWS);
-        gi += part.length;
-        const skel = homeSkeleton(part.length);
-        box.insertBefore(skel, tail);
-        const lists = await Promise.all(part.map((g) => disc(g.id, 1)));
-        skel.remove();
-        if (!alive()) return;
-        const frag = document.createDocumentFragment();
-        part.forEach((g, i) => {
-          const items = lists[i].items || [];
-          if (items.length < 4) return;
-          const view = { disc: { type: kind, genre: g.id, sort: "pop" }, title: g.name };
-          frag.appendChild(recRow(g.name, items, null, "", () => openHomeGenre({ ...view, disc: { ...view.disc } })));
-        });
-        box.insertBefore(frag, tail);
-      } else {
-        if (!grid) {
-          const sec = catEl("section", "homeRow homeAll");
-          const head = catEl("div", "roomRecsHead");
-          head.appendChild(catEl("strong", "", kind === "tv" ? "Tüm diziler" : "Tüm filmler"));
-          head.appendChild(catEl("small", "", "Popülerliğe göre"));
-          grid = catEl("div", "tiles genreGrid");
-          sec.append(head, grid);
-          box.insertBefore(sec, tail);
-        }
-        const skel = catSkelTiles(12);
-        grid.append(...skel);
-        const d = await disc(0, page + 1);
-        for (const t of skel) t.remove();
-        if (!alive()) return;
-        if (d.error) { more.textContent = "Tekrar dene"; failed = true; return; }
-        failed = false;
-        page = d.page;
-        const add = document.createDocumentFragment();
-        for (const x of d.items || []) {
-          const k = tmKey(x);
-          if (seen.has(k)) continue;
-          seen.add(k);
-          add.appendChild(filmTile(x));
-        }
-        grid.appendChild(add);
-        if (!d.more) done = true;
-      }
-    } finally {
-      busy = false;
-      if (done) tail.remove();
-      else if (alive()) {
-        more.disabled = false;
-        if (more.textContent === "Yükleniyor…") more.textContent = "Daha fazla göster";
-        // Son hâlâ görünürdeyse gözlemci yeniden tetiklenmez: yeniden bağlanınca
-        // yeni bir ölçüm gelir, ekran dolana kadar sıradaki parça gelir.
-        if (homeIo && !failed) { homeIo.unobserve(tail); homeIo.observe(tail); }
-      }
-    }
-  }
-  more.addEventListener("click", () => { failed = false; step(); });
-  if ("IntersectionObserver" in window) {
-    homeIo = new IntersectionObserver((es) => { if (!failed && es.some((e) => e.isIntersecting)) step(); }, { rootMargin: "0px 0px 800px 0px" });
-    homeIo.observe(tail);
-  }
-}
-
 // Bağlantı ya da katalog hatası: yazı ve "Tekrar dene".
 function homeRetry(text) {
   const wrap = catEl("div", "homeErr");
@@ -468,7 +379,57 @@ async function fillSearchIdle() {
   cats.replaceChildren(cats.firstChild, genreList2(list, type, openSearchGenre));
   const row = d.rows && d.rows[0];
   if (!row) { trend.replaceChildren(); return; }
-  trend.replaceChildren(catEl("h3", "exHead", row.title), tileGrid(row.items));
+  const grid = tileGrid(row.items);
+  trend.replaceChildren(catEl("h3", "exHead", row.title), grid);
+  exEndless(trend, grid, type, row.items, my);
+}
+// Ara sayfasındaki afişler sonsuz kayar: bu haftanın çok izlenenlerinden sonra
+// seçilen türün popüler listesi (/api/tmdb/discover genre=0) sayfa sayfa eklenir.
+// Aynı yapım iki kez çıkmaz. TV ve klavye için sonda "Daha fazla göster" durur.
+let exIo = null;
+function exEndless(sec, grid, type, first, my) {
+  if (exIo) { exIo.disconnect(); exIo = null; }
+  const seen = new Set(first.map(tmKey));
+  let page = 0, busy = false, failed = false;
+  const more = catEl("button", "ghost genreMore", "Daha fazla göster");
+  more.type = "button";
+  const tail = catEl("div", "homeTail");
+  tail.appendChild(more);
+  sec.appendChild(tail);
+  const alive = () => my === exSeq && tail.isConnected;
+  async function step() {
+    if (busy || !alive()) return;
+    busy = true;
+    more.disabled = true;
+    more.textContent = "Yükleniyor…";
+    const skel = catSkelTiles(12);
+    grid.append(...skel);
+    const d = await catGet("/api/tmdb/discover?" + new URLSearchParams({ type, genre: 0, sort: "pop", page: page + 1 }), 30 * 60 * 1000);
+    for (const t of skel) t.remove();
+    busy = false;
+    if (!alive()) return;
+    more.disabled = false;
+    if (d.error) { failed = true; more.textContent = "Tekrar dene"; return; }
+    failed = false;
+    more.textContent = "Daha fazla göster";
+    page = d.page;
+    const add = document.createDocumentFragment();
+    for (const x of d.items || []) {
+      const k = tmKey(x);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      add.appendChild(filmTile(x));
+    }
+    grid.appendChild(add);
+    if (!d.more) { tail.remove(); return; }
+    // Son hâlâ görünürdeyse gözlemci yeniden tetiklenmez: yeniden bağlanınca yeni ölçüm gelir.
+    if (exIo) { exIo.unobserve(tail); exIo.observe(tail); }
+  }
+  more.addEventListener("click", () => { failed = false; step(); });
+  if ("IntersectionObserver" in window) {
+    exIo = new IntersectionObserver((es) => { if (!failed && es.some((e) => e.isIntersecting)) step(); }, { rootMargin: "0px 0px 800px 0px" });
+    exIo.observe(tail);
+  }
 }
 function openSearchGenre(view) {
   $("exIdle").hidden = true;
