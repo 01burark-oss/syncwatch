@@ -90,7 +90,8 @@ function posterEl(item, cls, size) {
     img.alt = "";
     img.referrerPolicy = "no-referrer";
     img.src = TM_IMG + (size || "w185") + item.poster;
-    img.addEventListener("error", () => { img.remove(); box.textContent = (item.title || "?").slice(0, 1).toLocaleUpperCase("tr"); });
+    // Yalnızca resmin yerine baş harf (afişin üstündeki IMDb rozeti kalsın).
+    img.addEventListener("error", () => { img.replaceWith((item.title || "?").slice(0, 1).toLocaleUpperCase("tr")); });
     box.appendChild(img);
   } else {
     box.textContent = (item.title || "?").slice(0, 1).toLocaleUpperCase("tr");
@@ -98,12 +99,34 @@ function posterEl(item, cls, size) {
   return box;
 }
 
+const fmtScore = (n) => n.toFixed(1).replace(".", ",");
 function tmLine(item) {
   const parts = [];
   if (item.year) parts.push(String(item.year));
   parts.push(item.type === "tv" ? "Dizi" : "Film");
-  if (item.rating) parts.push("★ " + item.rating.toFixed(1).replace(".", ","));
+  // IMDb puanı varsa (OMDb) o, yoksa TMDB puanı.
+  if (item.imdb) parts.push("IMDb " + fmtScore(item.imdb));
+  else if (item.rating) parts.push("★ " + fmtScore(item.rating));
   return parts.join(" · ");
+}
+
+// Film kartındaki puanlar: IMDb, Rotten Tomatoes, Metacritic (sunucuda OMDb anahtarı varsa).
+// Yoksa yalnızca TMDB puanı.
+function renderScores(item, scores) {
+  const box = $("filmRating");
+  box.textContent = "";
+  const chips = [];
+  if (scores && scores.imdb) chips.push(["imdb", "IMDb", fmtScore(scores.imdb), "IMDb puanı" + (scores.votes ? ` (${scores.votes.toLocaleString("tr")} oy)` : "")]);
+  if (scores && scores.rt != null) chips.push(["rt", "RT", "%" + scores.rt, "Rotten Tomatoes eleştirmen puanı"]);
+  if (scores && scores.mc != null) chips.push(["mc", "MC", String(scores.mc), "Metacritic puanı"]);
+  if (!chips.length && item.rating) chips.push(["tmdb", "★", fmtScore(item.rating), "TMDB puanı"]);
+  for (const [k, label, val, title] of chips) {
+    const c = catEl("span", "score " + k);
+    c.title = title;
+    c.append(catEl("b", "", label), catEl("span", "", val));
+    box.appendChild(c);
+  }
+  box.hidden = !chips.length;
 }
 
 // Afişli kutucuk (öneriler ve profil için).
@@ -111,7 +134,13 @@ function filmTile(item, sub) {
   const b = catEl("button", "tile");
   b.type = "button";
   b.title = item.title;
-  b.append(posterEl(item), catEl("strong", "", item.title), catEl("small", "", sub || tmLine(item)));
+  const poster = posterEl(item);
+  if (item.imdb) {
+    const badge = catEl("span", "imdbBadge", fmtScore(item.imdb));
+    badge.title = "IMDb puanı";
+    poster.appendChild(badge);
+  }
+  b.append(poster, catEl("strong", "", item.title), catEl("small", "", sub || tmLine(item)));
   b.addEventListener("click", () => openFilm(item));
   return b;
 }
@@ -289,8 +318,7 @@ async function openFilm(item) {
   const key = tmKey(item);
   $("filmTitle").textContent = item.title;
   $("filmMeta").textContent = [item.year, item.type === "tv" ? "Dizi" : "Film"].filter(Boolean).join(" · ");
-  $("filmRating").hidden = !item.rating;
-  $("filmRating").textContent = item.rating ? "★ " + item.rating.toFixed(1).replace(".", ",") : "";
+  renderScores(item, item.imdb ? { imdb: item.imdb } : null);
   $("filmOverview").textContent = item.overview || "";
   fitOverview();
   $("filmCast").hidden = true;
@@ -326,6 +354,7 @@ async function openFilm(item) {
   if (d.runtime) meta.push(d.runtime >= 60 ? `${Math.floor(d.runtime / 60)} sa ${d.runtime % 60} dk` : `${d.runtime} dk`);
   if (d.genres.length) meta.push(d.genres.slice(0, 3).join(", "));
   $("filmMeta").textContent = meta.filter(Boolean).join(" · ");
+  if (d.scores) renderScores(item, d.scores);
   $("filmOverview").textContent = d.overview || "Bu film için özet yok.";
   if ($("filmOverview").classList.contains("clamp")) fitOverview();
   const people = [];

@@ -27,6 +27,7 @@ Proje sahibi Türkçe yazar. Arayüz metinleri, kod yorumları, commit ve PR ba�
 - `friends.ts`: arkadaşlık, oda daveti, kim hangi odada. Veri `Accounts` içinde durur.
 - `push.ts`: Web Push (saf WebCrypto, VAPID). `fcm.ts`: Android uygulamasına Firebase üzerinden bildirim.
 - `tmdb.ts`: film kataloğu, profil listeleri, öneriler. `ai.ts`: "Ne izlesek?" (Workers AI, sonuçlar TMDB ile doğrulanır).
+- `omdb.ts`: IMDb / Rotten Tomatoes / Metacritic puanları (OMDb, `OMDB_API_KEY`). Ücretsiz anahtar günde ~1000 sorgu verir; her yapımın puanı R2'de `omdb/<movie|tv>-<TMDB kimliği>.json` olarak 2-14 gün saklanır (workers.dev'de `caches.default` çalışmaz), hak dolunca bir saat sorulmaz (`omdb/_limit`). `/api/tmdb/info` yanıtına `scores: {imdb, votes, rt, mc}`, öneri listelerine (`/api/tmdb/recs`, `/api/ai/recs`) yapım başına `imdb` ekler. Önerilerde yeterince oy almış (≥1000) ve IMDb puanı düşük olanlar (öneri 6, yapay zekâ 5,5 altı) atılır, sıralamada TMDB puanı yerine IMDb puanı kullanılır. İstemcide `catalog.js` `renderScores` (film kartındaki haplar) ve afişin köşesindeki `.imdbBadge`. Anahtar yoksa hiçbiri görünmez.
 - `intro.ts`: "İntroyu atla" için bölüm ses parmak izleri (`/api/intro`, R2 `intro/<dizi>/<sezon>x<bölüm>`; dizi `tv<TMDB kimliği>` ya da dosya adından `n-<ad>`). Yalnızca küçük iz saklanır, ses değil.
 - `subfind.ts`, `subta.ts`, `subadb.ts`, `subextra.ts`: "Altyazı bul" (OpenSubtitles eklentisi, turkcealtyazi.org, AltyazıDB Stremio eklentisi; anahtar eklenmişse SubDL ve SubSource).
 
@@ -130,6 +131,7 @@ Depoya anahtar, parola ya da belirteç yazma; sohbet çıktısına da dökme. He
 |---|---|---|
 | `TURN_KEY_ID`, `TURN_KEY_API_TOKEN` | Cloudflare TURN (ses, kamera, cihazdan cihaza aktarım) | Yalnızca doğrudan bağlantı denenir |
 | `TMDB_API_KEY` | Film kataloğu ve öneriler | Katalog uçları hata döner |
+| `OMDB_API_KEY` | IMDb, Rotten Tomatoes, Metacritic puanları (omdbapi.com, ücretsiz) | Yalnızca TMDB puanı görünür |
 | `SUBDL_API_KEY` | SubDL altyazı kaynağı (subdl.com hesabı, ücretsiz) | Bu kaynak atlanır |
 | `SUBSOURCE_API_KEY` | SubSource altyazı kaynağı (subsource.net hesabı, ücretsiz) | Bu kaynak atlanır |
 | `FCM_SERVICE_ACCOUNT` | Android uygulamasına bildirim | Android bildirimi gitmez |
