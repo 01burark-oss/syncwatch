@@ -63,7 +63,7 @@ renderPlayState();
 // ---------- Kontrolleri göster / gizle ----------
 let hideTimer = 0;
 let dragging = false;
-function menusOpen() { return !$("subMenu").hidden || !$("reactPick").hidden; }
+function menusOpen() { return !$("subMenu").hidden || !$("reactPick").hidden || !$("setMenu").hidden; }
 function showCtrls() {
   pWrap.classList.remove("cHidden");
   scheduleHide();
@@ -142,7 +142,11 @@ function renderTime() {
     if (video.buffered.start(i) <= video.currentTime + 1) buf = Math.max(buf, video.buffered.end(i));
   }
   $("seekBuf").style.width = (dur ? (buf / dur) * 100 : 0) + "%";
-  $("cTime").textContent = `${fmtTime(video.currentTime)} / ${fmtTime(dur)}`;
+  // Ayarlar'da ya da süreye dokununca: kalan süre (sw-remain).
+  const remain = (() => { try { return localStorage.getItem("sw-remain") === "1"; } catch { return false; } })();
+  $("cTime").textContent = remain && dur
+    ? `−${fmtTime(Math.max(0, dur - video.currentTime))} / ${fmtTime(dur)}`
+    : `${fmtTime(video.currentTime)} / ${fmtTime(dur)}`;
   seekEl.setAttribute("aria-valuenow", String(Math.floor(video.currentTime)));
 }
 video.addEventListener("timeupdate", renderTime);
@@ -262,7 +266,7 @@ $("cMute").addEventListener("click", (e) => {
 });
 
 // ---------- Menüler ----------
-function closePlayerMenus() { $("subMenu").hidden = true; $("reactPick").hidden = true; pWrap.classList.remove("menuOpen"); }
+function closePlayerMenus() { $("subMenu").hidden = true; $("reactPick").hidden = true; $("setMenu").hidden = true; pWrap.classList.remove("menuOpen"); }
 $("cSubs").addEventListener("click", (e) => {
   e.stopPropagation();
   const open = $("subMenu").hidden;
@@ -276,7 +280,7 @@ $("cReact").addEventListener("click", (e) => {
   if (open) { $("reactPick").hidden = false; showCtrls(); }
 });
 document.addEventListener("click", (e) => {
-  if (!e.target.closest("#subMenu, #reactPick, #cSubs, #cReact")) closePlayerMenus();
+  if (!e.target.closest("#subMenu, #reactPick, #setMenu, #cSubs, #cReact, #cSet")) closePlayerMenus();
 });
 
 // ---------- Emoji tepkileri ----------
@@ -453,13 +457,120 @@ document.addEventListener("keydown", (e) => {
   if (!fileLoaded || !$("readyOverlay").hidden) return;
   const k = e.key;
   if (k === " " || k === "k") { togglePlay(); e.preventDefault(); }
-  else if (k === "ArrowLeft" || k === "j") { skip(-10); e.preventDefault(); }
-  else if (k === "ArrowRight" || k === "l") { skip(10); e.preventDefault(); }
-  else if (k === "ArrowUp") { video.muted = false; video.volume = Math.min(1, video.volume + 0.1); safeSet("sw-vol", String(video.volume)); showCtrls(); e.preventDefault(); }
-  else if (k === "ArrowDown") { video.volume = Math.max(0, video.volume - 0.1); safeSet("sw-vol", String(video.volume)); showCtrls(); e.preventDefault(); }
+  else if (k === "ArrowLeft" || k === "j") { skip(-10); tapFx("left", "−10"); e.preventDefault(); }
+  else if (k === "ArrowRight" || k === "l") { skip(10); tapFx("right", "+10"); e.preventDefault(); }
+  else if (k === "ArrowUp") { video.muted = false; video.volume = Math.min(1, Math.round(video.volume * 10 + 1) / 10); safeSet("sw-vol", String(video.volume)); showVolHud(); showCtrls(); e.preventDefault(); }
+  else if (k === "ArrowDown") { video.volume = Math.max(0, Math.round(video.volume * 10 - 1) / 10); safeSet("sw-vol", String(video.volume)); showVolHud(); showCtrls(); e.preventDefault(); }
   else if (k === "f") $("fsBtn").click();
-  else if (k === "m") $("cMute").click();
+  else if (k === "m") { $("cMute").click(); showVolHud(); }
 });
+
+// Esc açık oynatıcı menüsünü kapatır.
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && menusOpen()) { closePlayerMenus(); scheduleHide(); }
+});
+
+// Klavyeyle ses değişince üstte küçük gösterge.
+const volHud = document.createElement("div");
+volHud.className = "volHud";
+volHud.setAttribute("aria-hidden", "true");
+volHud.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z" class="fill"/><path d="M16 9a4 4 0 0 1 0 6"/></svg><b class="vhBar"><i></i></b><span></span>';
+pWrap.appendChild(volHud);
+let volHudTimer = 0;
+function showVolHud() {
+  const v = video.muted ? 0 : Math.round(video.volume * 100);
+  volHud.querySelector("i").style.setProperty("--v", v + "%");
+  volHud.querySelector("span").textContent = v ? "%" + v : "Sessiz";
+  volHud.classList.add("on");
+  clearTimeout(volHudTimer);
+  volHudTimer = setTimeout(() => volHud.classList.remove("on"), 900);
+}
+
+// ---------- Bilgisayarda ipuçları ve kısayol listesi ----------
+// Fareyle düğmenin üstüne gelince adı ve kısayolu görünür (room-polish.css).
+const finePointer = matchMedia("(hover: hover) and (pointer: fine)").matches;
+const PLAYER_KBD = { cPlay: "K", cBack2: "←", cFwd2: "→", cMute: "M", fsBtn: "F" };
+function tipButtons() {
+  if (!finePointer || document.documentElement.classList.contains("tv")) return;
+  for (const b of document.querySelectorAll("#ctrls .cBtn")) {
+    if (PLAYER_KBD[b.id]) b.dataset.kbd = "  ·  " + PLAYER_KBD[b.id];
+    if (!b.getAttribute("aria-label") && b.title) b.setAttribute("aria-label", b.title);
+    b.removeAttribute("title"); // tarayıcının kendi ipucu ikinci kez çıkmasın
+  }
+}
+// tv.js (html.tv) ve pip.js (küçük pencere düğmesi) bu dosyadan sonra yüklenir.
+window.addEventListener("load", () => { tipButtons(); addKbdRow(); });
+
+const KBD_ROWS = [
+  [["Boşluk", "K"], "Oynat / durdur"],
+  [["←", "J"], "10 sn geri"],
+  [["→", "L"], "10 sn ileri"],
+  [["↑", "↓"], "Ses aç / kıs"],
+  [["M"], "Sesi kapat / aç"],
+  [["F"], "Tam ekran"],
+  [["Esc"], "Menüyü kapat"],
+  [["?"], "Bu liste"],
+];
+let kbdDlg = null;
+function openKbdHelp() {
+  if (!kbdDlg) {
+    kbdDlg = document.createElement("div");
+    kbdDlg.className = "linkDlg";
+    kbdDlg.hidden = true;
+    const card = document.createElement("div");
+    card.className = "linkDlgCard kbdCard";
+    card.setAttribute("role", "dialog");
+    card.setAttribute("aria-label", "Klavye kısayolları");
+    card.tabIndex = -1;
+    const head = document.createElement("div");
+    head.className = "listHead";
+    head.innerHTML = '<strong>Klavye kısayolları</strong><button class="iconBtn" type="button" aria-label="Kapat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>';
+    head.querySelector("button").addEventListener("click", closeKbdHelp);
+    const list = document.createElement("div");
+    list.className = "kbdList";
+    for (const [keys, what] of KBD_ROWS) {
+      const row = document.createElement("div");
+      row.className = "kbdRow";
+      const t = document.createElement("span");
+      t.textContent = what;
+      const kk = document.createElement("span");
+      kk.className = "kbdKeys";
+      for (const k of keys) { const el = document.createElement("kbd"); el.textContent = k; kk.appendChild(el); }
+      row.append(t, kk);
+      list.appendChild(row);
+    }
+    const note = document.createElement("p");
+    note.className = "kbdNote";
+    note.textContent = "Videoya çift tıklamak da tam ekranı açar.";
+    card.append(head, list, note);
+    kbdDlg.appendChild(card);
+    kbdDlg.addEventListener("click", (e) => { if (e.target === kbdDlg) closeKbdHelp(); });
+    document.body.appendChild(kbdDlg);
+  }
+  kbdDlg.hidden = false;
+  kbdDlg.firstChild.focus();
+}
+function closeKbdHelp() { if (kbdDlg) kbdDlg.hidden = true; }
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest("input, textarea, [contenteditable]") || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (kbdDlg && !kbdDlg.hidden && (e.key === "Escape" || e.key === "?")) { closeKbdHelp(); e.preventDefault(); e.stopImmediatePropagation(); return; }
+  if (e.key === "?" && !$("app").hidden) { openKbdHelp(); e.preventDefault(); }
+});
+// Görüntü menüsünde de bulunsun (yalnızca fareli bilgisayarda).
+function addKbdRow() {
+  if (!finePointer || document.documentElement.classList.contains("tv") || $("smKbd")) return;
+  const row = document.createElement("button");
+  row.type = "button";
+  row.id = "smKbd";
+  row.className = "vmRow";
+  row.innerHTML = "<span><strong>Klavye kısayolları</strong><small>Oynat, sar, ses, tam ekran</small></span>";
+  const k = document.createElement("span");
+  k.className = "kbdKeys";
+  k.innerHTML = "<kbd>?</kbd>";
+  row.appendChild(k);
+  row.addEventListener("click", (e) => { e.stopPropagation(); closePlayerMenus(); openKbdHelp(); });
+  $("setMenu").appendChild(row);
+}
 
 // Kontrol çubuğunun gerçek yüksekliği: altyazı kontrollerin arkasında kalmasın.
 (function measureCtrls() {
@@ -475,4 +586,13 @@ document.addEventListener("keydown", (e) => {
 video.addEventListener("loadedmetadata", () => {
   const r = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 16 / 9;
   pWrap.style.setProperty("--ar", String(Math.min(2.4, Math.max(4 / 3, r))));
+});
+
+// Süreye dokununca geçen / kalan süre arasında geçer (Ayarlar > Oynatma ile aynı tercih).
+$("cTime").addEventListener("click", (e) => {
+  e.stopPropagation();
+  let on = false;
+  try { on = localStorage.getItem("sw-remain") === "1"; localStorage.setItem("sw-remain", on ? "0" : "1"); } catch {}
+  renderTime();
+  if (typeof showCtrls === "function") showCtrls();
 });

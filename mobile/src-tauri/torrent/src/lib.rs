@@ -6,6 +6,12 @@
 //! torrent durdurulur.
 //!
 //! Tauri'den bağımsızdır ki masaüstünde de derlenip denenebilsin.
+//!
+//! Az yerli cihazlarda (TV) video diske tam yazılmaz: oynatılan yerin
+//! çevresi sınırlı bir önbellekte tutulur (bkz. `cache`).
+
+mod cache;
+pub use cache::CACHE_FILE;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -65,7 +71,31 @@ pub struct Status {
     /// Hata kodu: meta_timeout | no_video | bad_link | failed
     pub error: Option<String>,
     pub detail: Option<String>,
+    /// Önbellekle izleme: önbelleğin üst sınırı (bayt). 0: dosya tam iniyor.
+    pub cache_limit: u64,
+    /// Önbellekle izleme: oynatılan yerden ileriye kesintisiz inmiş bayt.
+    pub ahead_bytes: u64,
+    /// Önbellekle izleme: ileriye en çok tutulabilecek bayt.
+    pub ahead_cap: u64,
+    /// Önbellekle izleme: önbellekte kullanılan bayt.
+    pub cache_used: u64,
 }
+
+/// Önbellekle izleme ne zaman kullanılsın.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CacheMode {
+    /// Cihazda filme yetecek yer yoksa.
+    Auto,
+    /// Her zaman, en çok bu kadar bayt (TV).
+    Always(u64),
+    /// Hiçbir zaman (dosya tam iner).
+    Off,
+}
+
+/// Önbelleğin varsayılan boyu.
+pub const CACHE_DEFAULT: u64 = 500 << 20;
+/// Tam indirme için dosyanın yanında boş kalması gereken yer.
+const FREE_MARGIN: u64 = 300 << 20;
 
 /// İnerken izleme için dosyadan okunan bir parça.
 pub struct StreamChunk {
@@ -124,6 +154,11 @@ struct Inner {
     path: Option<PathBuf>,
     error: Option<String>,
     detail: Option<String>,
+    mode: CacheMode,
+    cache: Option<Arc<cache::CacheStore>>,
+    /// Oynatıcının en son okuduğu yer (dosya içinde bayt).
+    play: u64,
+    plan: cache::Plan,
 }
 
 impl Inner {
@@ -137,6 +172,9 @@ impl Inner {
         self.path = None;
         self.error = None;
         self.detail = None;
+        self.cache = None;
+        self.play = 0;
+        self.plan = cache::Plan::default();
     }
 }
 
@@ -182,6 +220,10 @@ impl Engine {
                 path: None,
                 error: None,
                 detail: None,
+                mode: CacheMode::Auto,
+                cache: None,
+                play: 0,
+                plan: cache::Plan::default(),
             }),
         })
     }
@@ -234,14 +276,26 @@ impl Engine {
             peers: 0,
             error: g.error.clone(),
             detail: g.detail.clone(),
+            cache_limit: g.cache.as_ref().map(|c| c.limit()).unwrap_or(0),
+            ahead_bytes: 0,
+            ahead_cap: 0,
+            cache_used: 0,
         };
+        if g.cache.is_some() {
+            st.ahead_bytes = g.plan.ahead;
+            st.ahead_cap = g.plan.ahead_cap;
+            st.cache_used = g.plan.used;
+        }
         match g.phase {
             Phase::Done => st.done_bytes = st.total_bytes,
             Phase::Downloading => {
                 if let Some(h) = &g.handle {
                     let s = h.stats();
                     // Parça sınırları yüzünden toplam, dosyadan biraz büyük görünebilir.
-                    if s.total_bytes > 0 && st.total_bytes > 0 {
+                    if g.cache.is_some() {
+                        // Önbellekte "inen" kısım: oynatılan yerden ilerideki hazır veri.
+                        st.done_bytes = (g.play + g.plan.ahead).min(st.total_bytes);
+                    } else if s.total_bytes > 0 && st.total_bytes > 0 {
                         let ratio = s.progress_bytes as f64 / s.total_bytes as f64;
                         st.done_bytes = ((st.total_bytes as f64) * ratio.min(1.0)) as u64;
                     }
@@ -272,11 +326,17 @@ impl Engine {
 
     /// Yeni indirme başlatır; süren bir indirme varsa bırakılır.
     pub async fn start(self: &Arc<Self>, source: Source, want: Option<Want>) {
+        self.start_with(source, want, CacheMode::Auto).await
+    }
+
+    /// `start` gibi; önbellekle izlemenin ne zaman kullanılacağı da verilir.
+    pub async fn start_with(self: &Arc<Self>, source: Source, want: Option<Want>, mode: CacheMode) {
         self.stop_current().await;
         let gen = {
             let mut g = self.inner.lock().unwrap();
             g.gen += 1;
             g.reset();
+            g.mode = mode;
             g.phase = Phase::Meta;
             g.gen
         };
@@ -382,7 +442,7 @@ impl Engine {
 
     async fn download(self: &Arc<Self>, gen: u64, index: usize) -> anyhow::Result<()> {
         let session = self.session().await?;
-        let (torrent, peers, out, file) = {
+        let (torrent, peers, out, file, mode) = {
             let mut g = self.inner.lock().unwrap();
             if g.gen != gen {
                 return Ok(());
@@ -396,7 +456,7 @@ impl Engine {
             let out = self.dir.join(&p.hash);
             let mut peers = p.peers.clone();
             peers.extend(self.extra_peers.iter().copied());
-            let r = (p.torrent.clone(), peers, out, file.clone());
+            let r = (p.torrent.clone(), peers, out, file.clone(), g.mode);
             g.file = Some(file);
             g.phase = Phase::Downloading;
             r
@@ -404,7 +464,31 @@ impl Engine {
         // Başka torrentlerden kalan yarım dosyalar yer tutmasın.
         self.clean_except(Some(&out));
         std::fs::create_dir_all(&out)?;
+        let store = self
+            .cache_limit(mode, &out, &file)
+            .map(|limit| cache::CacheStore::new(&out, limit, index));
+        if store.is_some() {
+            // Önbellekle izlenecek: yarım kalmış tam indirme yer tutmasın.
+            if let Ok(rd) = std::fs::read_dir(&out) {
+                for e in rd.flatten() {
+                    let p = e.path();
+                    if p.is_dir() {
+                        let _ = std::fs::remove_dir_all(&p);
+                    } else if e.file_name() != CACHE_FILE {
+                        let _ = std::fs::remove_file(&p);
+                    }
+                }
+            }
+        }
+        {
+            let mut g = self.inner.lock().unwrap();
+            if g.gen != gen {
+                return Ok(());
+            }
+            g.cache = store.clone();
+        }
         let opts = AddTorrentOptions {
+            storage_factory: store.as_ref().map(|s| s.factory()),
             only_files: Some(vec![index]),
             // Yarım kalan indirme kaldığı yerden sürsün.
             overwrite: true,
@@ -430,7 +514,22 @@ impl Engine {
         };
         if stale {
             let _ = session.delete(handle.id().into(), false).await;
+            if let Some(s) = &store {
+                s.remove();
+            }
             return Ok(());
+        }
+        if let Some(store) = store {
+            // Önbellekle izleme: dosya hiç "bitmez"; pencere oynatılan yerle ilerler.
+            let mut ready = false;
+            loop {
+                if self.inner.lock().unwrap().gen != gen {
+                    return Ok(());
+                }
+                ready |= self.cache_tick(&handle, &store);
+                let ms = if ready { 500 } else { 50 };
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+            }
         }
         handle.wait_until_completed().await?;
         *self.cursor.lock().await = None;
@@ -451,15 +550,63 @@ impl Engine {
     }
 
     async fn stop_current(&self) {
-        let handle = {
+        let (handle, store) = {
             let mut g = self.inner.lock().unwrap();
             g.gen += 1;
-            g.handle.take()
+            (g.handle.take(), g.cache.take())
         };
         *self.cursor.lock().await = None;
         if let (Some(h), Some(s)) = (handle, self.session.get()) {
             let _ = s.delete(h.id().into(), false).await;
         }
+        // Önbellek yalnızca izlerken işe yarar (yuvaların haritası bellekte); silinir.
+        if let Some(c) = store {
+            c.remove();
+        }
+    }
+
+    /// Önbellekle izlenecekse önbelleğin boyu.
+    fn cache_limit(&self, mode: CacheMode, out: &Path, file: &FileEntry) -> Option<u64> {
+        let free = fs4::available_space(out).ok();
+        // Önbellek de yer ister: boş alanın bir kısmı kalsın.
+        let cap = |want: u64| match free {
+            Some(f) => want.min(f.saturating_sub(150 << 20)).max(want.min(64 << 20)),
+            None => want,
+        };
+        match mode {
+            CacheMode::Off => None,
+            CacheMode::Always(limit) => (file.size > limit).then(|| cap(limit)),
+            CacheMode::Auto => match free {
+                Some(f) if f < file.size.saturating_add(FREE_MARGIN) && file.size > CACHE_DEFAULT => Some(cap(CACHE_DEFAULT)),
+                _ => None,
+            },
+        }
+    }
+
+    /// Önbellek penceresini oynatılan yere göre günceller. Pencere librqbit'e
+    /// verildiyse true.
+    fn cache_tick(&self, handle: &ManagedTorrentHandle, store: &cache::CacheStore) -> bool {
+        let Some(live) = handle.live() else { return false };
+        let Some(have) = live.syncwatch_have() else { return false };
+        let play = self.inner.lock().unwrap().play;
+        let Some(plan) = store.plan(play, &have) else { return false };
+        if !plan.forget.is_empty() {
+            let _ = live.syncwatch_forget(&plan.forget);
+        }
+        let changed = {
+            let g = self.inner.lock().unwrap();
+            g.plan.window != plan.window
+        };
+        let ok = !changed || live.syncwatch_set_window(Some(plan.window.clone())).is_ok();
+        let mut g = self.inner.lock().unwrap();
+        if g.cache.as_ref().is_some_and(|c| std::ptr::eq(c.as_ref(), store)) {
+            if ok {
+                g.plan = plan;
+            } else {
+                g.plan.ahead = plan.ahead;
+            }
+        }
+        ok
     }
 
     /// İndirmeyi durdurur. `delete_files`: yarım dosya da silinsin mi.
@@ -511,6 +658,18 @@ impl Engine {
         let (Phase::Downloading, Some(handle)) = (phase, handle) else {
             return Err(StreamError::NotReady);
         };
+        // Önbellekle izleme: okunan yer oynatılan yerdir (sondaki dizin okuması hariç).
+        let store = {
+            let mut g = self.inner.lock().unwrap();
+            let tail = g.cache.as_ref().and_then(|c| c.tail_start()).unwrap_or(file.size);
+            if g.gen == gen && g.cache.is_some() && (offset < tail || offset == 0) {
+                g.play = offset;
+            }
+            g.cache.clone()
+        };
+        if let Some(store) = &store {
+            self.cache_tick(&handle, store);
+        }
         let fail = |e: anyhow::Error| StreamError::Failed(format!("{e:#}"));
         // İmleci istenen yere taşı: bu istek bittikten sonra da öncelik orada kalsın.
         {

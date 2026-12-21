@@ -34,6 +34,9 @@ export interface Env {
   FCM_SERVICE_ACCOUNT?: string;
   // Film kataloğu (TMDB) anahtarı; panelden gizli değişken olarak eklenir.
   TMDB_API_KEY?: string;
+  // Ek altyazı kaynakları (ücretsiz hesap anahtarı); yoksa o kaynak atlanır.
+  SUBDL_API_KEY?: string;
+  SUBSOURCE_API_KEY?: string;
   TMDB_BASE?: string;
   // Torrentio adresi; varsayılanı dış servis, yalnızca yerel testte değiştirilir.
   TORRENTIO_BASE?: string;
@@ -45,7 +48,7 @@ const MAX_CHAT = 1000;
 const MAX_MSG = 64 * 1024;
 const MAX_SUB = 900 * 1024;          // altyazı (JSON) en fazla ~900 KB
 const MAX_SYNC_AUDIO = 4 * 1024 * 1024; // eşitleme için ses parçası
-const SYNC_PER_DAY = 30;             // oda başına günlük yapay zekâ eşitleme hakkı
+const SYNC_PER_DAY = 120;            // oda başına günlük yapay zekâ eşitleme hakkı (her ses parçası bir hak; bir eşitleme 3-4 parça)
 const REACTIONS = ["❤️", "😂", "😮", "😢", "😡", "👍", "🔥", "🍿"];
 const MAX_FILE = 5 * 1024 ** 3; // 5 GB
 const PART_SIZE = 5 * 1024 * 1024; // 5 MB (R2 alt sınırı); son parça hariç hepsi bu boyutta
@@ -146,7 +149,7 @@ export default {
     if (url.pathname === "/api/torrentfile") return torrentFile(url);
     if (url.pathname.startsWith("/api/subs/") && req.method === "GET") {
       try {
-        return await subsApi(req, url);
+        return await subsApi(req, url, { subdl: env.SUBDL_API_KEY, subsource: env.SUBSOURCE_API_KEY });
       } catch (err) {
         console.error("subs", err);
         return json({ error: "Altyazı araması şu an yapılamadı" }, 500);
@@ -561,7 +564,8 @@ type Ghost = { att: Attachment; until: number; leftAt: number; pos: number };
 type ChatMsg = { from: string; text: string; time: number };
 type ListItem = { id: string; title: string; by: string; t: number; done?: number; tm?: TmRef };
 type PlayState = { playing: boolean; position: number; serverTime: number; touched: boolean };
-type SubState = { name: string; data: string; by: string; offset: number };
+// film: altyazının ait olduğu yapım ("tt0133093" ya da "tt0944947:1:3"); otomatik altyazı buna bakar.
+type SubState = { name: string; data: string; by: string; offset: number; film?: string };
 type LinkState = { url: string; by: string };
 // file: torrentte birden fazla video varsa birlikte izlenecek olan.
 type TorrentState = { url: string; by: string; file: { name: string; size: number } | null };
@@ -570,6 +574,8 @@ export class Room extends DurableObject<Env> {
   private play: PlayState = { playing: false, position: 0, serverTime: Date.now(), touched: false };
   private shared: Shared | null = null;
   private sub: SubState | null = null;
+  // Otomatik altyazıyı şu an kim arıyor (iki kişi aynı anda eklemesin).
+  private subAutoClaim: { film: string; id: string; at: number } | null = null;
   private link: LinkState | null = null;
   private torrent: TorrentState | null = null;
   private created = false;
@@ -830,9 +836,11 @@ export class Room extends DurableObject<Env> {
 
       case "subtitle": {
         if (typeof m.data !== "string" || !m.data || m.data.length > MAX_SUB) return;
-        this.sub = { name: cleanText(m.name, 200) || "Altyazı", data: m.data, by: me.name, offset: 0 };
+        const film = typeof m.film === "string" && /^tt\d{1,10}(:\d{1,3}:\d{1,4})?$/.test(m.film) ? m.film : undefined;
+        this.sub = { name: cleanText(m.name, 200) || "Altyazı", data: m.data, by: me.name, offset: 0, ...(film ? { film } : {}) };
         await this.ctx.storage.put("sub", this.sub);
-        this.broadcast({ type: "subtitle", ...this.sub });
+        // quiet: aynı altyazının yeniden ölçeklenmiş hâli (eşitleme), "altyazı ekledi" denmesin.
+        this.broadcast({ type: "subtitle", ...this.sub, ...(m.quiet ? { quiet: true } : {}) });
         break;
       }
 
@@ -842,6 +850,21 @@ export class Room extends DurableObject<Env> {
         this.sub.offset = Math.round(off * 100) / 100;
         await this.ctx.storage.put("sub", this.sub);
         this.broadcast({ type: "subOffset", offset: this.sub.offset, by: me.name, auto: !!m.auto });
+        break;
+      }
+
+      // Film açılınca otomatik altyazı: bu film için odada altyazı yoksa ve
+      // başkası şu an aramıyorsa "ara" izni verilir (yalnızca soran kişiye).
+      case "subAuto": {
+        const film = typeof m.film === "string" && /^tt\d{1,10}(:\d{1,3}:\d{1,4})?$/.test(m.film) ? m.film : "";
+        if (!film) return;
+        let ok = true;
+        // Odada elle eklenmiş (filmi bilinmeyen) ya da bu filmin altyazısı varsa dokunma.
+        if (this.sub && (!this.sub.film || this.sub.film === film)) ok = false;
+        const c = this.subAutoClaim;
+        if (ok && c && c.film === film && c.id !== me.id && now - c.at < 120_000) ok = false;
+        if (ok) this.subAutoClaim = { film, id: me.id, at: now };
+        this.sendTo(ws, { type: "subAuto", film, ok });
         break;
       }
 

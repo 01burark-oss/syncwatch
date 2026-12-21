@@ -7,7 +7,7 @@
 "use strict";
 
 const joinEl = $("join");
-const TAB_ORDER = ["home", "search", "watch", "friends", "profile"];
+const TAB_ORDER = ["home", "search", "watch", "friends", "profile", "settings"];
 let homeLoaded = 0;
 let pgTab = "liked";
 
@@ -77,7 +77,9 @@ function showTab(tab) {
     joinEl.classList.add("slide");
   }
   joinEl.dataset.tab = tab;
-  for (const b of $("homeNav").children) b.classList.toggle("on", b.dataset.tab === tab);
+  // Ayarlar, Profil'in alt sayfasıdır: alt çubukta Profil yanık kalır.
+  const navTab = tab === "settings" ? "profile" : tab;
+  for (const b of $("homeNav").children) b.classList.toggle("on", b.dataset.tab === navTab);
   window.scrollTo(0, 0);
   if (tab === "home") { loadHome(); if (typeof cwLoad === "function") cwLoad(); }
   if (tab === "profile") { drawProfilePage(); loadProfile().then(drawProfilePage); }
@@ -86,6 +88,7 @@ function showTab(tab) {
     if (matchMedia("(pointer: fine)").matches) $("exInput").focus();
   }
   if (tab === "friends" && typeof loadFriends === "function") loadFriends();
+  if (tab === "settings" && typeof drawSettings === "function") drawSettings();
 }
 
 // Arama sayfası boşken: çok izlenenlerden bir ızgara.
@@ -111,6 +114,14 @@ $("pgTabs").addEventListener("click", (e) => {
   drawProfilePage();
 });
 $("pgLogout").addEventListener("click", () => $("logoutBtn").click());
+$("pgSetBtn").addEventListener("click", () => (typeof openSettings === "function" ? openSettings() : showTab("settings")));
+// Bilgisayarda Esc, Ayarlar'dan Profil'e döner (açık pencere yoksa).
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || joinEl.dataset.tab !== "settings" || !joinEl.classList.contains("tabs")) return;
+  if (document.documentElement.classList.contains("tv")) return; // TV'de Geri tuşu tv.js'te
+  if (document.querySelector(".linkDlg:not([hidden]), [role=dialog]:not([hidden]):not(#pgSettings)")) return;
+  showTab("profile");
+});
 
 // Alt çubuk yalnızca giriş yapılmışken görünür (joinForm görünürse giriş yapılmıştır).
 function syncTabs() {
