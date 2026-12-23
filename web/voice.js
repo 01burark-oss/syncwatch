@@ -18,6 +18,8 @@ const DUCK_TO = 0.3;         // konuşma sırasında video sesi bu orana iner
 const DUCK_RELEASE_MS = 900;
 const NS_KEY = "sw-strong-ns";
 const PEER_CONNECT_MS = 20000; // ses/kamera bağlantısı bu sürede kurulamazsa yeniden denenir
+const ICE_RESTART_WAIT_MS = 1000; // "disconnected" kendiliğinden düzelmezse bu kadar sonra ICE yenilenir
+const ICE_RESTART_GAP_MS = 3000;  // iki ICE yenileme arasında en az bu kadar
 
 let voiceOn = false;
 let micStream = null;        // mikrofonun kendisi
@@ -461,7 +463,10 @@ function syncVoicePeers() {
   if (!voiceOn || !myId) return;
   for (const m of inVoice) {
     if (m.away) continue; // kopukken arama ona ulaşmaz; dönünce presence yeniden aratır
-    if (!vpeers.has(m.id) && myId < m.id) callVoicePeer(m.id);
+    const vp = vpeers.get(m.id);
+    if (!vp && myId < m.id) callVoicePeer(m.id);
+    // Sunucu bağlantısı geri geldi: kopukken gönderilen ICE yenileme kaybolmuş olabilir.
+    else if (vp) rtcKick(vp, voiceHealer(m.id, vp), false);
   }
 }
 
@@ -471,6 +476,125 @@ function resetVoicePeers() {
   for (const id of [...vpeers.keys()]) closeVoicePeer(id, false);
 }
 
+// ---------- Kopan bağlantıyı onarma (ses ve kamera ortak) ----------
+// Ağ değişince (Wi-Fi → mobil veri, modem yeniden başladı) eski aday çifti ölür.
+// Bağlantıyı yıkıp baştan kurmak yerine önce ICE yenilenir (yeni adaylar, aynı
+// bağlantı): ses/görüntü ~1 sn'de geri gelir. PEER_CONNECT_MS içinde düzelmezse
+// eski yol: bağlantı kapatılıp baştan kurulur. Yenileme teklifini çakışmasın diye
+// yalnızca arayan taraf (küçük kimlik) yapar; öbür taraf ondan ister.
+// e: { pc, connected, healing, timer, healTimer, restartAt }
+// h: { alive(), caller(), restart(), ask(), rebuild(), log(t) }
+function rtcBroken(pc) {
+  const c = pc.connectionState, i = pc.iceConnectionState;
+  return c === "disconnected" || c === "failed" || i === "disconnected" || i === "failed";
+}
+// connectionstatechange'de çağrılır. Bağlandıysa onarım süresini (ms) ya da -1 döner.
+function rtcOnState(e, h) {
+  if (!h.alive()) return -1;
+  const st = e.pc.connectionState;
+  if (st === "connected") {
+    clearTimeout(e.timer); clearTimeout(e.healTimer);
+    const took = e.healing ? Date.now() - e.healing : -1;
+    e.healing = 0;
+    e.connected = true;
+    return took;
+  }
+  if (e.connected && (st === "disconnected" || st === "failed")) rtcHeal(e, h, st === "failed" ? 0 : ICE_RESTART_WAIT_MS);
+  return -1;
+}
+function rtcHeal(e, h, delay) {
+  if (!e.healing) {
+    e.healing = Date.now();
+    h.log("koptu, ICE yenileniyor");
+    clearTimeout(e.timer);
+    e.timer = setTimeout(() => {
+      if (!h.alive() || e.pc.connectionState === "connected") return;
+      h.log("ICE yenileme tutmadı, baştan kuruluyor");
+      h.rebuild();
+    }, PEER_CONNECT_MS);
+  }
+  clearTimeout(e.healTimer);
+  e.healTimer = setTimeout(() => rtcKick(e, h, false), delay);
+}
+// force: bağlantı sağlam görünse de yenile (ağ değişti, eski yol ölmüş olabilir).
+function rtcKick(e, h, force) {
+  if (!h.alive() || !e.connected) return;
+  if (!force && !rtcBroken(e.pc)) return;
+  const wait = ICE_RESTART_GAP_MS - (Date.now() - (e.restartAt || 0));
+  if (wait > 0) {
+    clearTimeout(e.healTimer);
+    // Az önce yenilendi (zaten şimdiki ağda): yalnızca hâlâ kopuksa yinele.
+    e.healTimer = setTimeout(() => rtcKick(e, h, false), wait);
+    return;
+  }
+  e.restartAt = Date.now();
+  if (h.caller()) h.restart(); else h.ask();
+}
+// Sinyal sırasındaki tek bir adım en fazla bu kadar bekletir. Bağlantı bir işlem
+// sürerken kapatılırsa (karşı taraf kamerayı açtı, bağlantı yenilendi) o işlemin
+// sözü hiç sonuçlanmayabiliyor; o zaman sıra sonsuza kadar tıkanıp sonraki bütün
+// teklif/yanıtlar bekliyordu (kamera "bağlanıyor"da kalıyordu).
+const SIGNAL_STEP_MS = 8000;
+function rtcStep(p) {
+  let t = 0;
+  return Promise.race([p, new Promise((r) => { t = setTimeout(r, SIGNAL_STEP_MS); })]).finally(() => clearTimeout(t));
+}
+// Teklif kimliği: yanıt hangi teklife ait? Bağlantı yenilenirken eski teklifin geç
+// gelen yanıtı yeni teklife uygulanıp bağlantıyı bozmasın.
+function rtcOid() { return Math.random().toString(36).slice(2, 10); }
+
+// Yenileme teklifini hazırla (arayan taraf). Sinyal sırası içinde çağrılmalı.
+async function rtcRestartOffer(pc, alive, tune) {
+  try {
+    if (iceServersCache) pc.setConfiguration({ ...pc.getConfiguration(), iceServers: iceServersCache });
+  } catch {}
+  const offer = await pc.createOffer({ iceRestart: true });
+  if (!alive()) return null;
+  await pc.setLocalDescription({ type: "offer", sdp: tune ? tune(offer.sdp) : offer.sdp });
+  return pc.localDescription.sdp;
+}
+// Ağ değişti: tarayıcı çevrimiçi oldu ya da telefon Wi-Fi ile mobil veri arasında geçti.
+const netChangeFns = [];
+function onNetworkChange(fn) { netChangeFns.push(fn); }
+(function watchNetwork() {
+  let t = 0;
+  const fire = (why) => {
+    clearTimeout(t);
+    t = setTimeout(() => { for (const f of netChangeFns) { try { f(why); } catch (err) { console.warn("[SyncWatch]", err); } } }, 400);
+  };
+  window.addEventListener("online", () => fire("online"));
+  const c = navigator.connection;
+  if (c && c.addEventListener && "type" in c) {
+    // "change" hız tahmini değişince de gelir; yalnızca bağlantı türü değişince say.
+    let type = c.type;
+    c.addEventListener("change", () => { if (c.type !== type) { type = c.type; if (type !== "none") fire("type " + type); } });
+  }
+})();
+
+function voiceHealer(peerId, vp) {
+  return {
+    alive: () => vpeers.get(peerId) === vp && voiceOn,
+    caller: () => !!myId && myId < peerId,
+    restart: () => { voiceChain = voiceChain.then(() => rtcStep(restartVoiceIce(peerId, vp))).catch((err) => console.warn("[SyncWatch] ses", err)); },
+    ask: () => sendSignal(peerId, { kind: "v-restart" }),
+    rebuild: () => { closeVoicePeer(peerId, false); syncVoicePeers(); },
+    log: (t) => vdiag(t),
+  };
+}
+async function restartVoiceIce(peerId, vp) {
+  const h = voiceHealer(peerId, vp);
+  if (!h.alive()) return;
+  const sdp = await rtcRestartOffer(vp.pc, h.alive, tuneOpus);
+  if (sdp) sendSignal(peerId, { kind: "v-offer", sdp, restart: true, oid: (vp.oid = rtcOid()) });
+}
+onNetworkChange((why) => {
+  for (const [id, vp] of vpeers) {
+    if (!vp.connected) continue;
+    vdiag(`ağ değişti (${why}), ICE yenileniyor`);
+    rtcKick(vp, voiceHealer(id, vp), true);
+  }
+});
+
 // ---------- Bağlantı ----------
 function newVoicePeer(peerId) {
   const pc = new RTCPeerConnection({ iceServers: iceServersCache || ICE_FALLBACK });
@@ -479,7 +603,12 @@ function newVoicePeer(peerId) {
   pc.onicecandidate = (e) => { if (e.candidate) sendSignal(peerId, { kind: "v-ice", candidate: e.candidate }); };
   pc.ontrack = (e) => attachRemoteAudio(peerId, vp, e.streams[0] || new MediaStream([e.track]));
   pc.onconnectionstatechange = () => {
+    if (vpeers.get(peerId) !== vp) return;
+    const wasConnected = vp.connected;
+    const healed = rtcOnState(vp, voiceHealer(peerId, vp));
     if (pc.connectionState === "connected") {
+      if (healed >= 0) { vdiag(`ses yeniden bağlandı (ICE yenilendi, ${(healed / 1000).toFixed(1)} sn)`); return; }
+      if (wasConnected) return;
       pc.getStats().then((st) => {
         let pair = null;
         st.forEach((r) => { if (r.type === "candidate-pair" && r.state === "succeeded" && r.nominated) pair = r; });
@@ -487,10 +616,10 @@ function newVoicePeer(peerId) {
         vdiag(`ses bağlandı ${loc ? loc.candidateType : "?"}`);
       }).catch(() => vdiag("ses bağlandı"));
     }
-    if (pc.connectionState === "failed") vdiag("ses bağlantısı kurulamadı (failed)");
-    if (pc.connectionState === "failed") {
+    // Hiç bağlanamadıysa (ilk kurulum) eski yol: kapat, arayan taraf biraz sonra yeniden dener.
+    if (pc.connectionState === "failed" && !vp.connected) {
+      vdiag("ses bağlantısı kurulamadı (failed)");
       closeVoicePeer(peerId, false);
-      // Biraz bekleyip yeniden dene (arayan taraf).
       setTimeout(() => syncVoicePeers(), 2000);
     }
   };
@@ -514,7 +643,7 @@ async function callVoicePeer(peerId) {
     if (vpeers.get(peerId) !== vp) return;
     await vp.pc.setLocalDescription({ type: "offer", sdp: tuneOpus(offer.sdp) });
     limitBitrate(vp.pc);
-    sendSignal(peerId, { kind: "v-offer", sdp: vp.pc.localDescription.sdp });
+    sendSignal(peerId, { kind: "v-offer", sdp: vp.pc.localDescription.sdp, oid: (vp.oid = rtcOid()) });
   } catch (err) {
     console.warn("[SyncWatch] ses", err);
     if (vpeers.get(peerId) === vp) closeVoicePeer(peerId, false);
@@ -523,7 +652,7 @@ async function callVoicePeer(peerId) {
 
 let voiceChain = Promise.resolve();
 function handleVoiceSignal(m) {
-  voiceChain = voiceChain.then(() => onVoiceSignal(m)).catch((err) => console.warn("[SyncWatch] ses", err));
+  voiceChain = voiceChain.then(() => rtcStep(onVoiceSignal(m))).catch((err) => console.warn("[SyncWatch] ses", err));
 }
 
 async function onVoiceSignal(m) {
@@ -531,6 +660,16 @@ async function onVoiceSignal(m) {
   const d = m.data;
   if (d.kind === "v-offer") {
     if (!voiceOn) { sendSignal(from, { kind: "v-bye" }); return; }
+    if (d.restart) {
+      // ICE yenileme: aynı bağlantı kalır, yalnızca yeni adaylar.
+      const vp = vpeers.get(from);
+      if (!vp || !vp.pc.remoteDescription || vp.pc.signalingState !== "stable") { sendSignal(from, { kind: "v-reset" }); return; }
+      await vp.pc.setRemoteDescription({ type: "offer", sdp: d.sdp });
+      const answer = await vp.pc.createAnswer();
+      await vp.pc.setLocalDescription({ type: "answer", sdp: tuneOpus(answer.sdp) });
+      sendSignal(from, { kind: "v-answer", sdp: vp.pc.localDescription.sdp, oid: d.oid });
+      return;
+    }
     closeVoicePeer(from, false);
     const vp = newVoicePeer(from);
     await vp.pc.setRemoteDescription({ type: "offer", sdp: d.sdp });
@@ -538,10 +677,19 @@ async function onVoiceSignal(m) {
     const answer = await vp.pc.createAnswer();
     await vp.pc.setLocalDescription({ type: "answer", sdp: tuneOpus(answer.sdp) });
     limitBitrate(vp.pc);
-    sendSignal(from, { kind: "v-answer", sdp: vp.pc.localDescription.sdp });
+    sendSignal(from, { kind: "v-answer", sdp: vp.pc.localDescription.sdp, oid: d.oid });
   } else if (d.kind === "v-answer") {
     const vp = vpeers.get(from);
-    if (vp) { await vp.pc.setRemoteDescription({ type: "answer", sdp: d.sdp }); await flushVoiceIce(vp); }
+    // Geç gelen ya da yinelenen yanıt (ICE yenileme) bağlantıyı bozmasın.
+    if (vp && vp.pc.signalingState === "have-local-offer" && (!d.oid || d.oid === vp.oid)) { await vp.pc.setRemoteDescription({ type: "answer", sdp: d.sdp }); await flushVoiceIce(vp); }
+  } else if (d.kind === "v-restart") {
+    // Karşı taraf ağ değiştirdi: arayan biziz, ICE'ı yenile.
+    const vp = vpeers.get(from);
+    if (vp) rtcKick(vp, voiceHealer(from, vp), true);
+  } else if (d.kind === "v-reset") {
+    // Yenileme teklifi karşıda bir bağlantıya denk gelmedi: baştan kur.
+    closeVoicePeer(from, false);
+    syncVoicePeers();
   } else if (d.kind === "v-ice") {
     const vp = vpeers.get(from);
     if (!vp || !d.candidate) return;
@@ -565,6 +713,8 @@ function closeVoicePeer(peerId, sayBye) {
   clearTimeout(vp.timer);
   if (sayBye) sendSignal(peerId, { kind: "v-bye" });
   try { vp.pc.close(); } catch {}
+  clearTimeout(vp.healTimer);
+  if (vp.src) { try { vp.src.disconnect(); } catch {} }
   if (vp.audio) { vp.audio.srcObject = null; vp.audio.remove(); }
   setSpeaking(peerId, false);
 }
