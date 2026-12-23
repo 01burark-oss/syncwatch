@@ -474,3 +474,19 @@ html:not(.tv) .kindRow, html:not(.tv) .genreRow { margin-left: calc(-1 * var(--g
   body.immersive .dockOpen .ctrls { visibility: hidden; }
   body.immersive .dockOpen .subLayer, body.immersive .dockOpen .reactLayer, body.immersive .dockOpen .driftBar { right: 0; }
 }
+
+/* ---------- Tam ekranda / yan tutarken klavye açıkken (app.js chatKeyboard) ----------
+   kbOpen: oynatıcı klavyenin üstündeki alana sığar. kbTight: kalan şerit çok alçak (~100 px);
+   sohbet başlığı gizlenir, yazı kutusu tam görünür, kalan yere son mesajlar girer. */
+body.immersive.kbOpen .videoWrap { height: var(--kbH, 100dvh); bottom: auto; }
+body.immersive.kbTight .chatDock { top: 4px; bottom: 4px; height: auto; border-radius: 22px; }
+body.immersive.kbTight .chatDock .chatHead { display: none; }
+body.immersive.kbTight .chatDock .messages { padding: 4px 12px 0; gap: 3px; min-height: 0; }
+body.immersive.kbTight .chatDock .messages::before { content: ""; margin-top: auto; }
+body.immersive.kbTight .chatDock .chatEmpty, body.immersive.kbTight .chatDock .who { display: none; }
+body.immersive.kbTight .chatDock .msg { padding: 4px 11px; font-size: 13px; }
+body.immersive.kbTight .chatDock .composer { flex: none; margin: 4px; padding: 3px; }
+body.immersive.kbTight .chatDock .composer input { padding-top: 6px; padding-bottom: 6px; }
+/* Altyazı kalan görüntüyü kaplamasın; kontroller bu yüksekliğe sığmaz, klavye kapanınca döner. */
+body.immersive.kbTight .videoWrap .subLayer:not(.top) { font-size: calc(clamp(12px, var(--kbH, 100px) * .14, 20px) * var(--subScale, 1)); bottom: 4px; }
+body.immersive.kbTight .videoWrap .ctrls { visibility: hidden; }
