@@ -201,6 +201,35 @@ body.immersive .videoWrap.cHidden .sitBox { bottom: max(10px, env(safe-area-inse
   100% { transform: translate(var(--dx), 4px) rotate(360deg); opacity: 0; }
 }
 
+/* El ele: bağlantı takılınca eller ayrılır (translate, tepki animasyonlarıyla
+   çakışmasın diye ayrı özellik), karşı taraf soluk bekler; dönünce birleşir. */
+.sitBox .sitAv, .sitBox.duo .sitAv + .sitAv {
+  transition: margin-left .25s ease, translate .45s ease, rotate .45s ease, opacity .6s ease;
+}
+.sitBox.kopuk .sitAv:not(.self) { opacity: .45; translate: calc(var(--sitW) * -.12) 0; }
+.sitBox.kopuk .sitAv.self { translate: calc(var(--sitW) * .3) 0; }
+/* Odaya giren: görünmez başlar, mutlu şeridiyle belirir. */
+.sitAv.giris { opacity: 0; }
+/* Karakterlerin üstündeki tek satır */
+.sitSay {
+  position: absolute; left: 0; bottom: 100%; margin-bottom: 10px; white-space: nowrap;
+  font-size: 11px; font-weight: 600; line-height: 1.2; color: #fff;
+  padding: 3px 8px; border-radius: 99px; background: rgba(0,0,0,.66);
+  opacity: 0; transform: translateY(4px); transition: opacity .2s ease, transform .2s ease;
+}
+.sitSay.on { opacity: 1; transform: none; }
+/* Ortada tek kalp (el ele birleşince, baş başa) */
+.sitKalp {
+  position: absolute; bottom: 62%; font-size: calc(var(--sitW) * .42); line-height: 1;
+  animation: sitKalp 1.5s cubic-bezier(.2,.7,.3,1) forwards;
+}
+@keyframes sitKalp {
+  0% { transform: translate(-50%, 6px) scale(.2); opacity: 0; }
+  25% { transform: translate(-50%, -6px) scale(1.15); opacity: 1; }
+  70% { opacity: 1; }
+  100% { transform: translate(-50%, -24px) scale(.9); opacity: 0; }
+}
+
 /* Kamera da sol alttaysa avatarların üstünde dursun; sohbet balonları da. */
 .videoWrap:has(.sitBox.on) #camLayer.posL.posB { bottom: calc(var(--ctrlH, 76px) + 16px + clamp(40px, 4.6vw, 60px) * 2.4); }
 .videoWrap.cHidden:has(.sitBox.on) #camLayer.posL.posB { bottom: calc(20px + clamp(40px, 4.6vw, 60px) * 2.4); }
@@ -212,7 +241,7 @@ body.immersive .videoWrap.cHidden .sitBox { bottom: max(10px, env(safe-area-inse
 }
 html.tv .sitBox { --sitW: 52px; }
 @media (prefers-reduced-motion: reduce) {
-  .sitAv, .sitBox, .sitBox .sitAv, .sitPop, .sitCorn, .sitFx, .sitCloud, .sitCloud i, .sitSteam, .sitBucket, .sitKernel { animation-duration: .01s !important; animation-iteration-count: 1 !important; }
+  .sitAv, .sitBox, .sitBox .sitAv, .sitPop, .sitCorn, .sitFx, .sitCloud, .sitCloud i, .sitSteam, .sitBucket, .sitKernel, .sitKalp { animation-duration: .01s !important; animation-iteration-count: 1 !important; }
 }
 html.calm .sitAv, html.calm .sitBox, html.calm .sitBox .sitAv { animation: none !important; }
 html.calm .sitFx, html.calm .sitCorn, html.calm .sitSteam, html.calm .sitKernel { display: none; }

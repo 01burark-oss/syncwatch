@@ -1,7 +1,8 @@
 // Ön sıradaki siz: oynatıcının sol alt köşesinde ikinizin küçük karakteri
 // el ele durur (sağdaki aynalanır, uzanan kollar ortada buluşur). Biri tepki (emoji) attığında karakterler o tepkiye göre hareket eder.
-// Yeni bir mesaj yok: odadaki mevcut "react" mesajını kullanır.
-// Kullandıkları (app.js): $, members, myId, myName, avatarColor, AVATAR_COLORS, initials.
+// Odadaki "react" mesajını kullanır; ayrıca bağlantı durumunu (presence, pos) izler.
+// Kullandıkları (app.js): $, members, myId, myName, avatarColor, AVATAR_COLORS, initials,
+// hold, serverNow, expectedPosition; player.js: peerPos.
 // Çağrılır: app.js renderPeople() -> sitRender(), player.js onReact() -> sitReact(m).
 // Hafif tutuldu: yalnızca CSS transform/opacity animasyonu, tepki yokken hiçbir şey çalışmaz.
 
@@ -150,7 +151,7 @@ function sitBox() {
 // "order": [0,1,2,3,4,3,4] gibi kare sırası (0 tabanlı); yoksa 0..n-1.
 // Hesap adı küçük harfle anahtardır. Olmayan ifade için "normal" kullanılır.
 // Listede olmayan hesaplara yukarıdaki üretilmiş karakter çizilir.
-const SIT_FRAME = { love: "mutlu", comfort: "normal", laugh: "gulme", shock: "sasirma", sad: "uzgun", angry: "kizgin", nod: "mutlu", hype: "mutlu", catch: "mutlu", throw: "normal", startle: "sasirma", idle: "bos" };
+const SIT_FRAME = { giris: "mutlu", love: "mutlu", comfort: "normal", laugh: "gulme", shock: "sasirma", sad: "uzgun", angry: "kizgin", nod: "mutlu", hype: "mutlu", catch: "mutlu", throw: "normal", startle: "sasirma", idle: "bos" };
 let sitList = null;
 fetch("avatarlar/liste.json", { cache: "no-cache" })
   .then((r) => (r.ok ? r.json() : {}))
@@ -182,9 +183,10 @@ function sitChar(box, id, name, self) {
       im.className = "sitImg";
       im.alt = "";
       im.src = "avatarlar/" + fr.normal;
-      im.addEventListener("load", () => sitHands(), { once: true });
+      im.addEventListener("load", () => { sitHands(); if (el._giris) { el._giris = false; sitEnter(el); } }, { once: true });
       el.appendChild(im);
     } else el.innerHTML = sitSprite(name || "?");
+    el._yeni = true;
     const tag = document.createElement("span");
     tag.className = "sitTag";
     el.appendChild(tag);
@@ -203,7 +205,21 @@ function sitRender() {
   const me = members.find((m) => m.id === myId);
   const other = members.find((m) => m.id !== myId && !m.away) || members.find((m) => m.id !== myId);
   const want = [];
-  if (other) want.push(sitChar(box, other.id, other.name, false));
+  // Odaya yeni giren karşı taraf "mutlu" şeridiyle belirir (ilk açılışta odada olanlar değil).
+  if (!members.length) sitKnown = null;
+  else if (!sitKnown) sitKnown = new Set(members.map((m) => m.id));
+  if (other) {
+    const el = sitChar(box, other.id, other.name, false);
+    if (el._yeni && !sitKnown.has(other.id)) {
+      el.classList.add("giris");
+      setTimeout(() => el.classList.remove("giris"), 3000); // resim hiç yüklenmezse de görünsün
+      if (el.classList.contains("img") && !el.querySelector(".sitImg").complete) el._giris = true;
+      else requestAnimationFrame(() => sitEnter(el));
+    }
+    want.push(el);
+  }
+  if (sitKnown) for (const m of members) sitKnown.add(m.id);
+  sitOtherId = other ? other.id : "";
   if (me || myId) want.push(sitChar(box, myId, (me && me.name) || myName, true));
   for (const el of [...box.children]) if (!want.includes(el)) el.remove();
   want.forEach((el, i) => { if (box.children[i] !== el) box.insertBefore(el, box.children[i] || null); });
@@ -212,8 +228,10 @@ function sitRender() {
     const oc = avatarColor(other.name || "?"), mc = avatarColor((me && me.name) || myName || "?");
     if (oc === mc) want[1].style.setProperty("--c", AVATAR_COLORS[(AVATAR_COLORS.indexOf(mc) + 1) % AVATAR_COLORS.length]);
   }
+  for (const el of want) el._yeni = false;
   box.classList.toggle("on", want.length > 0);
   box.classList.toggle("duo", want.length > 1);
+  if (want.length < 2) sitApartReset(box);
   sitHands();
   // Odadakilerin animasyon şeritleri ilk tepkiden önce insin.
   for (const el of want) {
@@ -296,8 +314,10 @@ function sitAct(el, mood, ms) {
 function sitIdleLoop() {
   setTimeout(() => {
     const box = document.getElementById("sitBox");
-    if (box && box.classList.contains("on") && !document.hidden && !box.classList.contains("apart")) {
+    if (box && box.classList.contains("on") && !document.hidden && !box.classList.contains("apart") && !sitHigher(0)) {
       for (const el of box.querySelectorAll(".sitAv.img")) {
+        // Bağlantısı takılan karşı taraf soluk ve hareketsiz bekler.
+        if (box.classList.contains("kopuk") && !el.classList.contains("self")) continue;
         const fr = sitFrames(el.dataset.n);
         if (!el.dataset.mood && fr && fr.seq && fr.seq.bos && Math.random() < 0.7) sitAct(el, "idle", 0);
       }
@@ -364,6 +384,8 @@ function sitReact(m) {
   const sender = b.querySelector(`.sitAv[data-id="${CSS.escape(m.fromId || "")}"]`);
   const others = [...b.querySelectorAll(".sitAv")].filter((x) => x !== sender);
   const map = SIT_MOODS[m.emoji] || { me: "nod", other: "nod" };
+  // Emoji tepkisi en öncelikli harekettir: süren daha düşük hareketleri keser.
+  sitClaim("emoji", 2300, m.emoji);
   if (sender) { sitAct(sender, map.me, 2000); sitPop(sender, m.emoji); }
   // Öbürü önce bir an ona bakar, sonra tepkisini verir.
   for (const o of others) {
@@ -465,6 +487,180 @@ function sitCloud(el) {
   el.appendChild(c);
   setTimeout(() => c.remove(), 2100);
 }
+
+// ---------- Aynı anda tek hareket ----------
+// Köşede aynı anda tek hareket oynar. Öncelik: emoji tepkisi > çak > yaslan >
+// el ele > sahne. Yüksek öncelikli hareket gelince süren düşük hareket kesilir;
+// düşük olan, yüksek olan sürerken hiç başlamaz.
+const SIT_ONCELIK = { sahne: 1, elele: 2, yasla: 3, cak: 4, emoji: 5 };
+let sitBusy = { p: 0, until: 0, kind: "", emoji: "" };
+let sitKnown = null;   // odada görülmüş kişiler (yeni gireni ayırmak için)
+let sitOtherId = "";   // köşedeki karşı taraf
+function sitHigher(p) {
+  if (sitBusy.until > Date.now() && sitBusy.p > p) return true;
+  if (typeof sitLeaners !== "undefined" && sitLeaners.size && SIT_ONCELIK.yasla > p) return true;
+  if (sitEl.on && SIT_ONCELIK.elele > p) return true;
+  return false;
+}
+function sitClaim(kind, ms, emoji) {
+  const p = SIT_ONCELIK[kind];
+  if (sitHigher(p) && kind !== "emoji") return false;
+  sitBusy = { p, until: Date.now() + ms, kind, emoji: emoji || "" };
+  // Daha düşük, süren hareketleri bırak.
+  const box = document.getElementById("sitBox");
+  if (box && p > SIT_ONCELIK.sahne && box.classList.contains("sokul")) { clearTimeout(box._sokT); box.classList.remove("sokul"); }
+  return true;
+}
+
+// Karakterler ekranda mı? (Avatar kapalı, küçük pencere, film yok ya da oda
+// görünmüyorsa false: o zaman bağlantı bildirimleri eskisi gibi yazıyla çıkar.)
+function sitShown() {
+  const box = document.getElementById("sitBox");
+  return !!(sitOn && box && box.classList.contains("duo") && box.getClientRects().length &&
+    !document.documentElement.classList.contains("pipMode"));
+}
+
+// Karakterlerin üstünde üç saniyelik tek satır (ör. "Yamur 8 sn geride, yükleniyor").
+function sitSay(text, ms) {
+  const box = document.getElementById("sitBox");
+  if (!box) return;
+  let el = box.querySelector(".sitSay");
+  if (!el) { el = document.createElement("span"); el.className = "sitSay"; box.appendChild(el); }
+  el.textContent = text;
+  el.classList.remove("on"); void el.offsetWidth; el.classList.add("on");
+  clearTimeout(box._sayT);
+  box._sayT = setTimeout(() => el.classList.remove("on"), ms || 3000);
+}
+
+// İkisinin ortasında tek kalp.
+function sitHeart(box, emoji) {
+  const [a, b] = box.querySelectorAll(".sitAv");
+  if (!a || !b) return;
+  const k = document.createElement("span");
+  k.className = "sitKalp";
+  k.textContent = emoji || "❤️";
+  k.style.left = (a.offsetLeft + a.offsetWidth + b.offsetLeft) / 2 + "px";
+  box.appendChild(k);
+  setTimeout(() => k.remove(), 1600);
+}
+
+// Odaya giren: mutlu şeridiyle belirir.
+function sitEnter(el) {
+  if (!el.isConnected || el._girdi) return;
+  // Şerit henüz inmediyse biraz bekle (en çok 1,5 sn), yoksa tek kareyle belirir.
+  const fr = sitFrames(el.dataset.n), sq = fr && fr.seq && fr.seq.mutlu;
+  const pic = sq && sq.src && sitStrip(sq.src);
+  if (pic && !pic.complete && !el._bekle) {
+    el._bekle = true;
+    pic.addEventListener("load", () => sitEnter(el), { once: true });
+    setTimeout(() => sitEnter(el), 1500);
+    return;
+  }
+  el._girdi = true;
+  el.classList.remove("giris");
+  if (!sitHigher(SIT_ONCELIK.elele)) sitAct(el, "giris", 1200);
+}
+
+// ---------- El ele ----------
+// Karşı tarafın bağlantısı koptuysa (away) ya da videosu 4 sn kesintisiz
+// takılıyorsa (pos.buffering, oda bekletmesi) eller ayrılır, karşı karakter
+// soluklaşır ve boşta hareketi durur. 2 sn kesintisiz düzgün gidince eller
+// yeniden birleşir, ortada tek kalp çıkar; kopukluk 10 sn'den uzunsa telefon
+// kısaca titrer (az hareket kipinde titremez).
+const SIT_KOPUK_MS = 4000, SIT_DONUS_MS = 2000, SIT_TITRE_MS = 10000;
+const sitEl = { id: "", badSince: 0, goodSince: 0, on: false, onAt: 0 };
+function sitKopuk() { return sitEl.on; }
+function sitPeerBad(o) {
+  if (o.away) return true;
+  if (typeof hold !== "undefined" && hold && hold.id === o.id) return true;
+  const p = typeof peerPos !== "undefined" && peerPos.get(o.id);
+  return !!(p && p.buffering && serverNow() - p.at < 10000);
+}
+function sitApartReset(box) {
+  sitEl.id = ""; sitEl.badSince = sitEl.goodSince = 0; sitEl.on = false;
+  if (box) box.classList.remove("kopuk");
+}
+setInterval(() => {
+  const box = document.getElementById("sitBox");
+  if (!box || !sitOn || !box.classList.contains("duo")) { if (sitEl.on || sitEl.id) sitApartReset(box); return; }
+  const o = members.find((m) => m.id === sitOtherId);
+  if (!o) return;
+  if (sitEl.id !== o.id) { sitApartReset(box); sitEl.id = o.id; }
+  const now = Date.now();
+  if (sitPeerBad(o)) {
+    sitEl.goodSince = 0;
+    if (!sitEl.badSince) sitEl.badSince = now;
+    if (!sitEl.on && now - sitEl.badSince >= SIT_KOPUK_MS) {
+      sitEl.on = true;
+      sitEl.onAt = sitEl.badSince;
+      box.classList.add("kopuk");
+    }
+  } else {
+    sitEl.badSince = 0;
+    if (!sitEl.on) return;
+    if (!sitEl.goodSince) sitEl.goodSince = now;
+    if (now - sitEl.goodSince < SIT_DONUS_MS) return;
+    const long = sitEl.goodSince - sitEl.onAt > SIT_TITRE_MS;
+    sitEl.on = false;
+    sitEl.goodSince = 0;
+    box.classList.remove("kopuk");
+    if (!sitShown() || !sitClaim("elele", 1600)) return;
+    sitHeart(box);
+    if (long && !document.documentElement.classList.contains("calm")) { try { navigator.vibrate && navigator.vibrate(15); } catch {} }
+  }
+}, 500);
+
+// Karaktere dokununca: karşı taraf ne durumda, tek satır.
+function sitInfo(el) {
+  const o = members.find((m) => m.id === sitOtherId);
+  if (!o || !sitEl.on) return;
+  if (o.away) { sitSay(`${o.name}: bağlantı koptu, bekleniyor`); return; }
+  const p = typeof peerPos !== "undefined" && peerPos.get(o.id);
+  const lag = p && typeof expectedPosition === "function" ? Math.round(expectedPosition() - p.t) : 0;
+  sitSay(lag >= 1 ? `${o.name} ${lag} sn geride, yükleniyor` : `${o.name} yükleniyor`);
+}
+
+// Karakterlere dokunma: kutu tıklamaları geçirir (video kontrolleri üstte),
+// bu yüzden dokunuş videonun kabında yakalanır, karakterin resmine denk
+// geliyorsa video kontrollerine gitmez.
+function sitHit(e) {
+  if (!sitShown() || e.clientX == null) return null;
+  for (const el of document.querySelectorAll("#sitBox .sitAv")) {
+    const pic = el.querySelector(".sitImg, svg") || el;
+    const r = pic.getBoundingClientRect();
+    if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) return el;
+  }
+  return null;
+}
+let sitPress = null, sitEatClick = 0;
+(() => {
+  const wrap = document.getElementById("videoWrap");
+  if (!wrap) return;
+  wrap.addEventListener("pointerdown", (e) => {
+    const el = sitHit(e);
+    if (!el) return;
+    e.stopPropagation();
+    if (sitPress) clearTimeout(sitPress.timer);
+    sitPress = { el, id: e.pointerId, t0: Date.now(), long: false, timer: 0 };
+    if (typeof sitPressStart === "function") sitPressStart(sitPress);
+  }, true);
+  const end = (e) => {
+    const pr = sitPress;
+    if (!pr || e.pointerId !== pr.id) return;
+    sitPress = null;
+    clearTimeout(pr.timer);
+    e.stopPropagation();
+    sitEatClick = Date.now();
+    if (pr.long) { if (typeof sitPressEnd === "function") sitPressEnd(pr); }
+    else if (e.type === "pointerup") sitInfo(pr.el);
+  };
+  addEventListener("pointerup", end, true);
+  addEventListener("pointercancel", end, true);
+  wrap.addEventListener("click", (e) => {
+    if (Date.now() - sitEatClick < 500 || sitHit(e)) { e.stopPropagation(); e.preventDefault(); }
+  }, true);
+  wrap.addEventListener("contextmenu", (e) => { if (sitHit(e)) e.preventDefault(); }, true);
+})();
 
 // Aç/kapat: oynatıcının Görüntü menüsünde ve Ayarlar > Görüntü'de. Yalnız bu
 // cihazda geçerli (karşı taraf kendi ekranında ayrı seçer), varsayılan açık.

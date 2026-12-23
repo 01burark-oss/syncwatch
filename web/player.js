@@ -469,7 +469,8 @@ function renderRoomBar() {
       btn = "Devam et";
       roomBarFn = () => send({ type: "play", position: state ? state.position : video.currentTime });
     }
-  } else if (away && state && state.playing) {
+  } else if (away && state && state.playing && !(typeof sitShown === "function" && sitShown())) {
+    // Karakterler görünürken kopukluğu el ele duran karakterler gösterir (oturan.js).
     text = `${away.name}: bağlantı koptu, bekleniyor…`;
   }
   $("roomBarText").textContent = text;
