@@ -42,11 +42,18 @@ function cwLoad() {
   if (cwLoading) return cwLoading;
   cwLoading = catApi("/api/continue").then((d) => {
     cwLoading = null;
-    if (d.items) { cwRetry = 0; cwSet(d.items); }
+    if (d.items) { cwRetry = 0; cwSet(d.items); catSnapPut("/api/continue", { items: d.items }); }
     // Liste hiç gelmediyse sıra ana sayfada eksik kalmasın: yeniden denenir (giriş yapılmışsa).
     else if (!cwLoaded && !$("joinForm").hidden && cwRetry < 6) setTimeout(cwLoad, 2000 * 2 ** cwRetry++);
   });
   return cwLoading;
+}
+// Açılış önizlemesi (home.js homePreview): son görülen sıra, liste gelene kadar.
+function cwPreview() {
+  const s = catSnapGet("/api/continue");
+  if (cwLoaded || !s || !Array.isArray(s.items)) return;
+  cwItems = s.items;
+  cwRenderHome();
 }
 const cwOf = (item) => cwItems.find((x) => tmKey(x) === tmKey(item));
 

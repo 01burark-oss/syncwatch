@@ -56,20 +56,47 @@ function normalizeCode(v) {
 // ---------- Hesap ----------
 // Önce oturum var mı bakılır; yoksa giriş/kayıt formu, varsa oda ekranı açılır.
 (async function initAuth() {
-  let me = null;
+  let me = null, trouble = false;
   const lead = $("joinLead"), leadText = lead.textContent;
-  // Sunucuya ulaşılamaması çıkış yapılmış demek değildir: giriş formu yerine yeniden denenir.
-  for (let wait = 1000; ; wait = Math.min(wait * 2, 5000)) {
-    try {
-      const r = await fetch("/api/auth/me", { cache: "no-store" });
-      const d = await r.json();
-      if (r.ok || r.status === 401) { me = d; break; }
-    } catch {}
-    lead.textContent = "Sunucuya ulaşılamadı, yeniden deneniyor…";
-    await new Promise((res) => setTimeout(res, wait));
-  }
+  // Bütün betikler yüklenmeden giriş/oda ekranı kurulmasın (arkadaşlar, ana sayfa vb.
+  // sonraki dosyalarda). Oturum sorusu index.html başında erkenden yola çıkar (swMeP).
+  const domReady = document.readyState !== "loading" ? Promise.resolve()
+    : new Promise((res) => document.addEventListener("DOMContentLoaded", res, { once: true }));
+  let early = window.swMeP;
+  window.swMeP = null;
+  const ask = (async () => {
+    // Sunucuya ulaşılamaması çıkış yapılmış demek değildir: giriş formu yerine yeniden denenir.
+    for (let wait = 1000; ; wait = Math.min(wait * 2, 5000)) {
+      try {
+        const r = await (early || fetch("/api/auth/me", { cache: "no-store" }));
+        early = null;
+        const d = await r.json();
+        if (r.ok || r.status === 401) return d;
+      } catch {}
+      early = null;
+      trouble = true;
+      // Sunucu yoksa son görülen ana sayfa da kalkar: "yeniden deneniyor" yazısı görünsün.
+      if (typeof homePreviewCancel === "function") homePreviewCancel();
+      lead.textContent = "Sunucuya ulaşılamadı, yeniden deneniyor…";
+      await new Promise((res) => setTimeout(res, wait));
+    }
+  })();
+  let done = false;
+  ask.then(() => { done = true; });
+  await domReady;
+  // Yanıt gelmediyse bu arada son görülen ana sayfa çizilir (home.js homePreview).
+  await Promise.resolve();
+  if (!done && !trouble && typeof homePreview === "function") homePreview();
+  me = await ask;
   lead.textContent = leadText;
-  if (me && me.ok) { startJoin(me.name); return; }
+  const pre = typeof homePreviewing === "function" ? homePreviewing() : "";
+  if (me && me.ok) {
+    if (pre && pre !== me.name) homePreviewCancel();
+    startJoin(me.name);
+    return;
+  }
+  if (pre) homePreviewCancel();
+  if (typeof catSnapClear === "function") catSnapClear(); // oturum yok: son görülenler de silinsin
   showAuth(me && me.signupCode);
 })();
 
@@ -163,11 +190,13 @@ $("logoutBtn").addEventListener("click", async () => {
   const ok = await fetch("/api/auth/logout", { method: "POST" }).then((r) => r.ok, () => false);
   if (!ok) { toast("Çıkış yapılamadı. İnternetini kontrol edip tekrar dene."); return; }
   try { sessionStorage.removeItem("sw-in"); } catch {}
+  if (typeof catSnapClear === "function") catSnapClear(); // son görülen ana sayfa bu hesabındı
   location.replace(location.pathname + location.search);
 });
 
 function startJoin(name) {
   myName = name;
+  if (typeof catSnapUse === "function") catSnapUse(name); // başka hesabın son görülenleri silinir
   $("whoName").textContent = name;
   $("joinForm").hidden = false;
   initJoin();
