@@ -151,7 +151,7 @@ function sitBox() {
 // "order": [0,1,2,3,4,3,4] gibi kare sırası (0 tabanlı); yoksa 0..n-1.
 // Hesap adı küçük harfle anahtardır. Olmayan ifade için "normal" kullanılır.
 // Listede olmayan hesaplara yukarıdaki üretilmiş karakter çizilir.
-const SIT_FRAME = { giris: "mutlu", cak: "mutlu", love: "mutlu", comfort: "normal", laugh: "gulme", shock: "sasirma", sad: "uzgun", angry: "kizgin", nod: "mutlu", hype: "mutlu", catch: "mutlu", throw: "normal", startle: "sasirma", idle: "bos" };
+const SIT_FRAME = { giris: "mutlu", cak: "mutlu", shy: "utanma", love: "mutlu", comfort: "normal", laugh: "gulme", shock: "sasirma", sad: "uzgun", angry: "kizgin", nod: "mutlu", hype: "mutlu", catch: "mutlu", throw: "normal", startle: "sasirma", idle: "bos" };
 let sitList = null;
 fetch("avatarlar/liste.json", { cache: "no-cache" })
   .then((r) => (r.ok ? r.json() : {}))
@@ -233,6 +233,7 @@ function sitRender() {
   box.classList.toggle("on", want.length > 0);
   box.classList.toggle("duo", want.length > 1);
   if (want.length < 2) sitApartReset(box);
+  sitLeanApply("");
   sitHands();
   // Odadakilerin animasyon şeritleri ilk tepkiden önce insin.
   for (const el of want) {
@@ -626,12 +627,16 @@ function sitInfo(el) {
 // geliyorsa video kontrollerine gitmez.
 function sitHit(e) {
   if (!sitShown() || e.clientX == null) return null;
+  // Eğilen karakterlerin kutuları üst üste binebilir: ortasına en yakın olan.
+  let best = null, bd = Infinity;
   for (const el of document.querySelectorAll("#sitBox .sitAv")) {
     const pic = el.querySelector(".sitImg, svg") || el;
     const r = pic.getBoundingClientRect();
-    if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) return el;
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) continue;
+    const d = Math.abs(e.clientX - (r.left + r.right) / 2);
+    if (d < bd) { bd = d; best = el; }
   }
-  return null;
+  return best;
 }
 let sitPress = null, sitEatClick = 0;
 (() => {
@@ -760,6 +765,46 @@ function sitCakDraw() {
 }
 video.addEventListener("durationchange", sitCakDraw);
 video.addEventListener("loadedmetadata", sitCakDraw);
+
+// ---------- Omzuna yaslan ----------
+// Köşedeki kendi karakterine 500 ms basılı tutunca {type:"lean", on:true},
+// bırakınca on:false. Sunucu fromId ekleyip yayar, 20 sn sonra kendisi kapatır.
+// Basanın karakteri karşıdakine yaslanır (yasla sınıfı, bırakana kadar);
+// karşıdaki utanma şeridini bir kez oynar. İkisi birden basılıysa baş başa
+// durur ve ortada tek kalp çıkar. Televizyonda yok.
+const SIT_BASILI_MS = 500;
+const sitLeaners = new Map(); // id -> kendiliğinden kapanma zamanlayıcısı
+const sitIsTv = () => document.documentElement.classList.contains("tv");
+function sitPressStart(pr) {
+  const b = document.getElementById("sitBox");
+  if (sitIsTv() || !pr.el.classList.contains("self") || !b || !b.classList.contains("duo")) return;
+  pr.timer = setTimeout(() => {
+    pr.long = true;
+    send({ type: "lean", on: true });
+  }, SIT_BASILI_MS);
+}
+function sitPressEnd() { send({ type: "lean", on: false }); }
+function sitLean(m) {
+  if (!m || !m.fromId || sitIsTv()) return;
+  const was = sitLeaners.has(m.fromId);
+  clearTimeout(sitLeaners.get(m.fromId));
+  if (m.on) sitLeaners.set(m.fromId, setTimeout(() => { sitLeaners.delete(m.fromId); sitLeanApply(""); }, 21000));
+  else sitLeaners.delete(m.fromId);
+  sitLeanApply(m.on && !was ? m.fromId : "");
+}
+function sitLeanApply(newId) {
+  const b = document.getElementById("sitBox");
+  if (!b) return;
+  const els = [...b.querySelectorAll(".sitAv")];
+  for (const el of els) el.classList.toggle("yasla", sitLeaners.has(el.dataset.id));
+  const both = els.length > 1 && els.every((el) => sitLeaners.has(el.dataset.id));
+  const wasBoth = b.classList.contains("basbasa");
+  b.classList.toggle("basbasa", both);
+  if (!newId || !sitOn || !b.classList.contains("duo") || !sitClaim("yasla", 1600)) return;
+  if (both) { if (!wasBoth) sitHeart(b); return; }
+  const other = els.find((el) => el.dataset.id !== newId);
+  if (other) sitAct(other, "shy", 1500);
+}
 
 // Aç/kapat: oynatıcının Görüntü menüsünde ve Ayarlar > Görüntü'de. Yalnız bu
 // cihazda geçerli (karşı taraf kendi ekranında ayrı seçer), varsayılan açık.

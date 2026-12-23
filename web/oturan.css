@@ -220,7 +220,7 @@ body.immersive .videoWrap.cHidden .sitBox { bottom: max(10px, env(safe-area-inse
 .sitSay.on { opacity: 1; transform: none; }
 /* Ortada tek kalp (el ele birleşince, baş başa) */
 .sitKalp {
-  position: absolute; bottom: 62%; font-size: calc(var(--sitW) * .42); line-height: 1;
+  position: absolute; bottom: 90%; font-size: calc(var(--sitW) * .42); line-height: 1;
   animation: sitKalp 1.5s cubic-bezier(.2,.7,.3,1) forwards;
 }
 @keyframes sitKalp {
@@ -272,6 +272,15 @@ html.calm .sitAv.konus .sitTalk i:nth-child(2) { transform: scaleY(1); }
   background: var(--accent, #4fcf7f); box-shadow: 0 0 0 2px rgba(0,0,0,.45);
   transform: translateY(-50%); pointer-events: none;
 }
+
+/* Omzuna yaslan: basan karşıdakine doğru eğilir; ikisi birden basılıysa baş başa. */
+.sitBox.duo .sitAv.yasla:not(.self) { rotate: 8deg; translate: 0 0; }
+.sitBox.duo .sitAv.yasla.self { rotate: -8deg; translate: 0 0; }
+.sitBox.duo.basbasa .sitAv:not(.self) { rotate: 5deg; }
+.sitBox.duo.basbasa .sitAv.self { rotate: -5deg; }
+/* Utanma (üretilmiş karakterde): kapalı gözler, yanaklar pembe */
+.sitAv[data-mood="shy"] .eyes { display: none; }
+.sitAv[data-mood="shy"] .eyesC, .sitAv[data-mood="shy"] .blush { display: inline; }
 
 /* Kamera da sol alttaysa avatarların üstünde dursun; sohbet balonları da. */
 .videoWrap:has(.sitBox.on) #camLayer.posL.posB { bottom: calc(var(--ctrlH, 76px) + 16px + clamp(40px, 4.6vw, 60px) * 2.4); }

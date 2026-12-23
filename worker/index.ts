@@ -69,6 +69,7 @@ const SYNC_PER_DAY = 120;            // oda başına günlük yapay zekâ eşitl
 const REACTIONS = ["❤️", "😂", "😮", "😢", "😡", "👍", "🔥", "🍿"];
 // Çak: aynı tepki filmin en çok 3 sn farklı anına, en çok 20 sn arayla; aynı emoji 30 sn'de bir.
 const CAK_T = 3, CAK_MS = 20_000, CAK_WAIT = 30_000;
+const LEAN_MS = 20_000; // omzuna yaslanma en çok bu kadar sürer
 const MAX_FILE = 5 * 1024 ** 3; // 5 GB
 const PART_SIZE = 5 * 1024 * 1024; // 5 MB (R2 alt sınırı); son parça hariç hepsi bu boyutta
 const GRACE_MS = 15_000;     // bağlantısı kopan bu kadar beklenir; dönerse film hiç durmaz
@@ -681,6 +682,8 @@ export class Room extends DurableObject<Env> {
   // Çak: kişi başı son emoji tepkisi (yalnız bellekte; nesne uyuyunca silinmesi sorun değil).
   private reacts = new Map<string, { emoji: string; t: number; at: number }>();
   private cakAt = new Map<string, number>(); // emoji -> son çak (aynı emoji için 30 sn bekleme)
+  // Omzuna yaslan: 20 sn sonra kendiliğinden kapatma zamanlayıcıları (kişi başı).
+  private leanT = new Map<string, ReturnType<typeof setTimeout>>();
   private accounts() { return this.env.ACCOUNTS.get(this.env.ACCOUNTS.idFromName("all")); }
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -947,6 +950,23 @@ export class Room extends DurableObject<Env> {
           return;
         }
         this.reacts.set(me.id, { emoji: m.emoji, t, at: now });
+        break;
+      }
+
+      case "lean": {
+        // Omzuna yaslan: köşedeki kendi karakterine basılı tutma. fromId eklenip
+        // herkese yayılır; bırakılmazsa (uygulama kapandı vb.) 20 sn sonra kapanır.
+        if (typeof m.on !== "boolean") return;
+        const was = this.leanT.get(me.id);
+        if (was) clearTimeout(was);
+        this.leanT.delete(me.id);
+        this.broadcast({ type: "lean", on: m.on, from: me.name, fromId: me.id });
+        if (m.on) {
+          this.leanT.set(me.id, setTimeout(() => {
+            this.leanT.delete(me.id);
+            this.broadcast({ type: "lean", on: false, from: me.name, fromId: me.id });
+          }, LEAN_MS));
+        }
         break;
       }
 

@@ -628,6 +628,9 @@ function onMessage(m) {
     case "cak":
       if (typeof sitCak === "function") sitCak(m);
       break;
+    case "lean":
+      if (typeof sitLean === "function") sitLean(m);
+      break;
     case "intro":
       if (typeof onIntroMessage === "function") onIntroMessage(m);
       break;
