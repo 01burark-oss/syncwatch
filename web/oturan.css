@@ -275,6 +275,8 @@ html.calm .sitAv.konus .sitTalk i:nth-child(2) { transform: scaleY(1); }
 /* Sahne: uzun sessiz sahnede ikisi birbirine sokulur (sahne.js). */
 .sitBox.duo.sokul .sitAv:not(.self) { rotate: 5deg; }
 .sitBox.duo.sokul .sitAv.self { rotate: -5deg; }
+/* Birlikte çizimle sokulurken eğim çizimde; etiketler düz kalsın. */
+.sitBox.duo.sokul.yakin .sitAv { rotate: none; }
 .sitBox.duo.sokul .sitAv { transition-duration: .25s, .45s, 1.2s, .6s; }
 /* Yaslanma şeridi oynarken (oturan.js sitYaslan) baş şeritte eğilir; gövde yalnız biraz yatar. */
 .sitBox.duo .sitAv.yaslaSerit:not(.self) { rotate: 3deg; }

@@ -189,7 +189,9 @@ addEventListener("resize", () => sitHands());
 // ---------- El ele çift çizimi ----------
 // İkisinin elleri kenetli, tek resimde çizildiği boşta şeridi. liste.json:
 //   "ciftler": [{ "sol": "yamur", "sag": "buwwak", "src", "n", "fps", "order", "kisa",
-//                 "oran": kare eni / boyu, "orta": [soldakinin, sağdakinin ayak ortası (enin oranı)] }]
+//                 "oran": kare eni / boyu, "orta": [soldakinin, sağdakinin ayak ortası (enin oranı)],
+//                 "yasla": { "yamur": { "src", "n", "fps", "giris", "order", "cikis" }, ... } }]
+// "yasla": o kişinin ötekinin omzuna yaslandığı, yine kenetli elli birlikte çizim (sitCiftHal).
 // Yerler ters ise (ör. Yamur kendi ekranında sağda) aynı şerit aynalanır.
 // Boştayken kutu önce "yakin" olur (tek çizimler çiftteki yerlerine kayar), yerlerine
 // varınca "cift" (tek çizimler gizlenir, çift görünür). Bir hareket başlayınca ikisi de
@@ -215,10 +217,10 @@ function sitCiftYer(box, a, b, fa, fb, ia, ib) {
   if (!el) { el = document.createElement("div"); el.className = "sitCift"; box.appendChild(el); }
   if (el._c !== c) {
     el._c = c;
-    el.style.backgroundImage = `url("avatarlar/${c.src}")`;
-    el.style.backgroundSize = `${(c.n || 8) * 100}% 100%`;
+    sitCiftGoster(el, c, 0);
     const pic = sitStrip(c.src);
     if (!pic.complete) pic.addEventListener("load", sitCiftBak, { once: true });
+    for (const y of Object.values(c.yasla || {})) sitStrip(y.src);
   }
   el.classList.toggle("ters", ters);
   const H = ia.offsetHeight / (fa.boy || 1), W = H * c.oran;
@@ -231,7 +233,8 @@ function sitCiftYer(box, a, b, fa, fb, ia, ib) {
 }
 function sitCiftUygun(box) {
   if (!sitOn || !box.classList.contains("duo")) return false;
-  if (["apart", "kopuk", "lean", "sokul", "basbasa"].some((k) => box.classList.contains(k))) return false;
+  if (["apart", "kopuk", "lean", "basbasa"].some((k) => box.classList.contains(k))) return false;
+  if (box.classList.contains("sokul") && !sitCiftYaslar(box)) return false;
   const el = box.querySelector(".sitCift"), els = [...box.querySelectorAll(".sitAv")];
   if (!el || !el._c || els.length !== 2 || !sitCift(els[0], els[1])) return false;
   const pic = sitStrip(el._c.src);
@@ -243,29 +246,81 @@ function sitCiftBak() {
   if (!box) return;
   const uygun = sitCiftUygun(box);
   // Sınıflar yalnız değişince yazılır (gözlemci kendini tetiklemesin).
-  if (uygun === box.classList.contains("yakin")) return;
-  clearTimeout(box._ciftT);
-  if (uygun) {
-    box.classList.add("yakin");
-    box._ciftT = setTimeout(() => { if (sitCiftUygun(box)) box.classList.add("cift"); }, SIT_YAKIN_MS);
-  } else {
-    box.classList.remove("yakin", "cift");
-    sitCiftKare(box, []);
+  if (uygun !== box.classList.contains("yakin")) {
+    clearTimeout(box._ciftT);
+    if (uygun) {
+      box.classList.add("yakin");
+      box._ciftT = setTimeout(() => { if (sitCiftUygun(box)) box.classList.add("cift"); }, SIT_YAKIN_MS);
+    } else box.classList.remove("yakin", "cift");
   }
+  sitCiftHal(box);
 }
-// Çift şeridinde verilen kareleri bir kez oynatır, sonra ilk karede durur.
-function sitCiftKare(box, order) {
+// Çift resminde sq şeridinin k. karesini gösterir.
+function sitCiftGoster(el, sq, k) {
+  const n = sq.n || 8;
+  if (el._sq !== sq) {
+    el._sq = sq;
+    el.style.backgroundImage = `url("avatarlar/${sq.src}")`;
+    el.style.backgroundSize = `${n * 100}% 100%`;
+  }
+  el.style.backgroundPosition = `${(k / (n - 1)) * 100}% 0`;
+}
+// Kareleri bir kez oynatır; bitince son() çağrılır.
+function sitCiftKare(box, sq, order, son) {
   const el = box.querySelector(".sitCift");
   clearInterval(box._ciftI);
-  if (!el || !el._c) return;
-  const n = el._c.n || 8;
+  if (!el) return;
   let k = 0;
   const tick = () => {
-    if (k >= order.length) clearInterval(box._ciftI);
-    el.style.backgroundPosition = `${((order[k++] || 0) / (n - 1)) * 100}% 0`;
+    if (k >= order.length) { clearInterval(box._ciftI); son(); return; }
+    box._ciftK = order[k++];
+    sitCiftGoster(el, sq, box._ciftK);
   };
-  if (order.length) box._ciftI = setInterval(tick, 1000 / (el._c.fps || 5));
+  box._ciftI = setInterval(tick, 1000 / (sq.fps || 5));
   tick();
+}
+function sitCiftDur(box) {
+  const el = box.querySelector(".sitCift");
+  clearInterval(box._ciftI);
+  box._ciftY = null;
+  if (el && el._c) sitCiftGoster(el, el._c, 0);
+}
+// Bu ikilinin birlikte yaslanma çizimi hazır mı? Hazırsa omza yaslanma, baş başa ve
+// sahnedeki sokulma tek tek şeritler yerine bununla oynar.
+function sitCiftYaslar(box) {
+  const el = box.querySelector(".sitCift"), els = box.querySelectorAll(".sitAv");
+  if (!el || !el._c || !el._c.yasla || !box.classList.contains("duo") || !sitCift(els[0], els[1])) return null;
+  const hazir = [el._c, ...Object.values(el._c.yasla)].every((x) => { const p = sitStrip(x.src); return p.complete && p.naturalWidth; });
+  return hazir ? el._c.yasla : null;
+}
+// Şimdi yaslanması gereken kişinin şeridi (ikisi birden basılıysa ilk yaslananın; sokulmada rastgele biri).
+function sitCiftIstek(box) {
+  const y = sitCiftYaslar(box);
+  if (!y) return null;
+  for (const id of sitLeaners.keys()) {
+    const el = box.querySelector(`.sitAv[data-id="${CSS.escape(id)}"]`);
+    const sq = el && y[(el.dataset.n || "").toLocaleLowerCase("tr")];
+    if (sq) return sq;
+  }
+  const hepsi = Object.values(y);
+  return box.classList.contains("sokul") ? hepsi[Math.floor(Math.random() * hepsi.length)] : null;
+}
+// Çift görünürken: yaslanma başlayınca "giris" bir kez, sonra "order" döner, bırakınca
+// "cikis" ve boştaki ilk kare. Çift gizlenince (tepki vb.) hepsi durur, dönünce yeniden başlar.
+function sitCiftHal(box) {
+  if (!box.classList.contains("cift")) { if (box._ciftI || box._ciftY) { sitCiftDur(box); box._ciftI = 0; } return; }
+  const sq = sitCiftIstek(box), y = box._ciftY;
+  if (sq && (!y || y.cikis)) {
+    // Çıkarken yeniden yaslanırsa bulunduğu kareden sürer.
+    const s = y ? y.sq : sq, g = s.giris || [], at = y ? g.indexOf(box._ciftK) : -1;
+    box._ciftY = { sq: s, cikis: false };
+    const don = () => sitCiftKare(box, s, s.order, don);
+    sitCiftKare(box, s, g.slice(at + 1).concat(s.order), don);
+  } else if (!sq && y && !y.cikis) {
+    y.cikis = true;
+    const g = y.sq.giris || [], at = g.indexOf(box._ciftK);
+    sitCiftKare(box, y.sq, at >= 0 ? g.slice(0, at).reverse() : y.sq.cikis || [...g].reverse(), () => { sitCiftDur(box); sitCiftHal(box); });
+  }
 }
 
 // Şeridi olmayan hareketin yerine geçen (ör. çak şeridi yoksa mutlu).
@@ -323,7 +378,8 @@ function sitAct(el, mood, ms) {
     const q = el.querySelector(".sitSeq");
     if (q) q.remove();
     if (fr) im.src = "avatarlar/" + fr.normal;
-    if (sitLeaners.has(el.dataset.id)) sitYaslan(el, true, true);
+    const kutu = document.getElementById("sitBox");
+    if (sitLeaners.has(el.dataset.id) && !(kutu && sitCiftYaslar(kutu))) sitYaslan(el, true, true);
   }, ms);
 }
 
@@ -337,7 +393,7 @@ function sitIdleLoop() {
       if (box.classList.contains("cift") && cift) {
         // El ele çizim: bazen yalnız göz kırparlar, bazen birbirlerine bakıp gülümserler.
         const c = cift._c;
-        sitCiftKare(box, (Math.random() < 0.4 && c.kisa) || c.order || [...Array(c.n || 8).keys()]);
+        if (!box._ciftY) sitCiftKare(box, c, (Math.random() < 0.4 && c.kisa) || c.order || [...Array(c.n || 8).keys()], () => sitCiftDur(box));
       } else if (!box.classList.contains("yakin")) for (const el of box.querySelectorAll(".sitAv.img")) {
         // Bağlantısı takılan karşı taraf soluk ve hareketsiz bekler.
         if (box.classList.contains("kopuk") && !el.classList.contains("self")) continue;
@@ -892,7 +948,8 @@ video.addEventListener("loadedmetadata", sitCakDraw);
 // Köşedeki kendi karakterine 500 ms basılı tutunca {type:"lean", on:true},
 // bırakınca on:false. Sunucu fromId ekleyip yayar, 20 sn sonra kendisi kapatır.
 // Basanın karakteri karşıdakine yaslanır (yaslan şeridi, yoksa yasla sınıfıyla eğilir; bırakana kadar);
-// karşıdaki utanma şeridini bir kez oynar. İkisi birden basılıysa baş başa
+// karşıdaki utanma şeridini bir kez oynar. İkisinin birlikte yaslanma çizimi varsa
+// (ciftler "yasla") tek tek şeritler yerine o oynar, eller kenetli kalır. İkisi birden basılıysa baş başa
 // durur ve ortada tek kalp çıkar. Televizyonda yok.
 const SIT_BASILI_MS = 500;
 const sitLeaners = new Map(); // id -> kendiliğinden kapanma zamanlayıcısı
@@ -918,8 +975,9 @@ function sitLeanApply(newId) {
   const b = document.getElementById("sitBox");
   if (!b) return;
   const els = [...b.querySelectorAll(".sitAv")];
+  const birlikte = !!sitCiftYaslar(b); // yaslanma çift çiziminde oynar (sitCiftHal)
   for (const el of els) {
-    const on = sitLeaners.has(el.dataset.id);
+    const on = !birlikte && sitLeaners.has(el.dataset.id);
     el.classList.toggle("yasla", on);
     // Şeridi olan yaslanma şeridini oynatır (CSS eğimi azalır); tepki oynarken
     // beklemez, tepki bitince sitAct kendisi döndürür.
@@ -927,12 +985,14 @@ function sitLeanApply(newId) {
     else if (el._yas && !el._yas.sokul) sitYaslan(el, false);
   }
   const both = els.length > 1 && els.every((el) => sitLeaners.has(el.dataset.id));
-  const wasBoth = b.classList.contains("basbasa");
-  b.classList.toggle("basbasa", both);
+  const wasBoth = b._ikisi;
+  b._ikisi = both;
+  b.classList.toggle("basbasa", both && !birlikte);
+  sitCiftBak();
   if (!newId || !sitOn || !b.classList.contains("duo") || !sitClaim("yasla", 1600)) return;
   if (both) { if (!wasBoth) sitHeart(b); return; }
   const other = els.find((el) => el.dataset.id !== newId);
-  if (other) sitAct(other, "shy", 1500);
+  if (other && !birlikte) sitAct(other, "shy", 1500);
 }
 
 // ---------- Yaslanma şeridi ----------
@@ -1027,8 +1087,8 @@ function sitSahne(kind, ms) {
     ms = ms || 6000;
     if (!sitClaim("sahne", ms)) return false;
     b.classList.add("sokul");
-    // Şeridi olan karakter sokulurken yaslanma şeridini oynatır.
-    for (const el of b.querySelectorAll(".sitAv")) if (!el._yas && sitYaslan(el, true)) el._yas.sokul = true;
+    // Birlikte çizim varsa o oynar (sitCiftHal); yoksa şeridi olan karakter yaslanma şeridini oynatır.
+    if (!sitCiftYaslar(b)) for (const el of b.querySelectorAll(".sitAv")) if (!el._yas && sitYaslan(el, true)) el._yas.sokul = true;
     clearTimeout(b._sokT);
     b._sokT = setTimeout(() => sitSokulBitir(b), ms);
     return true;
