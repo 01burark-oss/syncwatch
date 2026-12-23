@@ -52,7 +52,7 @@ function listRow(x) {
     b.type = "button";
     b.className = "iconBtn";
     b.title = label;
-    b.setAttribute("aria-label", label);
+    b.setAttribute("aria-label", `${label}: ${x.title}`); // ekran okuyucu hangi satır olduğunu da söylesin
     b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
     b.addEventListener("click", fn);
     return b;
