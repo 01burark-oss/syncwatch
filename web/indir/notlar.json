@@ -1,4 +1,5 @@
-{"items":[{"t":"Avatarlar: boşta gerçekten el ele, elleri kenetli çift çizimi","d":"2026-12-23","android":null,"windows":null,"pr":133},
+{"items":[{"t":"Yan tutulan telefonda klavye açılınca sohbet yazı kutusu tam görünsün","d":"2026-12-23","android":null,"windows":null,"pr":134},
+{"t":"Avatarlar: boşta gerçekten el ele, elleri kenetli çift çizimi","d":"2026-12-23","android":null,"windows":null,"pr":133},
 {"t":"Geri: kenardan kaydırma en yüksek öncelikle doğrudan uygulamaya gelir","d":"2026-12-23","android":79,"windows":null,"pr":132,"app":["android"]},
 {"t":"Ana sayfa her açılışta Tümü ile başlar, seçili tür düğmesi görünür yere kayar","d":"2026-12-23","android":79,"windows":null,"pr":131},
 {"t":"Sekme geçişinde siyah an ve Geri tuşunun uygulamayı kapatması düzeltildi","d":"2026-12-23","android":77,"windows":null,"pr":130,"app":["android"]},
