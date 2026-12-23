@@ -11,7 +11,11 @@ const TAB_ORDER = ["home", "search", "watch", "friends", "profile", "settings"];
 let homeLoaded = 0;
 let pgTab = "liked";
 const KINDS = ["all", "movie", "tv", "doc", "anim", "anime"];
-let homeKind = KINDS.includes(localStorage.getItem("sw-homekind")) ? localStorage.getItem("sw-homekind") : "all";
+// Uygulama her açılışta "Tümü" ile başlar; seçilen tür yalnızca o oturum boyunca
+// (sayfa yenilenince) hatırlanır. Eskiden kalıcıydı: bir kez Anime seçen, uygulamayı
+// her açtığında yalnız anime görüyordu ve seçili düğme ekranın sağında kaldığı için fark etmiyordu.
+try { localStorage.removeItem("sw-homekind"); } catch {}
+let homeKind = KINDS.includes(sessionStorage.getItem("sw-homekind")) ? sessionStorage.getItem("sw-homekind") : "all";
 let homeGenre = null;        // ana sayfada açık kategori: { disc, title }
 let genreList = null;        // { movie: [{id,name}], tv: [...] }
 let homeSeq = 0;
@@ -174,7 +178,7 @@ function closeHomeGenre() {
 function setHomeKind(kind) {
   if (!KINDS.includes(kind)) return;
   homeKind = kind;
-  localStorage.setItem("sw-homekind", kind);
+  try { sessionStorage.setItem("sw-homekind", kind); } catch {}
   homeGenre = null;
   $("pgHome").classList.remove("inGenre");
   loadHome(true);
@@ -188,6 +192,14 @@ async function drawKindBar() {
     const on = b.dataset.kind === homeKind;
     b.classList.toggle("on", on);
     b.setAttribute("aria-selected", on ? "true" : "false");
+  }
+  // Seçili tür düğmesi dar ekranda sağda kalıp görünmeyebilir: yatayda görünür yere kaydır.
+  const bar = $("homeKinds"), sel = bar.querySelector(".kindBtn.on");
+  if (sel && bar.scrollWidth > bar.clientWidth) {
+    const br = bar.getBoundingClientRect(), sr = sel.getBoundingClientRect();
+    if (sr.left < br.left || sr.right > br.right) {
+      bar.scrollTo({ left: Math.max(0, bar.scrollLeft + sr.left - br.left - (br.width - sr.width) / 2), behavior: "smooth" });
+    }
   }
   const box = $("homeGenres");
   if (homeKind !== "movie" && homeKind !== "tv") { box.hidden = true; box.textContent = ""; return; }
