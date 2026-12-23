@@ -62,6 +62,16 @@ class MainActivity : TauriActivity() {
     onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
       override fun handleOnBackPressed() { if (isTv) tvBack() else phoneBack() }
     })
+    // Android 13+: kenardan kaydırma doğrudan pencerenin geri dağıtıcısına gider. Tauri'nin
+    // eklentisi (AppPlugin) bizden sonra eklenip WebView geçmişine göre davranıyor ve Geri
+    // sayfaya hiç ulaşmadan uygulama kapanıyordu (derleme 77). En yüksek öncelikle doğrudan
+    // pencereye kaydolunca her Geri önce buraya gelir.
+    if (Build.VERSION.SDK_INT >= 33) {
+      onBackInvokedDispatcher.registerOnBackInvokedCallback(
+        android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY,
+        android.window.OnBackInvokedCallback { if (isTv) tvBack() else phoneBack() },
+      )
+    }
     if (pipSupported) {
       ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(PIP_TOGGLE), ContextCompat.RECEIVER_NOT_EXPORTED)
     }
@@ -276,8 +286,8 @@ class MainActivity : TauriActivity() {
    * (kapanmaz; süren indirme ve torrent devam eder).
    */
   override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-    if (isTv && event.keyCode == KeyEvent.KEYCODE_BACK) {
-      if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) tvBack()
+    if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+      if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) { if (isTv) tvBack() else phoneBack() }
       return true
     }
     // Yön / Tamam / medya tuşları: odak WebView'da değilse (Tauri'nin kabı, tam ekran görünümü)

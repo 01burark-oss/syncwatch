@@ -141,7 +141,8 @@
     exitT = setTimeout(() => { exitArmed = false; rearm(); }, WINDOW);
   });
   // Dokunuşla başka bir şey yapılırsa çıkış beklemesi biter (bekçi yerine konur).
-  document.addEventListener("pointerdown", () => {
+  // pointerdown değil click: kenardan kaydırma da sayfaya bir an dokunuş olarak düşüyor.
+  document.addEventListener("click", () => {
     if (!exitArmed) return;
     exitArmed = false; clearTimeout(exitT); hideHint(); rearm();
   }, true);
@@ -158,5 +159,5 @@
     showHint("Çıkmak için tekrar geri");
     return true;
   };
-  document.addEventListener("pointerdown", () => { if (nativeExitAt) { nativeExitAt = 0; hideHint(); } }, true);
+  document.addEventListener("click", () => { if (nativeExitAt) { nativeExitAt = 0; hideHint(); } }, true);
 })();
