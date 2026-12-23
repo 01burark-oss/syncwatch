@@ -1,4 +1,5 @@
-{"items":[{"t":"Ana sayfa her açılışta Tümü ile başlar, seçili tür düğmesi görünür yere kayar","d":"2026-12-23","android":null,"windows":null,"pr":131},
+{"items":[{"t":"Geri: kenardan kaydırma en yüksek öncelikle doğrudan uygulamaya gelir","d":"2026-12-23","android":null,"windows":null,"pr":132,"app":["android"]},
+{"t":"Ana sayfa her açılışta Tümü ile başlar, seçili tür düğmesi görünür yere kayar","d":"2026-12-23","android":null,"windows":null,"pr":131},
 {"t":"Sekme geçişinde siyah an ve Geri tuşunun uygulamayı kapatması düzeltildi","d":"2026-12-23","android":77,"windows":null,"pr":130,"app":["android"]},
 {"t":"Avatarlar: el ele, konuşma dalgası, çak, yaslanma, yürüyerek gelme, sahne tepkisi; bağlantı sayıları","d":"2026-12-23","android":75,"windows":40,"pr":128},
 {"t":"Baştan sona iyileştirme: 12 ajanla düzeltmeler ve cila","d":"2026-12-23","android":75,"windows":40,"pr":129,"app":["android","windows"]},
