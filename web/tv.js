@@ -205,13 +205,20 @@
   let fastScroll = false;
   const scrollHow = () => (fastScroll || root.classList.contains("calm") ? "auto" : "smooth");
   const PLAN_MS = 550;
+  // Plan yalnızca kaydırma hâlâ yoldaysa geçerli: şu anki konum başlangıçla hedef arasında
+  // olmalı. Başka bir şey (sayfanın kendi scrollTo'su, yeniden çizim) kaydırdıysa eski hedef
+  // yok sayılır; yoksa odak ekranın dışında kalıyordu.
+  const posOf = (sc, axis) => (sc === window ? (axis === "x" ? scrollX : scrollY) : (axis === "x" ? sc.scrollLeft : sc.scrollTop));
   function planOf(sc, axis) {
     const p = planned.get(sc);
-    return p && p[axis] != null && performance.now() - p.t < PLAN_MS ? p[axis] : null;
+    const q = p && p[axis];
+    if (!q || performance.now() - p.t >= PLAN_MS) return null;
+    const now = posOf(sc, axis);
+    return now >= Math.min(q.from, q.to) - 2 && now <= Math.max(q.from, q.to) + 2 ? q.to : null;
   }
   function setPlan(sc, axis, v) {
     const p = planned.get(sc) || {};
-    p[axis] = v; p.t = performance.now();
+    p[axis] = { to: v, from: posOf(sc, axis) }; p.t = performance.now();
     planned.set(sc, p);
   }
   function scrollerOf(el, axis) {

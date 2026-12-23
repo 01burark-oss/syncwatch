@@ -165,7 +165,7 @@ APK, depodaki `mobile/syncwatch.keystore` ile imzalanır (ayar `mobile/src-tauri
 - Her ekran hem telefonda hem masaüstünde denenmelidir; kullanım çoğunlukla telefondadır.
 - Arayüz metni Türkçe, kısa ve gündelik dilde olur.
 - `web/polish.css` ve `web/polish.js` dosyaları varsa, tek bir özelliğe ait olmayan genel görsel düzeltmeler oraya yazılır. `polish.css` içinde ortak ölçüler vardır (`--sp-1..6` boşluk, `--r-sm/md/lg` köşe, `--fs-xs..lg` yazı boyu, `--shadow-pop`); yeni kurallarda elle sayı yerine bunları kullan. Animasyonlar `motion.css`/`motion.js`'e (en son yüklenen) yazılır; süre ve eğri için oradaki `--ease-out`, `--dur-1/2/3` değişkenlerini kullan.
-- Ekran türleri: telefon (dik/yatay), tablet (dik/yatay), bilgisayar ve TV. Yeni bir sayfayı en az 390×844, 844×390, 820×1180, 1180×820, 1440×900 ve TV (960×540, `?tv=1`) boyutlarında dene.
+- Ekran türleri: telefon (dik/yatay), tablet (dik/yatay), bilgisayar ve TV. Yeni bir sayfayı en az 390×844, 844×390, 820×1180, 1180×820, 1440×900 ve TV (960×540, `?tv=1`) boyutlarında dene. TV'de kumandayla ulaşılabilirliği `node scripts/tv-tarama.mjs <yerel adres> [video.webm]` tarar (Playwright ayrıca kurulu olmalı; 960×540 ve 1920×1080'de her ekranda ulaşılamayan ya da ekran dışına kaçan odak).
 - Televizyonda gezinme sol kenardaki raydır (`tv.css`, alt çubuk TV'de ray olur); yeni bir sayfa eklersen kumandayla ulaşılabildiğini dene.
 
 ## Ürün kararları (değiştirme)
