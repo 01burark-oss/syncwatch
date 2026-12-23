@@ -683,6 +683,7 @@ export class Room extends DurableObject<Env> {
     // Oda uykuya geçip uyanınca durumu kalıcı depodan geri yükle.
     ctx.blockConcurrencyWhile(async () => {
       this.play = (await ctx.storage.get<PlayState>("play")) ?? this.play;
+      this.hold = (await ctx.storage.get<Room["hold"]>("hold")) ?? null;
       this.shared = (await ctx.storage.get<Shared>("shared")) ?? null;
       this.sub = (await ctx.storage.get<SubState>("sub")) ?? null;
       this.link = (await ctx.storage.get<LinkState>("link")) ?? null;
@@ -843,7 +844,7 @@ export class Room extends DurableObject<Env> {
         // sürer. (Bekleme silinirse film durmuş kalıyor, kendiliğinden devam etmiyordu.)
         if (m.type !== "seek") this.hold = null;
         this.clearAsk();
-        await this.ctx.storage.put("play", this.play);
+        await this.savePlay();
         this.broadcast({ ...this.stateMsg(me.name), byId: me.id, text: m.type });
         break;
       }
@@ -868,13 +869,13 @@ export class Room extends DurableObject<Env> {
           this.hold = { id: me.id, name: me.name };
           if (m.buf) { this.hold.buf = true; if (etaOk) this.hold.eta = Math.round(eta); }
           this.play = { playing: false, position: pos, serverTime: now, touched: true };
-          await this.ctx.storage.put("play", this.play);
+          await this.savePlay();
           this.broadcast({ ...this.stateMsg(me.name), byId: me.id, text: "stall" });
         } else {
           if (!this.hold || this.hold.id !== me.id) return;
           this.hold = null;
           this.play = { playing: true, position: this.play.position, serverTime: now + RESUME_LEAD_MS, touched: true };
-          await this.ctx.storage.put("play", this.play);
+          await this.savePlay();
           this.broadcast({ ...this.stateMsg(me.name), byId: me.id, text: "unstall" });
         }
         break;
@@ -904,7 +905,7 @@ export class Room extends DurableObject<Env> {
         this.hold = null;
         this.clearAsk();
         this.play = { playing: true, position: pos, serverTime: now + 3000, touched: true };
-        await this.ctx.storage.put("play", this.play);
+        await this.savePlay();
         this.broadcast({ ...this.stateMsg(me.name), text: "countdown" });
         break;
       }
@@ -1222,6 +1223,7 @@ export class Room extends DurableObject<Env> {
     if (this.hold && this.hold.id === me.id) {
       // Film zaten durmuş bekliyor; kalanlar gidenin toparlanmasını beklemesin.
       this.hold = null;
+      await this.savePlay();
       this.broadcast({ ...this.stateMsg(me.name), byId: me.id, text: "left" }, rest);
     }
     if (this.ask) {
@@ -1242,7 +1244,7 @@ export class Room extends DurableObject<Env> {
       }
       this.play.playing = false;
       this.play.serverTime = now;
-      await this.ctx.storage.put("play", this.play);
+      await this.savePlay();
       this.broadcast({ ...this.stateMsg(me.name), byId: me.id, text: rewound ? "gone" : "left" }, rest);
     }
     this.broadcast({ type: "system", text: `${me.name} odadan ayrıldı`, time: now }, rest);
@@ -1255,6 +1257,14 @@ export class Room extends DurableObject<Env> {
   private currentPos(now: number): number {
     const p = this.play;
     return p.playing ? p.position + Math.max(0, now - p.serverTime) / 1000 : p.position;
+  }
+
+  // Bekleme (hold) oynatma durumuyla birlikte saklanır: oda uykuya geçip uyanınca
+  // kaybolursa takılan taraf "devam" diyemiyor, film durmuş kalıyordu.
+  private async savePlay() {
+    await this.ctx.storage.put("play", this.play);
+    if (this.hold) await this.ctx.storage.put("hold", this.hold);
+    else await this.ctx.storage.delete("hold");
   }
 
   private async saveGhosts() {
@@ -1295,7 +1305,7 @@ export class Room extends DurableObject<Env> {
     this.ask = null;
     this.hold = null;
     this.play = { playing: true, position: this.play.position, serverTime: Date.now() + 3000, touched: true };
-    await this.ctx.storage.put("play", this.play);
+    await this.savePlay();
     this.broadcast({ type: "ready", ask: null }, sockets);
     this.broadcast({ ...this.stateMsg(ask.name), text: "countdown" }, sockets);
     return true;
