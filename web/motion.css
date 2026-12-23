@@ -112,14 +112,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 .linkDlgCard:focus-visible, #readyBtn:focus-visible { animation: none; }
 
-/* ---------- Bildirim ---------- */
-.toast { animation: mxToast 2.4s var(--ease-out) forwards; }
-@keyframes mxToast {
-  0% { opacity: 0; transform: translate(-50%, -10px) scale(.96); }
-  9% { opacity: 1; transform: translate(-50%, 0) scale(1); }
-  86% { opacity: 1; transform: translate(-50%, 0) scale(1); }
-  100% { opacity: 0; transform: translate(-50%, -6px) scale(.98); }
-}
 
 /* ---------- Sohbet ---------- */
 .mxMsg { animation: mxMsgIn .26s var(--ease-out) backwards; transform-origin: bottom left; }
@@ -166,7 +158,6 @@ html.tv .cBottom, html.tv .cCenter { transition: opacity .2s ease; transform: no
   .navDot, .chatEmpty, .homeRows > .homeRow > .roomRecsHead, .homeRows > .homeTip, .skelBox,
   #readyOverlay, #readyBtn, #readyBtn::after, .countdown, .driftBar, .ctrls .iPlay, .ctrls .iPause,
   .navBtn > svg, .navPlay, :focus-visible { animation: none !important; }
-  .toast { animation: fade 2.4s ease forwards; }
   .mxNavInd, .cBottom, .cCenter, .switch::after, .poster img.mxImg { transition: none !important; }
   .videoWrap.cHidden .cBottom, .videoWrap.cHidden .cCenter { transform: none; }
   .mxRipple { display: none; }
@@ -197,7 +188,6 @@ html.calm .ctrls .iPause,
 html.calm .navBtn > svg,
 html.calm .navPlay,
 html.calm :focus-visible { animation: none !important; }
-html.calm .toast { animation: fade 2.4s ease forwards; }
 html.calm .mxNavInd,
 html.calm .cBottom,
 html.calm .cCenter,
@@ -227,8 +217,6 @@ html.calm .join.slide #pgHome, html.calm .join.slide .page, html.calm .join.slid
 @keyframes mxShake { 0%, 100% { transform: none; } 20% { transform: translateX(-6px); } 45% { transform: translateX(5px); } 70% { transform: translateX(-3px); } }
 .passEye:active { transform: translateY(-50%) scale(.9); }
 
-/* ---------- Bildirim (motion.js odanın dışındaki kopyası) ---------- */
-.toast.gToast { animation: mxToast 2.4s var(--ease-out) forwards; }
 
 /* ---------- Alttan/ortadan açılan sorular (kurtarma kodu, film bitti, indirilenler) ---------- */
 .endAskCard { transition: opacity var(--dur-2) ease, transform var(--dur-3) var(--ease-out); }
@@ -248,12 +236,53 @@ html.tv .join.tabs:not(.slide) > .page, html.tv .authForm:not([hidden]) { animat
 html.calm .authForm, html.calm .joinCard .hint, html.calm .join.tabs > .page,
 html.calm #authForgotHead, html.calm #authRecField, html.calm #authCodeField, html.calm #authForgotHelp,
 html.calm .joinErr, html.calm .updCard { animation: none !important; }
-html.calm .toast.gToast { animation: fade 2.4s ease forwards; }
 html.calm .endAskCard, html.calm .endAskBackdrop { transition-duration: .01s; }
 html.calm .authTabs::before, html.calm #pgTabs::before { transition: none; }
 @media (prefers-reduced-motion: reduce) {
   .authForm, .joinCard .hint, .join.tabs > .page, #authForgotHead, #authRecField, #authCodeField,
   #authForgotHelp, .joinErr, .updCard { animation: none !important; }
-  .toast.gToast { animation: fade 2.4s ease forwards; }
   .endAskCard, .endAskBackdrop, .authTabs::before, #pgTabs::before { transition: none !important; }
+}
+
+/* ---------- Bildirim balonları (motion.js toast yığını) ----------
+   Geçiş transitions.dev "Toast open / close" (22) ve "Banner stacking" (32) tariflerinden
+   uyarlandı: girişte yavaş (350 ms), çıkışta hızlı (250 ms); yeni balon üstte, öncekiler kayar. */
+:root {
+  --ease-smooth: cubic-bezier(.22, 1, .36, 1); /* transitions.dev ortak eğrisi */
+  --toast-open: 350ms;
+  --toast-close: 250ms;
+}
+.toast.mxT {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  animation: mxTIn var(--toast-open) var(--ease-smooth) backwards;
+  transform: translate(-50%, var(--mxTy, 0px));
+  transition: transform var(--toast-open) var(--ease-smooth), opacity var(--toast-close) var(--ease-smooth);
+}
+.toast.mxT.mxTOld { opacity: .82; }
+.toast.mxT.mxTOut {
+  opacity: 0; transform: translate(-50%, calc(var(--mxTy, 0px) - 6px)) scale(.97);
+  transition: transform var(--toast-close) var(--ease-smooth), opacity var(--toast-close) var(--ease-smooth);
+}
+@keyframes mxTIn { from { opacity: 0; transform: translate(-50%, -12px) scale(.97); filter: blur(2px); } }
+/* Aynı yazı yeniden gelince küçük bir nabız */
+.toast.mxT.mxTAgain { animation: mxTAgain .3s var(--ease-smooth); }
+@keyframes mxTAgain { 40% { transform: translate(-50%, var(--mxTy, 0px)) scale(1.04); } }
+.mxTTxt { min-width: 0; }
+.mxTIco { flex: none; width: 17px; height: 17px; margin-left: -3px; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.mxT-ok .mxTIco { stroke: var(--accent); }
+.mxT-err .mxTIco { stroke: #ff6b6b; }
+/* Onay işareti çizilir (transitions.dev "Success check" / "Checkbox check" yol çizimi) */
+.mxT-ok .mxTIco path { stroke-dasharray: 14; stroke-dashoffset: 14; animation: mxDraw .42s var(--ease-smooth) .12s forwards; }
+.mxT-ok .mxTIco circle { animation: mxPop .36s var(--ease-spring) backwards; transform-origin: center; }
+@keyframes mxDraw { to { stroke-dashoffset: 0; } }
+.mxT-err .mxTIco { animation: mxPop .3s var(--ease-spring) backwards; }
+/* Ekran okuyucu için görünmez canlı bölge */
+.mxSr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+html.tv .mxTIco { width: 24px; height: 24px; }
+html.tv .toast.mxT { animation-name: mxFade; }
+html.calm .toast.mxT, html.calm .toast.mxT .mxTIco, html.calm .toast.mxT .mxTIco * { animation: mxFade .15s ease backwards !important; transition: opacity .15s ease; }
+html.calm .mxT-ok .mxTIco path { stroke-dashoffset: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .toast.mxT, .toast.mxT .mxTIco, .toast.mxT .mxTIco * { animation: mxFade .15s ease backwards !important; transition: opacity .15s ease; }
+  .mxT-ok .mxTIco path { stroke-dashoffset: 0; }
 }

@@ -155,30 +155,104 @@
     place();
   }
 
-  // ---------- Bildirim (toast) her ekranda görünsün ----------
-  // app.js'teki toast() odanın içindeki #toast'u kullanır. Oda kapalıyken (ana sayfa,
-  // Ayarlar, Profil, kurtarma kodu penceresi) "Kod kopyalandı" gibi yazılar hiç
-  // görünmüyordu. Oda açık değilse aynı görünümde, sayfanın üstünde sabit bir kopya çıkar.
+  // ---------- Bildirim (toast): sıra, tür, süre ----------
+  // app.js'teki toast() tek bir #toast'u kullanıyordu: arka arkaya gelen iki yazıdan ilki
+  // hiç okunamadan siliniyor, uzun yazılar da 2,4 sn'de kayboluyordu. Burada yerine geçer:
+  // - Yeni yazı üstte çıkar, öncekiler aşağı kayar (en fazla 3); aynı yazı tekrar gelirse
+  //   yenisi eklenmez, süresi uzar.
+  // - Süre yazının uzunluğuna göre (2,4–8 sn); hata yazıları biraz daha uzun kalır.
+  // - Tür yazıdan anlaşılır (diğer dosyalar değişmeden): başarı yeşil onay işareti, hata kırmızı ünlem.
+  //   İsteyen toast(yazı, { type: "ok" | "err" | "info", ms }) ile açıkça verebilir.
+  // - Oda kapalıyken (ana sayfa, Ayarlar, pencereler) sayfanın üstünde sabit durur (.gToast).
+  // Ekran okuyucu için tek bir canlı bölge kullanılır; görünen balonlar aria-hidden.
+  // Geçiş: transitions.dev "Toast" ve "Banner stacking" tariflerinden uyarlandı (motion.css).
   if (typeof window.toast === "function") {
-    const roomToast = window.toast;
-    let gEl = null, gTimer = 0;
-    window.toast = function (text) {
-      const app = document.getElementById("app");
-      if (app && !app.hidden) return roomToast(text);
-      if (!gEl) {
-        gEl = document.createElement("div");
-        gEl.className = "toast gToast";
-        gEl.setAttribute("role", "status");
-        gEl.setAttribute("aria-live", "polite");
-        gEl.hidden = true;
-        document.body.appendChild(gEl);
+    const ERR = /(?:amadı|emedi|amıyor|emiyor|mıyor|miyor|muyor|müyor|madı\b|medi\b|verilmedi|bulunamadı|desteklemiyor|kesildi|koptu|bağlantı yok|çok büyük|gelmiyor|olmadı|hata)/i;
+    const OK = /(?:kopyalandı|eklendi|kaydedildi|silindi|bitti|yüklendi|yeniden bağlandı|eşitlendi|giriş yapıldı|gösterildi|çağrıldı|atlandı|açıldı\s*·|altyazı açıldı)/i;
+    const typeOf = (t) => (ERR.test(t) ? "err" : OK.test(t) ? "ok" : "info");
+    const ICON = {
+      ok: '<svg class="mxTIco" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9"/><path d="M6 10.4l2.6 2.6L14 7.6"/></svg>',
+      err: '<svg class="mxTIco" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9"/><path d="M10 5.6v5.4"/><path d="M10 14.2v.2"/></svg>',
+    };
+    const MAX = 3, GAP = 6;
+    let stack = []; // en yeni başta: { el, text, timer, box }
+    let sr = null, srErr = null;
+    const live = (text, err) => {
+      if (!sr) {
+        const mk = (assertive) => {
+          const x = document.createElement("div");
+          x.className = "mxSr";
+          x.setAttribute("aria-live", assertive ? "assertive" : "polite");
+          x.setAttribute("role", assertive ? "alert" : "status");
+          document.body.appendChild(x);
+          return x;
+        };
+        sr = mk(false); srErr = mk(true);
       }
-      gEl.hidden = true;
-      void gEl.offsetWidth; // animasyonu baştan başlat
-      gEl.textContent = text;
-      gEl.hidden = false;
-      clearTimeout(gTimer);
-      gTimer = setTimeout(() => { gEl.hidden = true; }, 2400);
+      const r = err ? srErr : sr;
+      r.textContent = "";
+      setTimeout(() => { r.textContent = text; }, 30);
+    };
+    const layout = () => {
+      let y = 0;
+      stack.forEach((t, i) => {
+        t.el.style.setProperty("--mxTy", y + "px");
+        t.el.classList.toggle("mxTOld", i > 0);
+        y += t.el.offsetHeight + GAP;
+      });
+    };
+    const drop = (t, now) => {
+      clearTimeout(t.timer);
+      stack = stack.filter((x) => x !== t);
+      if (now || calm()) t.el.remove();
+      else {
+        t.el.classList.add("mxTOut");
+        setTimeout(() => t.el.remove(), 260);
+      }
+      layout();
+    };
+    const arm = (t, ms) => {
+      clearTimeout(t.timer);
+      const go = () => { t.timer = setTimeout(() => drop(t), ms); };
+      // Sekme arka plandayken süre işlemesin; dönünce okunabilsin.
+      if (document.hidden) {
+        const v = () => { if (!document.hidden) { document.removeEventListener("visibilitychange", v); go(); } };
+        document.addEventListener("visibilitychange", v);
+      } else go();
+    };
+    window.toast = function (text, opts) {
+      text = String(text == null ? "" : text);
+      if (!text) return;
+      const o = opts && typeof opts === "object" ? opts : {};
+      const type = o.type || typeOf(text);
+      const ms = o.ms || Math.min(8000, 2400 + Math.max(0, text.length - 28) * 45 + (type === "err" ? 1000 : 0));
+      const app = document.getElementById("app");
+      const anchor = document.getElementById("toast");
+      const inRoom = !!(app && !app.hidden && anchor && anchor.parentNode);
+      const box = inRoom ? anchor.parentNode : document.body;
+      // Oda açıldı/kapandı: eski yerdeki balonlar hemen gider.
+      for (const t of stack.slice()) if (t.box !== box) drop(t, true);
+      live(text, type === "err");
+      const same = stack.find((t) => t.text === text);
+      if (same) {
+        arm(same, ms);
+        if (!calm()) restart(same.el, "mxTAgain");
+        return;
+      }
+      const el = document.createElement("div");
+      el.className = "toast mxT mxT-" + type + (inRoom ? "" : " gToast");
+      el.setAttribute("aria-hidden", "true");
+      el.innerHTML = ICON[type] || "";
+      const span = document.createElement("span");
+      span.className = "mxTTxt";
+      span.textContent = text;
+      el.appendChild(span);
+      if (inRoom) anchor.after(el); else box.appendChild(el);
+      const t = { el, text, box, timer: 0 };
+      stack.unshift(t);
+      while (stack.length > MAX) drop(stack[stack.length - 1]);
+      layout();
+      arm(t, ms);
     };
   }
 
