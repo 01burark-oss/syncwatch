@@ -471,6 +471,13 @@
     if ((k === "GoBack" || k === "BrowserBack") && typeof window.swTvBack === "function") {
       window.swTvBack(); e.preventDefault(); return;
     }
+    // Esc gönderen kumandalar ve klavye: uygulamanın Geri tuşuyla aynı sıra (kategori sayfası,
+    // tam ekran, oda...). Yalnızca pencere kapatan eski Esc'in kaldığı yerler de böyle tutarlı.
+    // swTvBack pencereleri kapatmak için kendisi sahte bir Esc gönderir; o buraya takılmaz.
+    if (k === "Escape" && e.isTrusted && typeof window.swTvBack === "function") {
+      if (window.swTvBack()) { e.preventDefault(); e.stopImmediatePropagation(); }
+      return;
+    }
 
     const dir = DIRS[k];
     // Video açıkken ve odak hiçbir düğmede değilken: sağ/sol sarar (player.js),
