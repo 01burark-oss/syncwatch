@@ -16,7 +16,7 @@ body.immersive .videoWrap.cHidden .sitBox { bottom: max(10px, env(safe-area-inse
 .sitAv { position: relative; width: var(--sitW); flex: none; transform-origin: 50% 100%; }
 /* El ele: ikisi de uzanan kolu resmin sağında çizilir; sağdaki aynalanır ve
    biraz yaklaşır, eller ortada buluşur. Hareketler küçük tutulur ki eller ayrılmasın. */
-.sitAv.self svg, .sitAv.self .sitImg { transform: scaleX(-1); }
+.sitAv.self .sitImg { transform: scaleX(-1); }
 .sitBox.duo .sitAv + .sitAv { margin-left: calc(var(--sitW) * -.16); }
 /* Hazır çizimler (avatarlar/): boy ölçülü, genişlik resme göre; eller kenarda buluşur. */
 .sitAv.img { width: auto; }
@@ -46,13 +46,10 @@ body.immersive .videoWrap.cHidden .sitBox { bottom: max(10px, env(safe-area-inse
 .sitBox.duo.apart .sitAv + .sitAv { margin-left: calc(var(--sitW) * .12); }
 .sitAv.img .sitBucket { left: 14%; top: 40%; animation: none; }
 .sitAv.img.self .sitBucket { left: auto; right: 14%; }
-.sitAv svg, .sitAv .sitImg {
+.sitAv .sitImg {
   display: block; width: 100%; height: auto; overflow: visible;
   image-rendering: pixelated; filter: drop-shadow(0 3px 5px rgba(0,0,0,.55));
 }
-.sitAv svg, .sitAv svg * { stroke: none !important; }
-.sitAv .eyesC, .sitAv .m, .sitAv .brow, .sitAv .tear, .sitAv .blush { display: none; }
-.sitAv .mSmile { display: inline; }
 .sitTag {
   position: absolute; left: 50%; top: 100%; transform: translateX(-50%); margin-top: 2px;
   font-size: 9px; font-weight: 700; line-height: 1; color: #fff; white-space: nowrap;
@@ -61,25 +58,12 @@ body.immersive .videoWrap.cHidden .sitBox { bottom: max(10px, env(safe-area-inse
 }
 .videoWrap:not(.cHidden) .sitTag { opacity: 1; }
 
-/* Yüz ifadeleri */
-.sitAv[data-mood="laugh"] .eyes, .sitAv[data-mood="love"] .eyes, .sitAv[data-mood="hype"] .eyes { display: none; }
-.sitAv[data-mood="laugh"] .eyesC, .sitAv[data-mood="love"] .eyesC, .sitAv[data-mood="hype"] .eyesC { display: inline; }
-.sitAv[data-mood="laugh"] .mSmile, .sitAv[data-mood="hype"] .mSmile, .sitAv[data-mood="catch"] .mSmile { display: none; }
-.sitAv[data-mood="laugh"] .mBig, .sitAv[data-mood="hype"] .mBig, .sitAv[data-mood="catch"] .mBig { display: inline; }
-.sitAv[data-mood="love"] .blush, .sitAv[data-mood="comfort"] .blush { display: inline; }
-.sitAv[data-mood="shock"] .mSmile, .sitAv[data-mood="startle"] .mSmile { display: none; }
-.sitAv[data-mood="shock"] .mO, .sitAv[data-mood="startle"] .mO { display: inline; }
-.sitAv[data-mood="sad"] .mSmile, .sitAv[data-mood="angry"] .mSmile { display: none; }
-.sitAv[data-mood="sad"] .mSad, .sitAv[data-mood="angry"] .mSad, .sitAv[data-mood="sad"] .tear, .sitAv[data-mood="angry"] .brow { display: inline; }
-
 /* Hareketler */
 .sitAv[data-mood="laugh"] { animation: sitLaugh .18s ease-in-out 10; }
 .sitAv[data-mood="shock"] { animation: sitJump .9s cubic-bezier(.2,.8,.3,1); }
 .sitAv[data-mood="sad"] { animation: sitDroop 2s ease forwards; }
-.sitAv[data-mood="sad"] > svg { filter: drop-shadow(0 3px 5px rgba(0,0,0,.55)) saturate(.4) brightness(.85); }
 .sitAv[data-mood="angry"] { animation: sitStomp .38s cubic-bezier(.3,.7,.4,1) 5; }
 @keyframes sitStomp { 0%,100% { transform: translateY(0) scale(1.08, .9); } 45% { transform: translateY(-20px) scale(.95, 1.06); } 80% { transform: translateY(0) scale(1.1, .88) translateX(-2px); } }
-.sitAv[data-mood="angry"] > svg { filter: drop-shadow(0 3px 5px rgba(0,0,0,.55)) sepia(1) saturate(5) hue-rotate(-40deg); }
 .sitAv[data-mood="nod"] { animation: sitHop .45s ease 2; }
 .sitAv[data-mood="hype"] { animation: sitHop .3s ease 4; }
 .sitAv[data-mood="throw"] { animation: sitThrow .5s ease 2; }
@@ -263,8 +247,6 @@ html.calm .sitAv.konus .sitTalk i:nth-child(2) { transform: scaleY(1); }
 
 /* Çak: ikisi mutlu, ortada emoji patlar; ilerleme çubuğunda yeşil nokta */
 .sitAv[data-mood="cak"] { animation: sitHop .4s ease 3; }
-.sitAv[data-mood="cak"] .eyes, .sitAv[data-mood="cak"] .mSmile { display: none; }
-.sitAv[data-mood="cak"] .eyesC, .sitAv[data-mood="cak"] .mBig, .sitAv[data-mood="cak"] .blush { display: inline; }
 .sitCak {
   position: absolute; bottom: 82%; font-size: calc(var(--sitW) * .7); line-height: 1;
   filter: drop-shadow(0 2px 4px rgba(0,0,0,.5));
@@ -297,9 +279,6 @@ html.calm .sitAv.konus .sitTalk i:nth-child(2) { transform: scaleY(1); }
 /* Yaslanma şeridi oynarken (oturan.js sitYaslan) baş şeritte eğilir; gövde yalnız biraz yatar. */
 .sitBox.duo .sitAv.yaslaSerit:not(.self) { rotate: 3deg; }
 .sitBox.duo .sitAv.yaslaSerit.self { rotate: -3deg; }
-/* Utanma (üretilmiş karakterde): kapalı gözler, yanaklar pembe */
-.sitAv[data-mood="shy"] .eyes { display: none; }
-.sitAv[data-mood="shy"] .eyesC, .sitAv[data-mood="shy"] .blush { display: inline; }
 
 /* Kamera da sol alttaysa avatarların üstünde dursun; sohbet balonları da. */
 .videoWrap:has(.sitBox.on) #camLayer.posL.posB { bottom: calc(var(--ctrlH, 76px) + 16px + clamp(40px, 4.6vw, 60px) * 2.4); }
