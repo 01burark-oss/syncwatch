@@ -17,6 +17,7 @@ const SPEAK_LEVEL = 0.025;   // bu seviyenin üstü "konuşuyor" sayılır
 const DUCK_TO = 0.3;         // konuşma sırasında video sesi bu orana iner
 const DUCK_RELEASE_MS = 900;
 const NS_KEY = "sw-strong-ns";
+const PEER_CONNECT_MS = 20000; // ses/kamera bağlantısı bu sürede kurulamazsa yeniden denenir
 
 let voiceOn = false;
 let micStream = null;        // mikrofonun kendisi
@@ -398,15 +399,29 @@ function newVoicePeer(peerId) {
   };
   const out = sendStream || micStream;
   for (const t of out.getAudioTracks()) pc.addTrack(t, out);
+  // Sinyal mesajı kaybolursa (sunucu bağlantısı o an kopuktu) bağlantı hiç kurulmaz ve
+  // yeniden de denenmezdi: belli bir sürede bağlanmazsa bırakıp baştan kur.
+  vp.timer = setTimeout(() => {
+    if (vpeers.get(peerId) !== vp || pc.connectionState === "connected") return;
+    vdiag(`ses bağlantısı kurulamadı (zaman aşımı, ${pc.connectionState})`);
+    closeVoicePeer(peerId, false);
+    syncVoicePeers();
+  }, PEER_CONNECT_MS);
   return vp;
 }
 
 async function callVoicePeer(peerId) {
   const vp = newVoicePeer(peerId);
-  const offer = await vp.pc.createOffer();
-  await vp.pc.setLocalDescription({ type: "offer", sdp: tuneOpus(offer.sdp) });
-  limitBitrate(vp.pc);
-  sendSignal(peerId, { kind: "v-offer", sdp: vp.pc.localDescription.sdp });
+  try {
+    const offer = await vp.pc.createOffer();
+    if (vpeers.get(peerId) !== vp) return;
+    await vp.pc.setLocalDescription({ type: "offer", sdp: tuneOpus(offer.sdp) });
+    limitBitrate(vp.pc);
+    sendSignal(peerId, { kind: "v-offer", sdp: vp.pc.localDescription.sdp });
+  } catch (err) {
+    console.warn("[SyncWatch] ses", err);
+    if (vpeers.get(peerId) === vp) closeVoicePeer(peerId, false);
+  }
 }
 
 let voiceChain = Promise.resolve();
@@ -450,6 +465,7 @@ function closeVoicePeer(peerId, sayBye) {
   const vp = vpeers.get(peerId);
   if (!vp) return;
   vpeers.delete(peerId);
+  clearTimeout(vp.timer);
   if (sayBye) sendSignal(peerId, { kind: "v-bye" });
   try { vp.pc.close(); } catch {}
   if (vp.audio) { vp.audio.srcObject = null; vp.audio.remove(); }

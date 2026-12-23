@@ -111,6 +111,13 @@ function newCamPeer(peerId, sig) {
     renderCams();
     setTimeout(syncCamPeers, 2000); // arayan taraf yeniden dener
   };
+  // Sinyal kaybolduysa bağlantı hiç kurulmaz ve aynı durumda yeniden denenmezdi.
+  cp.timer = setTimeout(() => {
+    if (cpeers.get(peerId) !== cp || pc.connectionState === "connected") return;
+    closeCamPeer(peerId, false);
+    renderCams();
+    syncCamPeers();
+  }, PEER_CONNECT_MS);
   return cp;
 }
 
@@ -181,6 +188,7 @@ function closeCamPeer(peerId, sayBye) {
   const cp = cpeers.get(peerId);
   if (!cp) return;
   cpeers.delete(peerId);
+  clearTimeout(cp.timer);
   if (sayBye) sendSignal(peerId, { kind: "c-bye" });
   try { cp.pc.close(); } catch {}
 }
