@@ -1187,9 +1187,12 @@ export class Room extends DurableObject<Env> {
       }
 
       case "signal": {
-        // Cihazdan cihaza aktarım için WebRTC mesajlarını yalnızca hedefe ilet.
+        // Cihazdan cihaza aktarım, ses ve kamera için WebRTC mesajlarını yalnızca hedefe ilet.
+        // Aynı sekme yeniden bağlanınca kimliği korunur; kapanmakta olan eski bağlantısı
+        // da aynı kimliği taşır, mesaj ona gidip kaybolmasın (açık olanlar arasında ara).
         if (typeof m.to !== "string" || m.data === undefined) return;
-        for (const other of this.ctx.getWebSockets()) {
+        for (const other of this.openSockets()) {
+          if (this.left.has(other)) continue;
           const a = other.deserializeAttachment() as Attachment;
           if (a.id === m.to) {
             this.sendTo(other, { type: "signal", fromId: me.id, from: me.name, data: m.data });
