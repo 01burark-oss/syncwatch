@@ -204,3 +204,12 @@ html.tv *, html.tv *::before, html.tv *::after { -webkit-backdrop-filter: none !
 /* Odadayken "Yeni sürüm hazır" kartı oynatıcı düğmelerinin üstüne biniyor ve kumandanın
    odağını çalıyordu. TV'de yalnızca ana sayfada görünür (odadan çıkınca yine çıkar). */
 html.tv body:has(#app:not([hidden])) .updCard { display: none; }
+
+/* Film açılış ekranı: video yüklenirken tam ekran görselin 9 sn'lik yavaş büyümesi (ve afişte
+   bulanıklığın üstünde) zayıf TV grafik işlemcisini videonun açılışıyla yarıştırıyordu.
+   TV'de görsel yalnızca belirir. */
+html.tv .acBack { transform: none; transition: opacity .6s ease; }
+/* İnerken izlerken videonun üstündeki mini çubukta ve indirme kartında sürekli dönen parıltı
+   her karede yeniden çiziliyordu; TV'de çubuğun ilerlemesi yeter. */
+html.tv .download .progress div::after, html.tv #tProg div::after, html.tv .dlMiniBar div::after,
+html.tv .upProgress div::after { animation: none; display: none; }
