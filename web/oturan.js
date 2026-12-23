@@ -151,9 +151,12 @@ function sitBox() {
 // "order": [0,1,2,3,4,3,4] gibi kare sırası (0 tabanlı); yoksa 0..n-1.
 // "yurume": sağa bakan yerinde yürüme şeridi; "loop": true (gelip giderken sürekli döner),
 // "hiz": saniyede karakter boyunun kaçı kadar kayar (ayaklar yerde kaymasın).
+// "cak": çak şeridi (resmin sağındaki kol kalkar, 4. karede vurur); yoksa "mutlu" oynar.
+// "yaslan": omzuna yaslanma; "giris" bir kez, sonra "order" bırakılana kadar döner,
+// bitince "cikis" (yoksa girişin tersi). Bkz. sitYaslan.
 // Hesap adı küçük harfle anahtardır. Olmayan ifade için "normal" kullanılır.
 // Listede olmayan hesaplara yukarıdaki üretilmiş karakter çizilir.
-const SIT_FRAME = { giris: "mutlu", cak: "mutlu", shy: "utanma", love: "mutlu", comfort: "normal", laugh: "gulme", shock: "sasirma", sad: "uzgun", angry: "kizgin", nod: "mutlu", hype: "mutlu", catch: "mutlu", throw: "normal", startle: "sasirma", idle: "bos" };
+const SIT_FRAME = { giris: "mutlu", cak: "cak", shy: "utanma", love: "mutlu", comfort: "normal", laugh: "gulme", shock: "sasirma", sad: "uzgun", angry: "kizgin", nod: "mutlu", hype: "mutlu", catch: "mutlu", throw: "normal", startle: "sasirma", idle: "bos" };
 let sitList = null;
 fetch("avatarlar/liste.json", { cache: "no-cache" })
   .then((r) => (r.ok ? r.json() : {}))
@@ -290,14 +293,18 @@ function sitHands() {
 }
 addEventListener("resize", () => sitHands());
 
+// Şeridi olmayan hareketin yerine geçen (ör. çak şeridi yoksa mutlu).
+const SIT_YEDEK = { cak: "mutlu" };
 function sitAct(el, mood, ms) {
   if (!el || el._yuru) return; // yürürken tepki vermez
+  sitYaslanDur(el, true); // yaslanırken tepki gelirse önce tepki, sonra yine yaslanır (aşağıda)
   clearTimeout(el._sitT);
   el.dataset.mood = "";
   void el.offsetWidth; // aynı tepki arka arkaya gelirse animasyon baştan başlasın
   el.dataset.mood = mood;
   const im = el.querySelector(".sitImg"), fr = im && sitFrames(el.dataset.n);
-  const key = SIT_FRAME[mood];
+  let key = SIT_FRAME[mood];
+  if (fr && !(fr.seq && fr.seq[key]) && !fr[key] && SIT_YEDEK[key]) key = SIT_YEDEK[key];
   const sq = fr && fr.seq && fr.seq[key];
   clearInterval(el._seqI);
   let seqEl = el.querySelector(".sitSeq");
@@ -341,6 +348,7 @@ function sitAct(el, mood, ms) {
     const q = el.querySelector(".sitSeq");
     if (q) q.remove();
     if (fr) im.src = "avatarlar/" + fr.normal;
+    if (sitLeaners.has(el.dataset.id)) sitYaslan(el, true, true);
   }, ms);
 }
 
@@ -543,7 +551,7 @@ function sitClaim(kind, ms, emoji) {
   sitBusy = { p, until: Date.now() + ms, kind, emoji: emoji || "" };
   // Daha düşük, süren hareketleri bırak.
   const box = document.getElementById("sitBox");
-  if (box && p > SIT_ONCELIK.sahne && box.classList.contains("sokul")) { clearTimeout(box._sokT); box.classList.remove("sokul"); }
+  if (box && p > SIT_ONCELIK.sahne && box.classList.contains("sokul")) { clearTimeout(box._sokT); sitSokulBitir(box); }
   return true;
 }
 
@@ -654,6 +662,7 @@ function sitYuru(el, giris, done) {
   const dist = speed * dur / 1000;
   if (!sitClaim("elele", dur + 400)) return false;
   sitYuruDur(el);
+  sitYaslanDur(el, true);
   clearTimeout(el._sitT); clearInterval(el._seqI);
   el.dataset.mood = "";
   el.querySelectorAll(".sitSeq").forEach((x) => x.remove());
@@ -837,7 +846,7 @@ function sitTalkShow(id, on) {
 
 // ---------- Çak ----------
 // İkiniz filmin aynı anına (3 sn içinde) aynı tepkiyi verince sunucu ikinize
-// {type:"cak", emoji, t} yollar: iki karakter mutlu olur, ortada emoji patlar,
+// {type:"cak", emoji, t} yollar: iki karakter çak şeridiyle el çakar (yoksa mutlu), ortada emoji patlar,
 // ilerleme çubuğunda o ana yeşil nokta konur (bu oturumda, bu dosyada).
 // Çak, az önce başlayan aynı emojinin tepkisinin yerine geçer (onun büyümüş hali);
 // başka bir emoji tepkisi sürerken yalnız nokta konur.
@@ -861,14 +870,17 @@ function sitCak(m) {
   clearTimeout(b._apT); b.classList.remove("apart");
   clearTimeout(b._fxT); if (b.dataset.fx) b.classList.remove("fx-" + b.dataset.fx);
   clearTimeout(b._leanT); b.classList.remove("lean");
-  els.forEach((el, i) => setTimeout(() => sitAct(el, "cak", 2200), i * 90));
+  // Çak şeridinde ikisi aynı anda el kaldırır (vuruş karesi aynı ana denk gelsin);
+  // şerit yoksa mutlu, biri ötekinden az sonra.
+  const serit = els.every((el) => { const f = sitFrames(el.dataset.n); return f && f.seq && f.seq.cak; });
+  els.forEach((el, i) => setTimeout(() => sitAct(el, "cak", 2200), serit ? 0 : i * 90));
   const [a, c] = els;
   const k = document.createElement("span");
-  k.className = "sitCak";
+  k.className = "sitCak" + (serit ? " serit" : "");
   k.textContent = m.emoji;
   k.style.left = (a.offsetLeft + a.offsetWidth + c.offsetLeft) / 2 + "px";
   b.appendChild(k);
-  setTimeout(() => k.remove(), 1700);
+  setTimeout(() => k.remove(), 2000);
   sitBurst(b, [m.emoji, "✨", m.emoji], 8, false);
   try {
     if (localStorage.getItem("sw-cak-bilgi") !== "1") {
@@ -899,7 +911,7 @@ video.addEventListener("loadedmetadata", sitCakDraw);
 // ---------- Omzuna yaslan ----------
 // Köşedeki kendi karakterine 500 ms basılı tutunca {type:"lean", on:true},
 // bırakınca on:false. Sunucu fromId ekleyip yayar, 20 sn sonra kendisi kapatır.
-// Basanın karakteri karşıdakine yaslanır (yasla sınıfı, bırakana kadar);
+// Basanın karakteri karşıdakine yaslanır (yaslan şeridi, yoksa yasla sınıfıyla eğilir; bırakana kadar);
 // karşıdaki utanma şeridini bir kez oynar. İkisi birden basılıysa baş başa
 // durur ve ortada tek kalp çıkar. Televizyonda yok.
 const SIT_BASILI_MS = 500;
@@ -926,7 +938,14 @@ function sitLeanApply(newId) {
   const b = document.getElementById("sitBox");
   if (!b) return;
   const els = [...b.querySelectorAll(".sitAv")];
-  for (const el of els) el.classList.toggle("yasla", sitLeaners.has(el.dataset.id));
+  for (const el of els) {
+    const on = sitLeaners.has(el.dataset.id);
+    el.classList.toggle("yasla", on);
+    // Şeridi olan yaslanma şeridini oynatır (CSS eğimi azalır); tepki oynarken
+    // beklemez, tepki bitince sitAct kendisi döndürür.
+    if (on && sitOn && b.classList.contains("duo")) { if (!el.dataset.mood) sitYaslan(el, true); }
+    else if (el._yas && !el._yas.sokul) sitYaslan(el, false);
+  }
   const both = els.length > 1 && els.every((el) => sitLeaners.has(el.dataset.id));
   const wasBoth = b.classList.contains("basbasa");
   b.classList.toggle("basbasa", both);
@@ -934,6 +953,88 @@ function sitLeanApply(newId) {
   if (both) { if (!wasBoth) sitHeart(b); return; }
   const other = els.find((el) => el.dataset.id !== newId);
   if (other) sitAct(other, "shy", 1500);
+}
+
+// ---------- Yaslanma şeridi ----------
+// Hazır çiziminde "yaslan" şeridi olan karakter yaslanırken (omzuna yaslan,
+// baş başa, sahnedeki sokulma) bu şeridi oynatır: "giris" kareleri bir kez (baş
+// yavaşça yana eğilir, gözler kapanır), sonra "order" bırakılana kadar döner
+// (huzurlu dinlenme + kalp), bırakınca "cikis" (yoksa girişin tersi) ve normal
+// kare. Şerit resmin sağına eğilir; sağdaki aynalı olduğundan ikisi de birbirine
+// doğru eğilir. Şeridi olmayan ya da şeridi inmemiş karakterde eski CSS eğimi kalır.
+function sitYaslanSq(el) {
+  if (!el || !el.classList.contains("img") || el._yuru) return null;
+  const fr = sitFrames(el.dataset.n), sq = fr && fr.seq && fr.seq.yaslan;
+  const pic = sq && sq.src && sitStrip(sq.src), im = el.querySelector(".sitImg");
+  return pic && pic.complete && pic.naturalWidth && im && im.offsetWidth ? sq : null;
+}
+function sitYaslan(el, on, hemen) {
+  if (!on) { sitYaslanDur(el, hemen); return false; }
+  const y0 = el._yas;
+  if (y0) {
+    y0.sokul = false;
+    // Çıkarken yeniden basıldıysa bulunduğu kareden yine eğilir.
+    if (y0.faz === "cikis") { y0.giris = sitYaslanGiris(y0.sq); y0.faz = "giris"; y0.k = y0.giris.indexOf(y0.cur) + 1; }
+    return true;
+  }
+  const sq = sitYaslanSq(el);
+  if (!sq) return false;
+  // Süren tek seferlik şerit (utanma, boşta) yerini yaslanmaya bırakır.
+  clearTimeout(el._sitT); clearInterval(el._seqI);
+  el.dataset.mood = "";
+  el.querySelectorAll(".sitSeq").forEach((x) => x.remove());
+  const im = el.querySelector(".sitImg");
+  const n = sq.n || 8, fps = sq.fps || 5;
+  const dongu = Array.isArray(sq.order) && sq.order.length ? sq.order : [...Array(n).keys()];
+  const [pt, ps] = Array.isArray(sq.pad) ? sq.pad : [0, 0];
+  const seq = document.createElement("div");
+  seq.className = "sitSeq";
+  seq.style.width = im.offsetWidth * (1 + 2 * ps) + "px";
+  seq.style.height = im.offsetHeight * (1 + pt) + "px";
+  seq.style.left = -im.offsetWidth * ps + "px";
+  seq.style.top = -im.offsetHeight * pt + "px";
+  seq.style.backgroundImage = `url("avatarlar/${sq.src}")`;
+  seq.style.backgroundSize = `${n * 100}% 100%`;
+  const y = { seq, faz: "giris", k: 0, cur: -1, i: 0, sokul: false, giris: hemen ? [] : sitYaslanGiris(sq), cikis: null, sq };
+  const tick = () => {
+    let L = y.faz === "giris" ? y.giris : y.faz === "cikis" ? y.cikis : dongu;
+    if (y.k >= L.length) {
+      if (y.faz === "cikis") { sitYaslanDur(el, true); return; }
+      y.faz = "dongu"; y.k = 0; L = dongu;
+    }
+    y.cur = L[y.k++];
+    seq.style.backgroundPosition = `${n > 1 ? (y.cur / (n - 1)) * 100 : 0}% 0`;
+  };
+  tick();
+  y.i = setInterval(tick, 1000 / fps);
+  el._yas = y;
+  el.classList.add("seq", "yaslaSerit");
+  el.insertBefore(seq, im);
+  return true;
+}
+function sitYaslanGiris(sq) { return Array.isArray(sq.giris) ? sq.giris : []; }
+// hemen: çıkış karesi oynamadan bırak (başka hareket başlıyor).
+function sitYaslanDur(el, hemen) {
+  const y = el && el._yas;
+  if (!y) return;
+  if (!hemen) {
+    if (y.faz === "cikis") return;
+    const g = sitYaslanGiris(y.sq), at = g.indexOf(y.cur);
+    // Girişin ortasında bırakılırsa oradan geri döner.
+    y.cikis = y.faz === "giris" && at >= 0 ? g.slice(0, at).reverse()
+      : Array.isArray(y.sq.cikis) ? y.sq.cikis : [...g].reverse();
+    y.faz = "cikis"; y.k = 0;
+    if (y.cikis.length) return;
+  }
+  clearInterval(y.i);
+  y.seq.remove();
+  el._yas = null;
+  el.classList.remove("yaslaSerit");
+  if (!el.querySelector(".sitSeq")) el.classList.remove("seq");
+}
+function sitSokulBitir(b) {
+  b.classList.remove("sokul");
+  for (const el of b.querySelectorAll(".sitAv")) if (el._yas && el._yas.sokul) sitYaslanDur(el, false);
 }
 
 // ---------- Sahne (sahne.js) ----------
@@ -946,8 +1047,10 @@ function sitSahne(kind, ms) {
     ms = ms || 6000;
     if (!sitClaim("sahne", ms)) return false;
     b.classList.add("sokul");
+    // Şeridi olan karakter sokulurken yaslanma şeridini oynatır.
+    for (const el of b.querySelectorAll(".sitAv")) if (!el._yas && sitYaslan(el, true)) el._yas.sokul = true;
     clearTimeout(b._sokT);
-    b._sokT = setTimeout(() => b.classList.remove("sokul"), ms);
+    b._sokT = setTimeout(() => sitSokulBitir(b), ms);
     return true;
   }
   if (!sitClaim("sahne", 2000)) return false;

@@ -260,6 +260,8 @@ html.calm .sitAv.konus .sitTalk i:nth-child(2) { transform: scaleY(1); }
   filter: drop-shadow(0 2px 4px rgba(0,0,0,.5));
   animation: sitCak 1.6s cubic-bezier(.2,.8,.3,1) forwards;
 }
+/* Çak şeridinde eller baş hizasında vurur: emoji başların üstünde, vuruş anında patlar. */
+.sitCak.serit { bottom: 104%; animation-delay: .3s; animation-fill-mode: both; }
 @keyframes sitCak {
   0% { transform: translate(-50%, 10px) scale(.1) rotate(-20deg); opacity: 0; }
   18% { transform: translate(-50%, -8px) scale(1.45) rotate(8deg); opacity: 1; }
@@ -282,6 +284,9 @@ html.calm .sitAv.konus .sitTalk i:nth-child(2) { transform: scaleY(1); }
 .sitBox.duo.sokul .sitAv:not(.self) { rotate: 5deg; }
 .sitBox.duo.sokul .sitAv.self { rotate: -5deg; }
 .sitBox.duo.sokul .sitAv { transition-duration: .25s, .45s, 1.2s, .6s; }
+/* Yaslanma şeridi oynarken (oturan.js sitYaslan) baş şeritte eğilir; gövde yalnız biraz yatar. */
+.sitBox.duo .sitAv.yaslaSerit:not(.self) { rotate: 3deg; }
+.sitBox.duo .sitAv.yaslaSerit.self { rotate: -3deg; }
 /* Utanma (üretilmiş karakterde): kapalı gözler, yanaklar pembe */
 .sitAv[data-mood="shy"] .eyes { display: none; }
 .sitAv[data-mood="shy"] .eyesC, .sitAv[data-mood="shy"] .blush { display: inline; }
