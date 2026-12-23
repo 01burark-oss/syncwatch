@@ -25,18 +25,35 @@
     };
     const prev = mk("prev", "Geri kaydır", -1);
     const next = mk("next", "İleri kaydır", 1);
-    // Kenarda değilse o kenar hafifçe solar (catalog.css, .rowWrap.fadeL / .fadeR).
-    const sync = () => {
-      prev.disabled = row.scrollLeft < 8;
-      next.disabled = row.scrollLeft + row.clientWidth > row.scrollWidth - 8;
-      wrap.classList.toggle("fadeL", !prev.disabled);
-      wrap.classList.toggle("fadeR", !next.disabled);
-    };
-    row.addEventListener("scroll", sync, { passive: true });
-    new ResizeObserver(sync).observe(row);
-    new MutationObserver(sync).observe(row, { childList: true });
-    sync();
+    row._arrows = { wrap, prev, next };
+    const soon = () => arrowSoon(row);
+    row.addEventListener("scroll", soon, { passive: true });
+    arrowRo.observe(row); // ilk ölçüm de buradan gelir
+    new MutationObserver(soon).observe(row, { childList: true });
   }
+  // Kenarda değilse o kenar hafifçe solar (catalog.css, .rowWrap.fadeL / .fadeR).
+  // Bütün sıralar karede bir kez, önce hepsi ölçülüp sonra yazılarak güncellenir: her sıra
+  // eklenirken ayrı ayrı ölçmek, sayfa açılırken yerleşimi sıra sayısı kadar zorluyordu.
+  const arrowWant = new Set();
+  let arrowRaf = 0;
+  function arrowSoon(row) {
+    arrowWant.add(row);
+    if (!arrowRaf) arrowRaf = requestAnimationFrame(arrowFlush);
+  }
+  function arrowFlush() {
+    arrowRaf = 0;
+    const m = [];
+    for (const row of arrowWant) if (row.isConnected) m.push([row, row.scrollLeft, row.clientWidth, row.scrollWidth]);
+    arrowWant.clear();
+    for (const [row, x, w, sw] of m) {
+      const a = row._arrows;
+      a.prev.disabled = x < 8;
+      a.next.disabled = x + w > sw - 8;
+      a.wrap.classList.toggle("fadeL", !a.prev.disabled);
+      a.wrap.classList.toggle("fadeR", !a.next.disabled);
+    }
+  }
+  const arrowRo = "ResizeObserver" in window ? new ResizeObserver((es) => { for (const e of es) arrowSoon(e.target); }) : { observe: arrowSoon };
   // TV'de kumandayla gezilir, oklar gereksiz (her kaydırmada yeniden hesaplanıyordu).
   let tv = / SyncWatchTV/.test(navigator.userAgent);
   try { tv = tv || new URLSearchParams(location.search).get("tv") === "1" || (localStorage.getItem("sw-tv") === "1" && new URLSearchParams(location.search).get("tv") !== "0"); } catch {}
