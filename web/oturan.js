@@ -9,11 +9,13 @@
 // Her tepkinin karakterlere etkisi: gönderen ne yapar, öbürü ne yapar.
 // me: gönderenin hali, other: öbürünün ona tepkisi (biraz gecikmeyle, başının
 // üstünde kendi küçük emojisi oPop ile), box: ikisinin birlikte hareketi.
+// saril: birlikte sarılma çizimi varsa "hemen" tek tek tepkinin yerine geçer, "sonra"
+// tepkiler bitip yan yana gelince oynar (ağlayanı öbürü sarılarak teselli eder).
 const SIT_MOODS = {
-  "❤️": { me: "love", other: "love", oPop: "☺️", both: "lean", box: "love", fx: ["❤️", "💕", "💖"], n: 9 },
+  "❤️": { me: "love", other: "love", oPop: "☺️", saril: "hemen", both: "lean", box: "love", fx: ["❤️", "💕", "💖"], n: 9 },
   "😂": { me: "laugh", other: "laugh", oPop: "🤭", box: "laugh", fx: ["HA", "HA", "😂"], n: 7, text: true },
   "😮": { me: "shock", other: "shock", oPop: "😱", fx: ["!", "!", "?!"], n: 5, text: true, bucket: true },
-  "😢": { me: "sad", other: "comfort", oPop: "🤗", box: "sad", cloud: true },
+  "😢": { me: "sad", other: "comfort", oPop: "🤗", saril: "sonra", box: "sad", cloud: true },
   "😡": { me: "angry", other: "startle", oPop: "😳", fx: ["💢", "💢"], n: 3, steam: true },
   "👍": { me: "nod", other: "nod", oPop: "👌", box: "hop", fx: ["✨", "⭐"], n: 6 },
   "🔥": { me: "hype", other: "hype", oPop: "😎", box: "hype", fx: ["🔥", "🔥", "✨"], n: 10 },
@@ -190,8 +192,9 @@ addEventListener("resize", () => sitHands());
 // İkisinin elleri kenetli, tek resimde çizildiği boşta şeridi. liste.json:
 //   "ciftler": [{ "sol": "yamur", "sag": "buwwak", "src", "n", "fps", "order", "kisa",
 //                 "oran": kare eni / boyu, "orta": [soldakinin, sağdakinin ayak ortası (enin oranı)],
-//                 "yasla": { "yamur": { "src", "n", "fps", "giris", "order", "cikis" }, ... } }]
-// "yasla": o kişinin ötekinin omzuna yaslandığı, yine kenetli elli birlikte çizim (sitCiftHal).
+//                 "yasla": { "yamur": { "src", "n", "fps", "giris", "order", "cikis" }, ... },
+//                 "saril": { "src", "n", "fps", "order" } }]
+// "yasla": o kişinin ötekinin omzuna yaslandığı, yine kenetli elli birlikte çizim (sitCiftHal). "saril": sarılma, bir kez oynar (sitSaril).
 // Yerler ters ise (ör. Yamur kendi ekranında sağda) aynı şerit aynalanır.
 // Boştayken kutu önce "yakin" olur (tek çizimler çiftteki yerlerine kayar), yerlerine
 // varınca "cift" (tek çizimler gizlenir, çift görünür). Bir hareket başlayınca ikisi de
@@ -220,7 +223,7 @@ function sitCiftYer(box, a, b, fa, fb, ia, ib) {
     sitCiftGoster(el, c, 0);
     const pic = sitStrip(c.src);
     if (!pic.complete) pic.addEventListener("load", sitCiftBak, { once: true });
-    for (const y of Object.values(c.yasla || {})) sitStrip(y.src);
+    for (const y of [...Object.values(c.yasla || {}), c.saril]) if (y) sitStrip(y.src);
   }
   el.classList.toggle("ters", ters);
   const H = ia.offsetHeight / (fa.boy || 1), W = H * c.oran;
@@ -309,7 +312,16 @@ function sitCiftIstek(box) {
 // "cikis" ve boştaki ilk kare. Çift gizlenince (tepki vb.) hepsi durur, dönünce yeniden başlar.
 function sitCiftHal(box) {
   if (!box.classList.contains("cift")) { if (box._ciftI || box._ciftY) { sitCiftDur(box); box._ciftI = 0; } return; }
-  const sq = sitCiftIstek(box), y = box._ciftY;
+  const y = box._ciftY;
+  if (y && y.saril) return; // sarılma bitince kendisi yeniden bakar
+  const sar = (box._ciftSaril || 0) > Date.now() && sitSarilSq(box);
+  if (sar) {
+    box._ciftSaril = 0;
+    box._ciftY = { sq: sar, saril: true };
+    sitSarilOyna(box, sar, sar.order);
+    return;
+  }
+  const sq = sitCiftIstek(box);
   if (sq && (!y || y.cikis)) {
     // Çıkarken yeniden yaslanırsa bulunduğu kareden sürer.
     const s = y ? y.sq : sq, g = s.giris || [], at = y ? g.indexOf(box._ciftK) : -1;
@@ -321,6 +333,46 @@ function sitCiftHal(box) {
     const g = y.sq.giris || [], at = g.indexOf(box._ciftK);
     sitCiftKare(box, y.sq, at >= 0 ? g.slice(0, at).reverse() : y.sq.cikis || [...g].reverse(), () => { sitCiftDur(box); sitCiftHal(box); });
   }
+}
+
+// ---------- Sarılma ----------
+// İkisinin birlikte sarılma çizimi hazırsa şeridi, değilse (kopuk, yürüyor, inmemiş) null.
+function sitSarilSq(box) {
+  const el = box.querySelector(".sitCift"), els = [...box.querySelectorAll(".sitAv")];
+  const sq = el && el._c && el._c.saril;
+  if (!sq || !box.classList.contains("duo") || box.classList.contains("kopuk") || !sitCift(els[0], els[1])) return null;
+  if (els.some((x) => x._yuru || x.classList.contains("giris"))) return null;
+  return [el._c, sq].every((x) => { const p = sitStrip(x.src); return p.complete && p.naturalWidth; }) ? sq : null;
+}
+function sitSarilOyna(box, sq, order) {
+  sitCiftKare(box, sq, order, () => { sitCiftDur(box); sitCiftHal(box); });
+}
+// Hemen sarılırlar: süren tepkiler kesilir, uzaktalarsa önce yan yana kayarlar.
+// Zaten sarılıyorlarsa bırakmaz, sarılmayı uzatırlar.
+function sitSaril(box) {
+  for (const el of box.querySelectorAll(".sitAv")) { clearTimeout(el._sitD); sitActBitir(el); }
+  clearTimeout(box._apT); clearTimeout(box._fxT); clearTimeout(box._leanT);
+  box.classList.remove("apart", "lean");
+  if (box.dataset.fx) box.classList.remove("fx-" + box.dataset.fx);
+  const y = box._ciftY;
+  if (y && y.saril) {
+    const k = box._ciftK, o = y.sq.order; // 1-2 yaklaşma, 3-5 sarılı, 6-7 ayrılma
+    sitSarilOyna(box, y.sq, o.slice(o.indexOf(k >= 6 ? 2 : k >= 3 ? 4 : k + 1)));
+    return;
+  }
+  box._ciftSaril = Date.now() + 2500;
+  sitCiftBak();
+}
+// Süren tek kişilik tepkiyi hemen bitirir, normal kareye döner.
+function sitActBitir(el) {
+  if (el._yuru) return;
+  sitYaslanDur(el, true);
+  clearTimeout(el._sitT); clearInterval(el._seqI);
+  el.querySelectorAll(".sitSeq").forEach((x) => x.remove());
+  el.classList.remove("seq");
+  el.dataset.mood = "";
+  const im = el.querySelector(".sitImg"), fr = sitFrames(el.dataset.n);
+  if (im && fr) im.src = "avatarlar/" + fr.normal;
 }
 
 // Şeridi olmayan hareketin yerine geçen (ör. çak şeridi yoksa mutlu).
@@ -463,6 +515,16 @@ function sitReact(m) {
   const sender = b.querySelector(`.sitAv[data-id="${CSS.escape(m.fromId || "")}"]`);
   const others = [...b.querySelectorAll(".sitAv")].filter((x) => x !== sender);
   const map = SIT_MOODS[m.emoji] || { me: "nod", other: "nod" };
+  const saril = map.saril && sitSarilSq(b) ? map.saril : "";
+  b._ciftSaril = 0;
+  if (saril === "hemen") {
+    sitClaim("emoji", 3800, m.emoji);
+    if (sender) sitPop(sender, m.emoji);
+    sitSaril(b);
+    for (const o of others) if (map.oPop) o._sitD = setTimeout(() => sitPop(o, map.oPop), sender ? 380 : 0);
+    if (map.fx) sitBurst(b, map.fx, map.n || 6, !!map.text);
+    return;
+  }
   // Emoji tepkisi en öncelikli harekettir: süren daha düşük hareketleri keser.
   sitClaim("emoji", 2300, m.emoji);
   if (sender) { sitAct(sender, map.me, 2000); sitPop(sender, m.emoji); }
@@ -473,6 +535,10 @@ function sitReact(m) {
       sitAct(o, map.other, 1700);
       if (map.oPop) sitPop(o, map.oPop);
     }, sender ? 380 : 0);
+  }
+  if (saril === "sonra") {
+    sitClaim("emoji", 6300, m.emoji);
+    b._ciftSaril = Date.now() + 5000; // yan yana gelince (sitCiftHal)
   }
   if (map.both === "lean") {
     b.classList.remove("lean"); void b.offsetWidth; b.classList.add("lean");
@@ -909,7 +975,11 @@ function sitCak(m) {
   // Çak şeridinde ikisi aynı anda el kaldırır (vuruş karesi aynı ana denk gelsin);
   // şerit yoksa mutlu, biri ötekinden az sonra.
   const serit = els.every((el) => { const f = sitFrames(el.dataset.n); return f && f.seq && f.seq.cak; });
-  els.forEach((el, i) => setTimeout(() => sitAct(el, "cak", 2200), serit ? 0 : i * 90));
+  // İkisi birden kalp attıysa çakmak yerine sarılırlar.
+  const map = SIT_MOODS[m.emoji], sarilir = !!(map && map.saril === "hemen" && sitSarilSq(b));
+  b._ciftSaril = 0;
+  if (sarilir) sitSaril(b);
+  else els.forEach((el, i) => setTimeout(() => sitAct(el, "cak", 2200), serit ? 0 : i * 90));
   const [a, c] = els;
   const k = document.createElement("span");
   k.className = "sitCak" + (serit ? " serit" : "");
