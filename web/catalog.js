@@ -166,9 +166,11 @@ function tileGrid(items, subOf) {
 }
 
 // ---------- Profil verisi ----------
+let profErr = "";           // profil hiç yüklenemediyse neden (Profil sayfası boş liste yerine bunu yazar)
 async function loadProfile() {
   const d = await catApi("/api/profile");
   if (d.items) { myProfile = d.items; profLoaded = true; }
+  profErr = d.items ? "" : d.error || "Bir sorun oldu, tekrar dene.";
   return myProfile;
 }
 const profOf = (item) => myProfile.find((x) => tmKey(x) === tmKey(item));
@@ -456,10 +458,19 @@ async function openProfile(user) {
   tabs[2].hidden = !mine;
   profSearch.clear();
   $("profBody").textContent = "";
+  // Arkadaşın listesi gelene kadar boş alan yerine afiş iskeleti.
+  if (!mine || !profLoaded) $("profBody").appendChild(catSkelGrid(6));
+  else renderProfile();
   $("profDlg").hidden = false;
   const d = await catApi("/api/profile" + (mine ? "" : "?user=" + encodeURIComponent(user)));
-  if (profView.user !== (mine ? "" : user)) return;
-  if (d.error) { $("profBody").appendChild(catNote(d.error)); return; }
+  if (profView.user !== (mine ? "" : user) || $("profDlg").hidden) return;
+  if (d.error) {
+    $("profBody").textContent = "";
+    $("profBody").appendChild(catNote(d.error));
+    // Arkadaşlıktan çıkarıldıysa eski liste tazelensin.
+    if (!mine && typeof loadFriends === "function") loadFriends();
+    return;
+  }
   if (mine) { myProfile = d.items; profLoaded = true; }
   profView.items = d.items;
   renderProfile();
