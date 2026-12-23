@@ -54,6 +54,14 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     window.decorView.setBackgroundColor(android.graphics.Color.BLACK)
+    // Geri: Android 16 (hedef SDK 36+) onBackPressed'i artık çağırmıyor; Tauri'nin kendi
+    // geri işleyicisi de yalnızca WebView "geri gidebilir" derken açık. Dokunuşsuz eklenen
+    // geçmiş kayıtları atlandığı için bu çoğu zaman "hayır" oluyor ve Geri uygulamayı
+    // kapatıyordu. Bu işleyici en son eklendiği için önce o çalışır ve Geri'yi her zaman
+    // sayfaya sorar (web/geri.js swBack, TV'de tv.js swTvBack).
+    onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+      override fun handleOnBackPressed() { if (isTv) tvBack() else phoneBack() }
+    })
     if (pipSupported) {
       ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(PIP_TOGGLE), ContextCompat.RECEIVER_NOT_EXPORTED)
     }
@@ -300,6 +308,19 @@ class MainActivity : TauriActivity() {
     val w = web ?: run { moveTaskToBack(true); return }
     w.evaluateJavascript("(function(){try{return window.swTvBack&&window.swTvBack()?1:0}catch(e){return 0}})()") { r ->
       if (r != "1") moveTaskToBack(true)
+    }
+  }
+
+  private fun phoneBack() {
+    if (fullscreenView != null) { exitFullscreen(); return }
+    val w = web ?: run { moveTaskToBack(true); return }
+    w.evaluateJavascript("(function(){try{return window.swBack?(window.swBack()?1:0):-1}catch(e){return -1}})()") { r ->
+      when (r) {
+        "1" -> {}
+        "0" -> moveTaskToBack(true)
+        // Sayfa henüz yüklenmedi ya da eski sayfa: geçmişe göre.
+        else -> if (w.canGoBack()) w.goBack() else moveTaskToBack(true)
+      }
     }
   }
 

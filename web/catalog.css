@@ -204,7 +204,8 @@
 .join.tabs .page, .join.tabs .joinCard { -webkit-user-drag: none; }
 .join.tabs .tile img { -webkit-user-drag: none; user-select: none; }
 .join.slide .page, .join.slide .joinCard { animation: pgIn .22s ease both; }
-@keyframes pgIn { from { opacity: 0; transform: translateX(var(--from, 0)); } to { opacity: 1; transform: none; } }
+/* Yeni sekme siyahtan başlamaz (telefonda ekran bir an kararıp geri geliyordu): yalnızca hafif kayar. */
+@keyframes pgIn { from { opacity: .75; transform: translateX(var(--from, 0)); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .join.slide .page, .join.slide .joinCard { animation: none; } }
 #aiBox:empty { display: none; }
 

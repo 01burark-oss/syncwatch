@@ -316,8 +316,13 @@ function drawProfilePage() {
   $("pgCount").textContent = profLoaded ? `${liked} beğeni · ${seen} izlenen` : "";
   for (const b of $("pgTabs").children) b.classList.toggle("on", b.dataset.tab === pgTab);
   const body = $("pgBody");
-  body.textContent = "";
   const items = myProfile.filter((x) => x[pgTab]).sort((a, b) => b[pgTab] - a[pgTab]);
+  // Aynı liste yeniden çizilmez: sekmeye girince önce eldeki, sonra sunucudan gelen liste
+  // çiziliyordu; ikisi aynıyken afişler silinip bir an kararıyordu.
+  const sig = pgTab + "|" + profLoaded + "|" + (profErr || "") + "|" + items.map((x) => tmKey(x) + ":" + x[pgTab] + ":" + (x.poster || "")).join(",");
+  if (body.dataset.sig === sig && body.children.length) return;
+  body.dataset.sig = sig;
+  body.textContent = "";
   if (!items.length && !profLoaded) {
     // Henüz yüklenmedi: "beğendiğin film yok" demeden önce bekle; yüklenemediyse nedenini yaz.
     body.appendChild(profErr ? catNote(profErr) : catSkelGrid(6));
