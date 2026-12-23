@@ -21,7 +21,7 @@ import { catalogApi, cleanTm, type ProfileStore, type TmRef } from "./tmdb";
 import { olcumApi, type OlcumStore } from "./olcum";
 import { episodeCron, tvApi, type AiredStore, type FollowStore } from "./tvmaze";
 import { DurableObject } from "cloudflare:workers";
-import { Accounts, AuthUser, cleanPairCode, cleanRecoveryCode, cleanUsername, readToken, sessionCookie, sha256 } from "./auth";
+import { Accounts, AuthUser, COOKIE, cleanPairCode, cleanRecoveryCode, cleanUsername, readToken, sessionCookie, sha256 } from "./auth";
 export { Accounts };
 
 export interface Env {
@@ -87,7 +87,7 @@ function cleanText(s: unknown, max: number): string {
 }
 
 const json = (data: unknown, status = 200) =>
-  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
+  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", "x-content-type-options": "nosniff" } });
 
 export default {
   // Saatlik: takip edilen dizilerde yeni bölüm çıktı mı? (wrangler.jsonc "triggers")
@@ -101,12 +101,17 @@ export default {
     if (url.pathname === "/healthz") return new Response("ok");
 
     if (url.pathname.startsWith("/api/auth/")) {
+      let res: Response;
       try {
-        return await authApi(req, url, env);
+        res = await authApi(req, url, env);
       } catch (err) {
         console.error("auth", err);
-        return json({ error: "Sunucu hatası" }, 500);
+        res = json({ error: "Sunucu hatası" }, 500);
       }
+      // Oturum anahtarı ya da kurtarma kodu taşıyan yanıtlar hiçbir yerde saklanmasın.
+      res.headers.set("cache-control", "no-store");
+      res.headers.set("x-content-type-options", "nosniff");
+      return res;
     }
 
     // Bundan sonrası (oda bağlantısı, dosyalar, ses, altyazı) giriş ister.
@@ -255,7 +260,14 @@ async function authApi(req: Request, url: URL, env: Env): Promise<Response> {
 
   if (p === "/api/auth/me") {
     const u = await currentUser(req, url, env);
-    return json(u ? { ok: true, name: u.name } : { ok: false, signupCode }, u ? 200 : 401);
+    if (!u) return json({ ok: false, signupCode }, 401);
+    // Uygulama her açılışta sorar: çerezin ömrü de baştan başlasın (sunucudaki oturum
+    // kullanıldıkça uzuyor, çerez bir yıl dolunca silinmesin).
+    const token = readToken(req, url);
+    const fromCookie = (req.headers.get("Cookie") || "").includes(`${COOKIE}=${token}`);
+    const res = json({ ok: true, name: u.name });
+    if (fromCookie) res.headers.set("set-cookie", sessionCookie(token, url));
+    return res;
   }
 
   if (p === "/api/auth/logout" && req.method === "POST") {
@@ -608,19 +620,37 @@ async function api(req: Request, url: URL, env: Env, bucket: R2Bucket, by: strin
 
   // Dosyayı indir (Range destekli)
   if (p.startsWith("/api/files/") && (req.method === "GET" || req.method === "HEAD")) {
-    const key = decodeURIComponent(p.slice("/api/files/".length));
-    const obj = await bucket.get(key, { range: req.headers });
+    let key: string;
+    try { key = decodeURIComponent(p.slice("/api/files/".length)); } catch { return new Response("Dosya bulunamadı", { status: 404 }); }
+    let obj: R2Object | R2ObjectBody | null;
+    try {
+      obj = await bucket.get(key, { range: req.headers });
+    } catch (err) {
+      // Dosyanın dışında kalan aralık (ör. boyuttan büyük başlangıç): 500 yerine 416.
+      if (!/range/i.test(String(err))) throw err;
+      const head = await bucket.head(key);
+      if (!head) return new Response("Dosya bulunamadı", { status: 404 });
+      return new Response(null, { status: 416, headers: { "content-range": `bytes */${head.size}` } });
+    }
     if (!obj) return new Response("Dosya bulunamadı", { status: 404 });
+    const askedStart = /^bytes=(\d+)-/.exec(req.headers.get("range") || "");
+    if (askedStart && Number(askedStart[1]) >= obj.size) {
+      if ("body" in obj) obj.body.cancel().catch(() => {});
+      return new Response(null, { status: 416, headers: { "content-range": `bytes */${obj.size}` } });
+    }
     const headers = new Headers();
     obj.writeHttpMetadata(headers);
     headers.set("etag", obj.httpEtag);
     headers.set("accept-ranges", "bytes");
     headers.set("cache-control", "private, max-age=0");
     let status = 200;
-    const r = obj.range as { offset?: number; length?: number } | undefined;
-    if (req.headers.has("range") && r && r.offset !== undefined) {
-      const len = r.length ?? obj.size - r.offset;
-      headers.set("content-range", `bytes ${r.offset}-${r.offset + len - 1}/${obj.size}`);
+    const r = obj.range as { offset?: number; length?: number; suffix?: number } | undefined;
+    // "bytes=-N" (son N bayt) R2'de suffix olarak gelir; eskiden 200 + tam boy
+    // yazılıp yalnızca son kısım gönderiliyordu (bozuk yanıt).
+    const offset = r && r.offset !== undefined ? r.offset : r && r.suffix !== undefined ? Math.max(0, obj.size - r.suffix) : undefined;
+    if (req.headers.has("range") && r && offset !== undefined) {
+      const len = Math.min(r.length ?? obj.size - offset, obj.size - offset);
+      headers.set("content-range", `bytes ${offset}-${offset + len - 1}/${obj.size}`);
       headers.set("content-length", String(len));
       status = 206;
     } else {
@@ -702,6 +732,8 @@ export class Room extends DurableObject<Env> {
     // Oda uykuya geçip uyanınca durumu kalıcı depodan geri yükle.
     ctx.blockConcurrencyWhile(async () => {
       this.play = (await ctx.storage.get<PlayState>("play")) ?? this.play;
+      this.hold = (await ctx.storage.get<Room["hold"]>("hold")) ?? null;
+      this.ask = (await ctx.storage.get<Room["ask"]>("ask")) ?? null;
       this.shared = (await ctx.storage.get<Shared>("shared")) ?? null;
       this.sub = (await ctx.storage.get<SubState>("sub")) ?? null;
       this.link = (await ctx.storage.get<LinkState>("link")) ?? null;
@@ -771,9 +803,11 @@ export class Room extends DurableObject<Env> {
 
     this.sendTo(server, { type: "welcome", id: me.id, storage: !!this.env.FILES, shared: this.shared, ai: !!this.env.AI, resumed: !!old,
       alone: !this.openSockets().some((w) => (w.deserializeAttachment() as Attachment | null)?.id !== me.id) && !Object.keys(this.ghosts).length });
-    if (this.sub) this.sendTo(server, { type: "subtitle", ...this.sub, quiet: true });
-    if (this.link) this.sendTo(server, { type: "link", ...this.link, quiet: true });
-    if (this.torrent) this.sendTo(server, { type: "torrent", ...this.torrent, quiet: true });
+    // Kaldırılmış olanlar da bildirilir: bağlantı kopukken karşı taraf altyazıyı, linki
+    // ya da torrenti kaldırdıysa geri gelen tarafta eskisi ekranda kalıyordu.
+    this.sendTo(server, this.sub ? { type: "subtitle", ...this.sub, quiet: true } : { type: "subClear", quiet: true });
+    this.sendTo(server, this.link ? { type: "link", ...this.link, quiet: true } : { type: "link", url: "", quiet: true });
+    this.sendTo(server, this.torrent ? { type: "torrent", ...this.torrent, quiet: true } : { type: "torrent", url: "", quiet: true });
     this.sendTo(server, { type: "history", items: this.chat });
     this.sendTo(server, { type: "list", items: this.list });
     this.sendTo(server, this.stateMsg(""));
@@ -860,7 +894,7 @@ export class Room extends DurableObject<Env> {
         // sürer. (Bekleme silinirse film durmuş kalıyor, kendiliğinden devam etmiyordu.)
         if (m.type !== "seek") this.hold = null;
         this.clearAsk();
-        await this.ctx.storage.put("play", this.play);
+        await this.savePlay();
         this.broadcast({ ...this.stateMsg(me.name), byId: me.id, text: m.type });
         break;
       }
@@ -885,13 +919,13 @@ export class Room extends DurableObject<Env> {
           this.hold = { id: me.id, name: me.name };
           if (m.buf) { this.hold.buf = true; if (etaOk) this.hold.eta = Math.round(eta); }
           this.play = { playing: false, position: pos, serverTime: now, touched: true };
-          await this.ctx.storage.put("play", this.play);
+          await this.savePlay();
           this.broadcast({ ...this.stateMsg(me.name), byId: me.id, text: "stall" });
         } else {
           if (!this.hold || this.hold.id !== me.id) return;
           this.hold = null;
           this.play = { playing: true, position: this.play.position, serverTime: now + RESUME_LEAD_MS, touched: true };
-          await this.ctx.storage.put("play", this.play);
+          await this.savePlay();
           this.broadcast({ ...this.stateMsg(me.name), byId: me.id, text: "unstall" });
         }
         break;
@@ -901,13 +935,13 @@ export class Room extends DurableObject<Env> {
       case "readyAsk": {
         if (this.play.playing) return;
         this.ask = { id: me.id, name: me.name, ok: [] };
-        if (!(await this.maybeStart())) this.broadcast({ type: "ready", ask: this.ask });
+        if (!(await this.maybeStart())) { this.saveAsk(); this.broadcast({ type: "ready", ask: this.ask }); }
         break;
       }
       case "readyOk": {
         if (!this.ask || this.ask.id === me.id) return;
         if (!this.ask.ok.includes(me.id)) this.ask.ok.push(me.id);
-        if (!(await this.maybeStart())) this.broadcast({ type: "ready", ask: this.ask });
+        if (!(await this.maybeStart())) { this.saveAsk(); this.broadcast({ type: "ready", ask: this.ask }); }
         break;
       }
       case "readyCancel":
@@ -921,7 +955,7 @@ export class Room extends DurableObject<Env> {
         this.hold = null;
         this.clearAsk();
         this.play = { playing: true, position: pos, serverTime: now + 3000, touched: true };
-        await this.ctx.storage.put("play", this.play);
+        await this.savePlay();
         this.broadcast({ ...this.stateMsg(me.name), text: "countdown" });
         break;
       }
@@ -1207,9 +1241,12 @@ export class Room extends DurableObject<Env> {
       }
 
       case "signal": {
-        // Cihazdan cihaza aktarım için WebRTC mesajlarını yalnızca hedefe ilet.
+        // Cihazdan cihaza aktarım, ses ve kamera için WebRTC mesajlarını yalnızca hedefe ilet.
+        // Aynı sekme yeniden bağlanınca kimliği korunur; kapanmakta olan eski bağlantısı
+        // da aynı kimliği taşır, mesaj ona gidip kaybolmasın (açık olanlar arasında ara).
         if (typeof m.to !== "string" || m.data === undefined) return;
-        for (const other of this.ctx.getWebSockets()) {
+        for (const other of this.openSockets()) {
+          if (this.left.has(other)) continue;
           const a = other.deserializeAttachment() as Attachment;
           if (a.id === m.to) {
             this.sendTo(other, { type: "signal", fromId: me.id, from: me.name, data: m.data });
@@ -1274,6 +1311,7 @@ export class Room extends DurableObject<Env> {
     if (this.hold && this.hold.id === me.id) {
       // Film zaten durmuş bekliyor; kalanlar gidenin toparlanmasını beklemesin.
       this.hold = null;
+      await this.savePlay();
       this.broadcast({ ...this.stateMsg(me.name), byId: me.id, text: "left" }, rest);
     }
     if (this.ask) {
@@ -1294,7 +1332,7 @@ export class Room extends DurableObject<Env> {
       }
       this.play.playing = false;
       this.play.serverTime = now;
-      await this.ctx.storage.put("play", this.play);
+      await this.savePlay();
       this.broadcast({ ...this.stateMsg(me.name), byId: me.id, text: rewound ? "gone" : "left" }, rest);
     }
     this.broadcast({ type: "system", text: `${me.name} odadan ayrıldı`, time: now }, rest);
@@ -1307,6 +1345,21 @@ export class Room extends DurableObject<Env> {
   private currentPos(now: number): number {
     const p = this.play;
     return p.playing ? p.position + Math.max(0, now - p.serverTime) / 1000 : p.position;
+  }
+
+  // Bekleme (hold) oynatma durumuyla birlikte saklanır: oda uykuya geçip uyanınca
+  // kaybolursa takılan taraf "devam" diyemiyor, film durmuş kalıyordu.
+  private async savePlay() {
+    await this.ctx.storage.put("play", this.play);
+    if (this.hold) await this.ctx.storage.put("hold", this.hold);
+    else await this.ctx.storage.delete("hold");
+  }
+
+  // "Hazır mısın?" sorusu da uykuda kaybolmasın (yoksa "Hazırım" boşa gider).
+  // Yazma sırası Durable Object'te korunur; beklemeye gerek yok.
+  private saveAsk() {
+    if (this.ask) this.ctx.storage.put("ask", this.ask).catch(() => {});
+    else this.ctx.storage.delete("ask").catch(() => {});
   }
 
   private async saveGhosts() {
@@ -1333,6 +1386,7 @@ export class Room extends DurableObject<Env> {
   private clearAsk(sockets = this.openSockets()) {
     if (!this.ask) return;
     this.ask = null;
+    this.saveAsk();
     this.broadcast({ type: "ready", ask: null }, sockets);
   }
 
@@ -1345,9 +1399,10 @@ export class Room extends DurableObject<Env> {
       .filter((a) => a.id !== ask.id && a.file);
     if (need.some((a) => !ask.ok.includes(a.id))) return false;
     this.ask = null;
+    this.saveAsk();
     this.hold = null;
     this.play = { playing: true, position: this.play.position, serverTime: Date.now() + 3000, touched: true };
-    await this.ctx.storage.put("play", this.play);
+    await this.savePlay();
     this.broadcast({ type: "ready", ask: null }, sockets);
     this.broadcast({ ...this.stateMsg(ask.name), text: "countdown" }, sockets);
     return true;

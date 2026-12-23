@@ -29,6 +29,9 @@ function recoveryDialog(inner) {
   document.body.appendChild(el);
   recEl = el;
   requestAnimationFrame(() => el.classList.add("open"));
+  // Klavye ve kumanda pencerenin içinden başlasın (arkadaki formda kalmasın); yeni kod
+  // sorusunda yanlışlıkla Enter eski kodu geçersiz kılmasın diye odak "Vazgeç"te.
+  setTimeout(() => { if (recEl === el) { const f = el.querySelector(inner.includes("recNew") ? ".recDone" : ".endAskCard button"); if (f) f.focus({ preventScroll: true }); } }, 0);
   return el;
 }
 

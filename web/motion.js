@@ -8,6 +8,8 @@
   const root = document.documentElement;
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   const isTv = () => root.classList.contains("tv");
+  // Hafif kip (zayıf cihaz, index.html swLiteSync): afiş belirme hareketleri TV'deki gibi yok.
+  const light = () => isTv() || root.classList.contains("lite");
   // Ayarlar > Az hareket (sw-calm) sistem ayarı gibi davranır.
   try { if (localStorage.getItem("sw-calm") === "1") root.classList.add("calm"); } catch {}
   const calm = () => reduce.matches || root.classList.contains("calm");
@@ -44,7 +46,7 @@
   // TV: afiş belirme hareketi yok. Yüzlerce afişi izleyen gözcü ve kayarken oynayan
   // animasyonlar zayıf TV işlemcisinde kumandayı ağırlaştırıyordu.
   function rise(el) {
-    if (!io || calm() || isTv()) return;
+    if (!io || calm() || light()) return;
     const k = keyOf(el);
     const now = Date.now();
     const last = seen.get(k);
@@ -57,7 +59,7 @@
 
   // ---------- Afiş resimleri yüklenince belirir ----------
   function fadeImg(img) {
-    if (calm() || isTv() || img.complete || !img.closest(".poster")) return;
+    if (calm() || light() || img.complete || !img.closest(".poster")) return;
     img.classList.add("mxImg");
     const on = () => img.classList.add("mxImgOn");
     img.addEventListener("load", on, { once: true });
@@ -71,6 +73,11 @@
   new MutationObserver((muts) => {
     let chatAdds = [];
     for (const m of muts) {
+      // Hata yazısı görünürken yeni bir hata gelince (ör. ikinci kez yanlış şifre) yeniden sallanır.
+      const t = m.target;
+      if (m.addedNodes.length && t.classList && t.classList.contains("joinErr") && !t.hidden && !calm()) {
+        t.style.animation = "none"; void t.offsetWidth; t.style.animation = "";
+      }
       for (const n of m.addedNodes) {
         if (n.nodeType !== 1) continue;
         if (m.target === msgs) { chatAdds.push(n); continue; }
@@ -149,38 +156,222 @@
       }
       lastOn = on;
     };
-    new MutationObserver(place).observe(nav, { subtree: true, attributes: true, attributeFilter: ["class"], childList: true });
+    // Ölçüm karede bir kez: sınıf değişir değişmez okumak yerleşimi betiğin ortasında zorluyordu.
+    let placeRaf = 0;
+    const placeSoon = () => { if (!placeRaf) placeRaf = requestAnimationFrame(() => { placeRaf = 0; place(); }); };
+    new MutationObserver(placeSoon).observe(nav, { subtree: true, attributes: true, attributeFilter: ["class"], childList: true });
     if ("ResizeObserver" in window) new ResizeObserver(() => { ind.classList.add("still"); place(); }).observe(nav);
     nav.addEventListener("animationend", (e) => { if (e.animationName === "mxBounce") e.target.classList.remove("mxBounce"); });
     place();
   }
 
-  // ---------- Bildirim (toast) her ekranda görünsün ----------
-  // app.js'teki toast() odanın içindeki #toast'u kullanır. Oda kapalıyken (ana sayfa,
-  // Ayarlar, Profil, kurtarma kodu penceresi) "Kod kopyalandı" gibi yazılar hiç
-  // görünmüyordu. Oda açık değilse aynı görünümde, sayfanın üstünde sabit bir kopya çıkar.
-  if (typeof window.toast === "function") {
-    const roomToast = window.toast;
-    let gEl = null, gTimer = 0;
-    window.toast = function (text) {
-      const app = document.getElementById("app");
-      if (app && !app.hidden) return roomToast(text);
-      if (!gEl) {
-        gEl = document.createElement("div");
-        gEl.className = "toast gToast";
-        gEl.setAttribute("role", "status");
-        gEl.setAttribute("aria-live", "polite");
-        gEl.hidden = true;
-        document.body.appendChild(gEl);
+  // ---------- Durum yazıları yerinde değişir ----------
+  // transitions.dev "Text states swap" (04): "Senkron" ↔ "Eşitleniyor…" gibi yazılar bir
+  // anda zıplamak yerine hafifçe aşağıdan süzülür. Aynı yazı yeniden yazılırsa oynamaz.
+  for (const id of ["syncState", "readyText"]) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    let last = el.textContent;
+    new MutationObserver(() => {
+      const now = el.textContent;
+      if (now === last) return;
+      last = now;
+      if (calm() || !el.getClientRects().length) return;
+      restart(el, "mxSwap");
+    }).observe(el, { childList: true, characterData: true, subtree: true });
+    el.addEventListener("animationend", (e) => { if (e.animationName === "mxSwap") el.classList.remove("mxSwap"); });
+  }
+
+  // ---------- Sekme grupları: seçili zemin kayar ----------
+  // transitions.dev "Tabs sliding" (16): seçili düğmenin zemini yerine ayrı bir hap çizilir
+  // ve yeni seçilene kayar. Ana sayfanın tür sırası (Tümü / Filmler …) ve iki-üç seçenekli
+  // sekmeler (.catTabs). #pgTabs ve giriş sekmeleri polish.css'te zaten kayıyor. TV'de yok.
+  const PILLS = ".kindRow, .catTabs:not(#pgTabs)";
+  const pillRO = "ResizeObserver" in window ? new ResizeObserver((es) => {
+    for (const e of es) { const box = e.target.closest(PILLS); if (box && box._mxPill) box._mxPill(true); }
+  }) : null;
+  function pill(box) {
+    if (box._mxPill || isTv() || !pillRO) return;
+    const p = document.createElement("span");
+    p.className = "mxPill still";
+    p.setAttribute("aria-hidden", "true");
+    box.prepend(p);
+    box.classList.add("mxPills");
+    const place = (still) => {
+      const on = box.querySelector(":scope > .on:not([hidden]):not(.mxPill)");
+      const show = !!on && on.offsetWidth > 0;
+      if (show) {
+        if (still) p.classList.add("still");
+        p.style.width = on.offsetWidth + "px";
+        p.style.height = on.offsetHeight + "px";
+        p.style.transform = `translate(${on.offsetLeft}px, ${on.offsetTop}px)`;
+        if (p.classList.contains("still")) requestAnimationFrame(() => requestAnimationFrame(() => p.classList.remove("still")));
       }
-      gEl.hidden = true;
-      void gEl.offsetWidth; // animasyonu baştan başlat
-      gEl.textContent = text;
-      gEl.hidden = false;
-      clearTimeout(gTimer);
-      gTimer = setTimeout(() => { gEl.hidden = true; }, 2400);
+      p.classList.toggle("mxPillShow", show);
+      box.classList.toggle("mxPillsOn", show);
+    };
+    box._mxPill = place;
+    // Sekme kodu bazen tüm çocukları dolaşıp "on" sınıfını değiştirir; hap etkilenmesin.
+    new MutationObserver((muts) => {
+      if (p.classList.contains("on")) p.classList.remove("on");
+      if (muts.some((m) => m.target !== p)) place(false);
+    }).observe(box, { subtree: true, attributes: true, attributeFilter: ["class", "hidden"], childList: true });
+    pillRO.observe(box);
+    for (const b of box.children) if (b !== p) pillRO.observe(b);
+    place(true);
+  }
+  const pillScan = (n) => {
+    if (n.matches(PILLS)) pill(n);
+    if (n.firstElementChild) for (const x of n.querySelectorAll(PILLS)) pill(x);
+  };
+  if (!isTv()) {
+    for (const x of document.querySelectorAll(PILLS)) pill(x);
+    new MutationObserver((muts) => {
+      for (const m of muts) for (const n of m.addedNodes) if (n.nodeType === 1 && n.className !== "mxPill") pillScan(n);
+    }).observe(document.body, { childList: true, subtree: true });
+  }
+
+  // ---------- Bildirim (toast): sıra, tür, süre ----------
+  // app.js'teki toast() tek bir #toast'u kullanıyordu: arka arkaya gelen iki yazıdan ilki
+  // hiç okunamadan siliniyor, uzun yazılar da 2,4 sn'de kayboluyordu. Burada yerine geçer:
+  // - Yeni yazı üstte çıkar, öncekiler aşağı kayar (en fazla 3); aynı yazı tekrar gelirse
+  //   yenisi eklenmez, süresi uzar.
+  // - Süre yazının uzunluğuna göre (2,4–8 sn); hata yazıları biraz daha uzun kalır.
+  // - Tür yazıdan anlaşılır (diğer dosyalar değişmeden): başarı yeşil onay işareti, hata kırmızı ünlem.
+  //   İsteyen toast(yazı, { type: "ok" | "err" | "info", ms }) ile açıkça verebilir.
+  // - Oda kapalıyken (ana sayfa, Ayarlar, pencereler) sayfanın üstünde sabit durur (.gToast).
+  // Ekran okuyucu için tek bir canlı bölge kullanılır; görünen balonlar aria-hidden.
+  // Geçiş: transitions.dev "Toast" ve "Banner stacking" tariflerinden uyarlandı (motion.css).
+  if (typeof window.toast === "function") {
+    const ERR = /(?:amadı|emedi|amıyor|emiyor|mıyor|miyor|muyor|müyor|madı\b|medi\b|verilmedi|bulunamadı|desteklemiyor|kesildi|koptu|bağlantı yok|çok büyük|gelmiyor|olmadı|hata)/i;
+    const OK = /(?:kopyalandı|eklendi|kaydedildi|silindi|bitti|yüklendi|yeniden bağlandı|eşitlendi|giriş yapıldı|gösterildi|çağrıldı|atlandı|açıldı\s*·|altyazı açıldı)/i;
+    const typeOf = (t) => (ERR.test(t) ? "err" : OK.test(t) ? "ok" : "info");
+    const ICON = {
+      ok: '<svg class="mxTIco" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9"/><path d="M6 10.4l2.6 2.6L14 7.6"/></svg>',
+      err: '<svg class="mxTIco" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9"/><path d="M10 5.6v5.4"/><path d="M10 14.2v.2"/></svg>',
+    };
+    const MAX = 3, GAP = 6;
+    let stack = []; // en yeni başta: { el, text, timer, box }
+    let sr = null, srErr = null;
+    const live = (text, err) => {
+      if (!sr) {
+        const mk = (assertive) => {
+          const x = document.createElement("div");
+          x.className = "mxSr";
+          x.setAttribute("aria-live", assertive ? "assertive" : "polite");
+          x.setAttribute("role", assertive ? "alert" : "status");
+          document.body.appendChild(x);
+          return x;
+        };
+        sr = mk(false); srErr = mk(true);
+      }
+      const r = err ? srErr : sr;
+      r.textContent = "";
+      setTimeout(() => { r.textContent = text; }, 30);
+    };
+    const layout = () => {
+      let y = 0;
+      stack.forEach((t, i) => {
+        t.el.style.setProperty("--mxTy", y + "px");
+        t.el.classList.toggle("mxTOld", i > 0);
+        y += t.el.offsetHeight + GAP;
+      });
+    };
+    const drop = (t, now) => {
+      clearTimeout(t.timer);
+      stack = stack.filter((x) => x !== t);
+      if (now || calm()) t.el.remove();
+      else {
+        t.el.classList.add("mxTOut");
+        setTimeout(() => t.el.remove(), 260);
+      }
+      layout();
+    };
+    const arm = (t, ms) => {
+      clearTimeout(t.timer);
+      const go = () => { t.timer = setTimeout(() => drop(t), ms); };
+      // Sekme arka plandayken süre işlemesin; dönünce okunabilsin.
+      if (document.hidden) {
+        const v = () => { if (!document.hidden) { document.removeEventListener("visibilitychange", v); go(); } };
+        document.addEventListener("visibilitychange", v);
+      } else go();
+    };
+    window.toast = function (text, opts) {
+      text = String(text == null ? "" : text);
+      if (!text) return;
+      const o = opts && typeof opts === "object" ? opts : {};
+      const type = o.type || typeOf(text);
+      const ms = o.ms || Math.min(8000, 2400 + Math.max(0, text.length - 28) * 45 + (type === "err" ? 1000 : 0));
+      const app = document.getElementById("app");
+      const anchor = document.getElementById("toast");
+      const inRoom = !!(app && !app.hidden && anchor && anchor.parentNode);
+      const box = inRoom ? anchor.parentNode : document.body;
+      // Oda açıldı/kapandı: eski yerdeki balonlar hemen gider.
+      for (const t of stack.slice()) if (t.box !== box) drop(t, true);
+      live(text, type === "err");
+      const same = stack.find((t) => t.text === text);
+      if (same) {
+        arm(same, ms);
+        if (!calm()) restart(same.el, "mxTAgain");
+        return;
+      }
+      const el = document.createElement("div");
+      el.className = "toast mxT mxT-" + type + (inRoom ? "" : " gToast");
+      el.setAttribute("aria-hidden", "true");
+      el.innerHTML = ICON[type] || "";
+      const span = document.createElement("span");
+      span.className = "mxTTxt";
+      span.textContent = text;
+      el.appendChild(span);
+      if (inRoom) anchor.after(el); else box.appendChild(el);
+      const t = { el, text, box, timer: 0 };
+      stack.unshift(t);
+      while (stack.length > MAX) drop(stack[stack.length - 1]);
+      layout();
+      arm(t, ms);
     };
   }
+
+  // ---------- Bekleyen düğme: dönen halka ----------
+  // Birçok düğme işi bitene kadar kendini kapatıyor (disabled) ama bekleme belli olmuyordu.
+  // Tıklama sırasında kapanan ve yazısı değişmeyen düğme "bekliyor" sayılır. transitions.dev
+  // "Button loading" (40): halka 300 ms gecikir (hızlı işte hiç görünmez), çıkınca en az
+  // 500 ms kalır, düğmenin genişliği değişmez. Yazısını değiştiren düğmeler (ör. "Listede"),
+  // kendi göstergesi olanlar (.busy, güncelleme kartı) ve oynatıcı düğmeleri dışarıda.
+  const LOAD_SKIP = ".updCard, .ctrls, .homeNav, .tile, .cwTile, .vmRow, .stRow";
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest && e.target.closest("button");
+    if (!b || b.disabled || b.closest(LOAD_SKIP)) return;
+    const text = b.textContent;
+    setTimeout(() => {
+      if (!b.disabled || !b.isConnected || b.textContent !== text || b.classList.contains("busy") || b.classList.contains("mxLoad")) return;
+      const t0 = performance.now();
+      const sp = document.createElement("span");
+      sp.className = "mxSpin";
+      sp.setAttribute("aria-hidden", "true");
+      sp.style.color = getComputedStyle(b).color;
+      if (getComputedStyle(b).position === "static") b.style.position = "relative";
+      b.appendChild(sp);
+      b.classList.add("mxLoad");
+      b.setAttribute("aria-busy", "true");
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        mo.disconnect();
+        clearTimeout(cap);
+        const shown = performance.now() - t0 - 300;
+        setTimeout(() => {
+          b.classList.remove("mxLoad");
+          b.removeAttribute("aria-busy");
+          sp.remove();
+        }, shown > 0 ? Math.max(0, 500 - shown) : 0);
+      };
+      const mo = new MutationObserver(() => { if (!b.disabled) finish(); });
+      mo.observe(b, { attributes: true, attributeFilter: ["disabled"] });
+      const cap = setTimeout(finish, 30000);
+    }, 0);
+  }, true);
 
   // ---------- Yeşil düğmelerde basılan yerden dalga ----------
   document.addEventListener("pointerdown", (e) => {

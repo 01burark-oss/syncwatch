@@ -16,6 +16,7 @@ let ws = null;
 let myName = "";
 let roomId = "";
 let reconnectDelay = 1000;
+let reconnectTimer = 0;
 
 let clockOffset = 0;      // sunucu saati - yerel saat (ms)
 let bestRtt = Infinity;
@@ -55,20 +56,47 @@ function normalizeCode(v) {
 // ---------- Hesap ----------
 // Önce oturum var mı bakılır; yoksa giriş/kayıt formu, varsa oda ekranı açılır.
 (async function initAuth() {
-  let me = null;
+  let me = null, trouble = false;
   const lead = $("joinLead"), leadText = lead.textContent;
-  // Sunucuya ulaşılamaması çıkış yapılmış demek değildir: giriş formu yerine yeniden denenir.
-  for (let wait = 1000; ; wait = Math.min(wait * 2, 5000)) {
-    try {
-      const r = await fetch("/api/auth/me", { cache: "no-store" });
-      const d = await r.json();
-      if (r.ok || r.status === 401) { me = d; break; }
-    } catch {}
-    lead.textContent = "Sunucuya ulaşılamadı, yeniden deneniyor…";
-    await new Promise((res) => setTimeout(res, wait));
-  }
+  // Bütün betikler yüklenmeden giriş/oda ekranı kurulmasın (arkadaşlar, ana sayfa vb.
+  // sonraki dosyalarda). Oturum sorusu index.html başında erkenden yola çıkar (swMeP).
+  const domReady = document.readyState !== "loading" ? Promise.resolve()
+    : new Promise((res) => document.addEventListener("DOMContentLoaded", res, { once: true }));
+  let early = window.swMeP;
+  window.swMeP = null;
+  const ask = (async () => {
+    // Sunucuya ulaşılamaması çıkış yapılmış demek değildir: giriş formu yerine yeniden denenir.
+    for (let wait = 1000; ; wait = Math.min(wait * 2, 5000)) {
+      try {
+        const r = await (early || fetch("/api/auth/me", { cache: "no-store" }));
+        early = null;
+        const d = await r.json();
+        if (r.ok || r.status === 401) return d;
+      } catch {}
+      early = null;
+      trouble = true;
+      // Sunucu yoksa son görülen ana sayfa da kalkar: "yeniden deneniyor" yazısı görünsün.
+      if (typeof homePreviewCancel === "function") homePreviewCancel();
+      lead.textContent = "Sunucuya ulaşılamadı, yeniden deneniyor…";
+      await new Promise((res) => setTimeout(res, wait));
+    }
+  })();
+  let done = false;
+  ask.then(() => { done = true; });
+  await domReady;
+  // Yanıt gelmediyse bu arada son görülen ana sayfa çizilir (home.js homePreview).
+  await Promise.resolve();
+  if (!done && !trouble && typeof homePreview === "function") homePreview();
+  me = await ask;
   lead.textContent = leadText;
-  if (me && me.ok) { startJoin(me.name); return; }
+  const pre = typeof homePreviewing === "function" ? homePreviewing() : "";
+  if (me && me.ok) {
+    if (pre && pre !== me.name) homePreviewCancel();
+    startJoin(me.name);
+    return;
+  }
+  if (pre) homePreviewCancel();
+  if (typeof catSnapClear === "function") catSnapClear(); // oturum yok: son görülenler de silinsin
   showAuth(me && me.signupCode);
 })();
 
@@ -80,7 +108,9 @@ function showAuth(needCode) {
     ? "Odaya girmek için önce giriş yap." : "Uzaktayken de aynı anda izleyin.";
   const last = safeGet("sw-user") || safeGet("sw-name") || "";
   $("authName").value = last;
-  (last ? $("authPass") : $("authName")).focus();
+  // TV'de yazı kutusuna kendiliğinden odaklanılmaz: ekran klavyesi açılıp telefonla giriş
+  // kodunu (QR) örtüyordu. Odağı tv.js ana düğmeye koyar.
+  if (!document.documentElement.classList.contains("tv")) (last ? $("authPass") : $("authName")).focus();
   const err = (t) => { $("authErr").textContent = t; $("authErr").hidden = !t; };
   const setMode = (m) => {
     mode = m;
@@ -162,11 +192,13 @@ $("logoutBtn").addEventListener("click", async () => {
   const ok = await fetch("/api/auth/logout", { method: "POST" }).then((r) => r.ok, () => false);
   if (!ok) { toast("Çıkış yapılamadı. İnternetini kontrol edip tekrar dene."); return; }
   try { sessionStorage.removeItem("sw-in"); } catch {}
+  if (typeof catSnapClear === "function") catSnapClear(); // son görülen ana sayfa bu hesabındı
   location.replace(location.pathname + location.search);
 });
 
 function startJoin(name) {
   myName = name;
+  if (typeof catSnapUse === "function") catSnapUse(name); // başka hesabın son görülenleri silinir
   $("whoName").textContent = name;
   $("joinForm").hidden = false;
   initJoin();
@@ -386,7 +418,9 @@ window.addEventListener("pagehide", () => { if (ws) { try { ws.close(1000, "leav
 function connect() {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const url = `${proto}//${location.host}/ws?room=${encodeURIComponent(roomId)}&cid=${clientId}` + (createRoom ? "&create=1" : "");
-  ws = new WebSocket(url);
+  clearTimeout(reconnectTimer);
+  reconnectTimer = 0;
+  const sock = ws = new WebSocket(url);
   let opened = false;
 
   ws.onopen = () => {
@@ -399,14 +433,21 @@ function connect() {
     ownPending = 0;
     for (let i = 0; i < 5; i++) setTimeout(sendPing, i * 200);
     if (myFile) send({ type: "file", file: myFile });
+    subFlushed = !!offlineSub;
+    const sub = offlineSub, off = offlineSubOff;
+    offlineSub = offlineSubOff = null;
+    if (sub) send(sub);
+    if (off) send(off);
   };
   ws.onmessage = (e) => {
+    if (ws !== sock) return; // bırakılmış eski bağlantıdan geç gelen mesaj
     lastHeard = Date.now();
     let m;
     try { m = JSON.parse(e.data); } catch { return; }
     onMessage(m);
   };
   ws.onclose = async (e) => {
+    if (ws !== sock) return; // yerine yenisi açıldı
     setConn(false);
     // Sekme çoğaltılınca kimlik de kopyalanır; ikisi birbirini odadan atıp dururdu.
     // Yerini başkası aldıysa bu sekme yeni bir kimlikle girer.
@@ -417,8 +458,10 @@ function connect() {
         const r = await fetch("/api/auth/me", { cache: "no-store" });
         if (r.status === 401) { location.reload(); return; }
       } catch {}
+      if (ws !== sock) return; // beklerken başka yoldan yeniden bağlanıldı
     }
-    setTimeout(connect, reconnectDelay);
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(connect, reconnectDelay);
     // Ücretsiz sunucu uykudan uyanırken ilk denemeler başarısız olabilir;
     // bekleme süresini kısa tutuyoruz ki uyanır uyanmaz bağlanalım.
     reconnectDelay = Math.min(reconnectDelay * 2, 5000);
@@ -444,8 +487,14 @@ let crashedOpening = null;
   } catch {}
 })();
 
+// Bağlantı yokken eklenen / kaldırılan altyazı kaybolmasın: sonuncusu bağlanınca gönderilir
+// (kopukken yapılan oynat/durdur gibi, kopuk tarafın son eylemi geçerli olur).
+let offlineSub = null, offlineSubOff = null;
+let subFlushed = false;
 function send(m) {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
+  else if (m && (m.type === "subtitle" || m.type === "subClear")) { offlineSub = m; offlineSubOff = null; }
+  else if (m && m.type === "subOffset") offlineSubOff = m;
 }
 
 let soloDrop = false;     // bağlantı koptuğunda odada başka kimse yoktu
@@ -472,16 +521,31 @@ function sendPing() { send({ type: "ping", t: Date.now() }); }
 // Yarı açık bağlantı (Wi-Fi uyudu, TV bekleme kipinden döndü): soket açık görünür ama
 // hiçbir şey gelmez. 25 sn boyunca sunucudan tek mesaj gelmezse kapatıp yeniden bağlan.
 let lastHeard = Date.now();
+function dropSilent() {
+  lastHeard = Date.now();
+  const old = ws;
+  try { old.close(4001, "sessiz"); } catch {}
+  // close() kapanış el sıkışmasını bekler; ölü bağlantıda hiç bitmeyebilir.
+  setTimeout(() => { if (ws === old && old.onclose) { const f = old.onclose; old.onclose = null; old.onmessage = null; f({ code: 4001 }); } }, 3000);
+}
 setInterval(() => {
   sendPing();
-  if (ws && ws.readyState === WebSocket.OPEN && Date.now() - lastHeard > 25000) {
-    lastHeard = Date.now();
-    const old = ws;
-    try { old.close(4001, "sessiz"); } catch {}
-    // close() kapanış el sıkışmasını bekler; ölü bağlantıda hiç bitmeyebilir.
-    setTimeout(() => { if (ws === old && old.onclose) { const f = old.onclose; old.onclose = null; old.onmessage = null; f({ code: 4001 }); } }, 3000);
-  }
+  if (ws && ws.readyState === WebSocket.OPEN && Date.now() - lastHeard > 25000) dropSilent();
 }, 10000);
+// Sekme öne gelince ya da ağ geri gelince 25 sn beklemeden yokla: telefon kilitten
+// açılınca bağlantı çoktan ölmüş olabilir. Kopuksa beklemeden yeniden bağlan.
+let probeAt = 0;
+function probeConn() {
+  if (!roomId || !ws || Date.now() - probeAt < 3000) return;
+  probeAt = Date.now();
+  if (ws.readyState === WebSocket.CLOSED && reconnectTimer) { reconnectDelay = 1000; connect(); return; }
+  if (ws.readyState !== WebSocket.OPEN) return;
+  const asked = Date.now(), sock = ws;
+  sendPing();
+  setTimeout(() => { if (ws === sock && sock.readyState === WebSocket.OPEN && lastHeard < asked) dropSilent(); }, 4000);
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") probeConn(); });
+window.addEventListener("online", probeConn);
 
 function onMessage(m) {
   switch (m.type) {
@@ -556,17 +620,21 @@ function onMessage(m) {
       }
       break;
     case "chat":
+      if (m.fromId === myId) chatArrived(m.text);
       if (Number(m.time) > lastChatT) lastChatT = Number(m.time);
       addChat(m.from, m.text, m.fromId ? m.fromId === myId : m.from === myName, m.time);
       break;
     case "history":
+      subFlushed = false; // bağlanınca gelen oda bilgileri bitti
       // Odaya girince (ya da bağlantı geri gelince) eski / kaçırılan mesajlar.
       for (const c of m.items || []) {
         const t = Number(c.time) || 0;
+        if (c.from === myName) chatArrived(c.text, t);
         if (t <= lastChatT) continue;
         lastChatT = t;
         addChat(c.from, c.text, c.from === myName, t, true);
       }
+      resendChats();
       break;
     case "film":
       if (typeof onFilmShown === "function") onFilmShown(m);
@@ -616,9 +684,17 @@ function onMessage(m) {
         if (typeof handleCamSignal === "function") handleCamSignal(m);
       } else if (typeof handleSignal === "function") handleSignal(m);
       break;
+    case "subClear":
+      // Bağlanınca sunucu odada altyazı olmadığını söyler (quiet): kopukken
+      // kaldırılmış olabilir. Ekranda bir şey yoksa dokunma, "kaldırdı" da deme.
+      if (m.quiet) {
+        if (subFlushed) break; // kopukken eklediğimiz altyazı az önce gönderildi, yankısı gelecek
+        if (typeof setSubs === "function" && typeof subName !== "undefined" && (subName || subCues.length)) setSubs("", [], 0);
+        break;
+      }
+    // falls through
     case "subtitle":
     case "subOffset":
-    case "subClear":
     case "subAuto":
       if (typeof onSubMessage === "function") onSubMessage(m);
       break;
@@ -1567,8 +1643,25 @@ $("chatForm").addEventListener("submit", (e) => {
   // Bağlantı yokken mesaj sessizce kaybolmasın; yazı kutuda kalsın.
   if (!ws || ws.readyState !== WebSocket.OPEN) { toast("Bağlantı yok, mesaj gönderilemedi"); return; }
   send({ type: "chat", text });
+  pendingChats.push({ text, ws, at: serverNow() });
+  if (pendingChats.length > 20) pendingChats.shift();
   $("chatInput").value = "";
 });
+// Gönderilip yankısı gelmemiş mesajlar. Bağlantı yarı açıkken (soket açık görünür ama
+// ulaşmaz) giden mesaj sessizce kayboluyordu: yeniden bağlanınca geçmişte yoksa yeniden gönderilir.
+const pendingChats = [];
+function chatArrived(text, time) {
+  // Geçmişten geliyorsa yalnızca gönderdikten sonra yazılmış olan sayılır (dünkü aynı "tamam" değil).
+  const i = pendingChats.findIndex((p) => p.text === text && (time == null || time >= p.at - 5000));
+  if (i >= 0) pendingChats.splice(i, 1);
+}
+function resendChats() {
+  for (const p of pendingChats) {
+    if (p.ws === ws) continue; // bu bağlantıdan gitti, yankısı yolda
+    p.ws = ws;
+    send({ type: "chat", text: p.text });
+  }
+}
 
 let lastSender = null;
 let lastChatT = 0;   // görülen son mesajın sunucu saati (geçmiş iki kez eklenmesin)

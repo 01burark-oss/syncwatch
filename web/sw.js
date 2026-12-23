@@ -66,6 +66,34 @@ self.addEventListener("push", (e) => {
   })());
 });
 
+// Tarayıcı aboneliği kendiliğinden yenilediyse (Firefox bunu yapar; abonelik süresi de
+// dolabilir) yenisini sunucuya bildir. Yoksa bildirimler uygulama yeniden açılana kadar
+// sessizce gelmez. Çerez bu istekte de gider (aynı site).
+self.addEventListener("pushsubscriptionchange", (e) => {
+  e.waitUntil((async () => {
+    const old = e.oldSubscription;
+    let sub = e.newSubscription;
+    try {
+      if (!sub) {
+        let key = old && old.options && old.options.applicationServerKey;
+        if (!key) {
+          const r = await fetch("/api/push/key", { cache: "no-store" });
+          const d = r.ok ? await r.json() : null;
+          if (!d || !d.key) return;
+          const bin = atob(d.key.replace(/-/g, "+").replace(/_/g, "/"));
+          key = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+        }
+        sub = await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+      }
+      const post = (path, body) => fetch(path, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+      });
+      await post("/api/push/subscribe", sub.toJSON());
+      if (old && old.endpoint && old.endpoint !== sub.endpoint) await post("/api/push/unsubscribe", { endpoint: old.endpoint });
+    } catch {}
+  })());
+});
+
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
   const url = new URL((e.notification.data && e.notification.data.url) || "/", self.location.origin).href;

@@ -42,11 +42,18 @@ function cwLoad() {
   if (cwLoading) return cwLoading;
   cwLoading = catApi("/api/continue").then((d) => {
     cwLoading = null;
-    if (d.items) { cwRetry = 0; cwSet(d.items); }
+    if (d.items) { cwRetry = 0; cwSet(d.items); catSnapPut("/api/continue", { items: d.items }); }
     // Liste hiç gelmediyse sıra ana sayfada eksik kalmasın: yeniden denenir (giriş yapılmışsa).
     else if (!cwLoaded && !$("joinForm").hidden && cwRetry < 6) setTimeout(cwLoad, 2000 * 2 ** cwRetry++);
   });
   return cwLoading;
+}
+// Açılış önizlemesi (home.js homePreview): son görülen sıra, liste gelene kadar.
+function cwPreview() {
+  const s = catSnapGet("/api/continue");
+  if (cwLoaded || !s || !Array.isArray(s.items)) return;
+  cwItems = s.items;
+  cwRenderHome();
 }
 const cwOf = (item) => cwItems.find((x) => tmKey(x) === tmKey(item));
 
@@ -476,7 +483,7 @@ function cwShowCard(next, mode, why) {
 
 // Bölüm bitti mi? Karşı taraf bir an önce bitirirse oda durur ve bizde "ended"
 // gelmez; bu yüzden sona çok yakın durmak da bitmiş sayılır.
-let cwEndKey = "";
+let cwEndKey = "", cwEndTry = 0, cwEndTryKey = "";
 async function cwOnEnd() {
   const dur = video.duration;
   if (!fileLoaded || !myFile || !nowTm || nowTm.type !== "tv" || !nowEp) return;
@@ -485,6 +492,7 @@ async function cwOnEnd() {
   const key = cwFileKey();
   if (key === cwEndKey || !cwWatched()) return;
   cwEndKey = key;
+  if (cwEndTryKey !== key) { cwEndTryKey = key; cwEndTry = 0; }
   if (!cwNext || cwNext.key !== key) {
     const b = cwBody();
     if (!b) return;
@@ -492,6 +500,12 @@ async function cwOnEnd() {
     await cwFinish({ ...b, pos: dur }, key);
   }
   const next = cwNext;
+  if ((!next || next.key !== key) && cwFileKey() === key && cwEndTry++ < 3) {
+    // Sunucuya ulaşılamadı: video bittiği için yeni timeupdate gelmez, kısa süre sonra yeniden dene.
+    cwEndKey = "";
+    setTimeout(cwEndSync, 4000 * cwEndTry);
+    return;
+  }
   if (!next || next.key !== key || next.none || cwFileKey() !== key) return;
   if (next.air) { cwShowCard(next, "wait"); return; }
   if (cwLocalNext(next) || cwTorrentCan()) cwShowCard(next, "count");

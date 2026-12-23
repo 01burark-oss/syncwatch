@@ -40,6 +40,7 @@ const stUI = (function () {
     calm: '<path d="M3.5 12c2-3 4-3 6 0s4 3 6 0 4-3 5 0"/>',
     plus: '<path d="M6 12h12M12 6v12"/>',
     signal: '<path d="M5 19.5v-3M9.7 19.5v-6.5M14.3 19.5V9.5M19 19.5v-14"/>',
+    lite: '<path d="M13 3.5 5.5 13h5.5l-1 7.5 7.5-9.5H12z"/>',
   };
   const svg = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[k]}</svg>`;
   const mk = (tag, cls, text) => {
@@ -347,6 +348,24 @@ const stUI = (function () {
       get: () => checked("smAvatar"),
       set: () => press("smAvatar"),
     });
+    // Hafif görünüm (sw-lite, index.html swLiteSync): kendiliğinden karar verilir; elle seçilen
+    // değer kendiliğinden olanla aynıysa saklanmaz, yani varsayılan "otomatik" kalır.
+    if (typeof window.swLiteSync === "function") {
+      const safeGetLite = () => { try { return localStorage.getItem("sw-lite"); } catch { return null; } };
+      toggle(g, {
+        icon: "lite", title: "Hafif görünüm",
+        desc: (on) => (on ? "Buzlu cam ve parlama efektleri azaltıldı" : "Kapalı · bütün efektler açık") +
+          (safeGetLite() == null ? " · otomatik" : ""),
+        get: () => document.documentElement.classList.contains("lite"),
+        set: (on) => {
+          try {
+            if (on === window.swLiteAuto()) localStorage.removeItem("sw-lite");
+            else localStorage.setItem("sw-lite", on ? "1" : "0");
+          } catch {}
+          window.swLiteSync();
+        },
+      });
+    }
     // TV kipi: TV'nin kendi uygulamasında hep açık (gizli); uygulamada ve ?tv=1 ile açılmışsa değiştirilebilir.
     const forcedTv = / SyncWatchTV/.test(UA);
     const storedTv = (() => { try { return localStorage.getItem("sw-tv") === "1"; } catch { return false; } })();
@@ -391,7 +410,11 @@ const stUI = (function () {
       icon: "calm", title: "Az hareket",
       desc: (on) => on ? "Geçişler ve canlandırmalar kapalı" : "Kapalı · geçişler yumuşak ve canlı",
       get: () => pref("sw-calm", false),
-      set: (on) => { safeSet("sw-calm", on ? "1" : "0"); document.documentElement.classList.toggle("calm", on); },
+      set: (on) => {
+        safeSet("sw-calm", on ? "1" : "0");
+        document.documentElement.classList.toggle("calm", on);
+        if (typeof window.swLiteSync === "function") { window.swLiteSync(); refresh(); } // hafif görünüm kendiliğindeyse o da değişir
+      },
     });
 
     // ---- Altyazı ----
@@ -550,8 +573,7 @@ const stUI = (function () {
 
 function drawSettings() { stUI.draw(); }
 function openSettings() {
-  showTab("settings");
-  drawSettings();
+  showTab("settings"); // showTab çizer (home.js); ikinci kez çizmek indirilenleri iki kez sayıyordu
   if (document.documentElement.classList.contains("tv")) {
     const first = document.querySelector("#stBody button.stRow, #stBody .stStepBtn");
     if (first) setTimeout(() => first.focus(), 0);

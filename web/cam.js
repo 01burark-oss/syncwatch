@@ -40,7 +40,11 @@ async function startCam() {
   } catch (err) {
     camBusy = false;
     setCamBtn();
-    toast(err && err.name === "NotFoundError" ? "Kamera bulunamadı" : "Kamera izni verilmedi");
+    const n = err && err.name;
+    toast(n === "NotFoundError" || n === "OverconstrainedError" ? "Kamera bulunamadı"
+      : n === "NotReadableError" || n === "AbortError" ? "Kamera açılamadı · başka bir uygulama kullanıyor olabilir"
+      : n === "NotAllowedError" || n === "SecurityError" ? "Kamera izni verilmedi · tarayıcının adres çubuğundan izin verebilirsin"
+      : "Kamera açılamadı");
     return;
   }
   // Kamera başka yerden kapatılırsa (izin geri alındı, cihaz çıkarıldı) düğme de kapansın.
@@ -84,7 +88,11 @@ function syncCamPeers() {
     if (!(camOn || m.cam) || m.away || myId > m.id) continue;
     const sig = (camOn ? "1" : "0") + (m.cam ? "1" : "0");
     const cp = cpeers.get(m.id);
-    if (cp && cp.sig === sig) continue;
+    if (cp && cp.sig === sig) {
+      // Sunucu bağlantısı geri geldi: kopukken gönderilen ICE yenileme kaybolmuş olabilir.
+      rtcKick(cp, camHealer(m.id, cp), false);
+      continue;
+    }
     closeCamPeer(m.id, false);
     callCamPeer(m.id, sig).catch((err) => console.warn("[SyncWatch] kamera", err));
   }
@@ -102,17 +110,51 @@ function newCamPeer(peerId, sig) {
   pc.onicecandidate = (e) => { if (e.candidate) sendSignal(peerId, { kind: "c-ice", candidate: e.candidate }); };
   pc.ontrack = (e) => {
     cp.stream = e.streams[0] || new MediaStream([e.track]);
+    // Görüntü gelmiyorsa (karşının uygulaması arka planda, kamerası durdu) donmuş
+    // kare ya da siyah kutu gösterilmesin; kareler gelince pencere geri gelir.
+    e.track.addEventListener("mute", () => { if (cpeers.get(peerId) === cp) renderCams(); });
+    e.track.addEventListener("unmute", () => { if (cpeers.get(peerId) === cp) renderCams(); });
     renderCams();
   };
   pc.onconnectionstatechange = () => {
-    if (pc.connectionState !== "failed") return;
     if (cpeers.get(peerId) !== cp) return;
+    rtcOnState(cp, camHealer(peerId, cp));
+    // Hiç bağlanamadıysa (ilk kurulum) eski yol: kapat, arayan taraf biraz sonra yeniden dener.
+    if (pc.connectionState !== "failed" || cp.connected) return;
     closeCamPeer(peerId, false);
     renderCams();
-    setTimeout(syncCamPeers, 2000); // arayan taraf yeniden dener
+    setTimeout(syncCamPeers, 2000);
   };
+  // Sinyal kaybolduysa bağlantı hiç kurulmaz ve aynı durumda yeniden denenmezdi.
+  cp.timer = setTimeout(() => {
+    if (cpeers.get(peerId) !== cp || pc.connectionState === "connected") return;
+    closeCamPeer(peerId, false);
+    renderCams();
+    syncCamPeers();
+  }, PEER_CONNECT_MS);
   return cp;
 }
+
+// Ağ değişince kamera bağlantısı da yıkılmadan ICE yenilenir (voice.js rtcHeal).
+function camHealer(peerId, cp) {
+  return {
+    alive: () => cpeers.get(peerId) === cp,
+    caller: () => !!myId && myId < peerId,
+    restart: () => { camChain = camChain.then(() => rtcStep(restartCamIce(peerId, cp))).catch((err) => console.warn("[SyncWatch] kamera", err)); },
+    ask: () => sendSignal(peerId, { kind: "c-restart" }),
+    rebuild: () => { closeCamPeer(peerId, false); renderCams(); syncCamPeers(); },
+    log: (t) => { if (typeof diag === "function") diag(`kamera: ${t}`); },
+  };
+}
+async function restartCamIce(peerId, cp) {
+  const h = camHealer(peerId, cp);
+  if (!h.alive()) return;
+  const sdp = await rtcRestartOffer(cp.pc, h.alive, null);
+  if (sdp) sendSignal(peerId, { kind: "c-offer", sdp, restart: true, oid: (cp.oid = rtcOid()) });
+}
+onNetworkChange(() => {
+  for (const [id, cp] of cpeers) if (cp.connected) rtcKick(cp, camHealer(id, cp), true);
+});
 
 function limitCamBitrate(pc) {
   for (const s of pc.getSenders()) {
@@ -133,18 +175,28 @@ async function callCamPeer(peerId, sig) {
   if (cpeers.get(peerId) !== cp) return;
   await cp.pc.setLocalDescription(offer);
   limitCamBitrate(cp.pc);
-  sendSignal(peerId, { kind: "c-offer", sdp: cp.pc.localDescription.sdp });
+  sendSignal(peerId, { kind: "c-offer", sdp: cp.pc.localDescription.sdp, oid: (cp.oid = rtcOid()) });
 }
 
 let camChain = Promise.resolve();
 function handleCamSignal(m) {
-  camChain = camChain.then(() => onCamSignal(m)).catch((err) => console.warn("[SyncWatch] kamera", err));
+  camChain = camChain.then(() => rtcStep(onCamSignal(m))).catch((err) => console.warn("[SyncWatch] kamera", err));
 }
 
 async function onCamSignal(m) {
   const from = m.fromId;
   const d = m.data;
   if (d.kind === "c-offer") {
+    if (d.restart) {
+      // ICE yenileme: aynı bağlantı kalır, yalnızca yeni adaylar.
+      const cp = cpeers.get(from);
+      if (!cp || !cp.pc.remoteDescription || cp.pc.signalingState !== "stable") { sendSignal(from, { kind: "c-reset" }); return; }
+      await cp.pc.setRemoteDescription({ type: "offer", sdp: d.sdp });
+      const answer = await cp.pc.createAnswer();
+      await cp.pc.setLocalDescription(answer);
+      sendSignal(from, { kind: "c-answer", sdp: cp.pc.localDescription.sdp, oid: d.oid });
+      return;
+    }
     closeCamPeer(from, false);
     const cp = newCamPeer(from, "");
     await cp.pc.setRemoteDescription({ type: "offer", sdp: d.sdp });
@@ -153,10 +205,12 @@ async function onCamSignal(m) {
     const answer = await cp.pc.createAnswer();
     await cp.pc.setLocalDescription(answer);
     limitCamBitrate(cp.pc);
-    sendSignal(from, { kind: "c-answer", sdp: cp.pc.localDescription.sdp });
+    sendSignal(from, { kind: "c-answer", sdp: cp.pc.localDescription.sdp, oid: d.oid });
   } else if (d.kind === "c-answer") {
     const cp = cpeers.get(from);
-    if (cp && cp.pc.signalingState === "have-local-offer") {
+    // Yalnızca son teklifin yanıtı: kamera açılıp kapanınca bağlantı yenilenir, eski
+    // teklifin geç gelen yanıtı yenisine uygulanmasın.
+    if (cp && cp.pc.signalingState === "have-local-offer" && (!d.oid || d.oid === cp.oid)) {
       await cp.pc.setRemoteDescription({ type: "answer", sdp: d.sdp });
       await flushCamIce(cp);
     }
@@ -165,6 +219,13 @@ async function onCamSignal(m) {
     if (!cp || !d.candidate) return;
     if (!cp.pc.remoteDescription) cp.pendingIce.push(d.candidate);
     else await cp.pc.addIceCandidate(d.candidate).catch(() => {});
+  } else if (d.kind === "c-restart") {
+    const cp = cpeers.get(from);
+    if (cp) rtcKick(cp, camHealer(from, cp), true);
+  } else if (d.kind === "c-reset") {
+    closeCamPeer(from, false);
+    renderCams();
+    syncCamPeers();
   } else if (d.kind === "c-bye") {
     closeCamPeer(from, false);
     renderCams();
@@ -181,6 +242,8 @@ function closeCamPeer(peerId, sayBye) {
   const cp = cpeers.get(peerId);
   if (!cp) return;
   cpeers.delete(peerId);
+  clearTimeout(cp.timer);
+  clearTimeout(cp.healTimer);
   if (sayBye) sendSignal(peerId, { kind: "c-bye" });
   try { cp.pc.close(); } catch {}
 }
@@ -282,6 +345,8 @@ function renderCams() {
     if (m.id === myId || !m.cam) continue;
     const cp = cpeers.get(m.id);
     if (!cp || !cp.stream) continue;
+    const vt = cp.stream.getVideoTracks()[0];
+    if (!vt || vt.muted || vt.readyState === "ended") continue;
     keep.add(m.id);
     camTile(m.id, m.name, cp.stream, false);
   }

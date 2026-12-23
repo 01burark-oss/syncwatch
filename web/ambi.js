@@ -16,12 +16,14 @@
   const tv = () => document.documentElement.classList.contains("tv");
   const deskMq = matchMedia("(min-width: 821px)");
 
-  // TV'de varsayılan kapalı: zayıf işlemcide görüntüyü yavaşlatıyor. Açan açık tutar.
+  // TV'de ve hafif kipte (zayıf cihaz, html.lite) varsayılan kapalı: zayıf işlemcide
+  // görüntüyü yavaşlatıyor. Açan açık tutar.
   const tvUa = / SyncWatchTV/.test(navigator.userAgent);
-  let on = !tvUa;
+  const lite = () => document.documentElement.classList.contains("lite");
+  let on = !tvUa && !lite();
   try {
     const v = localStorage.getItem(KEY);
-    on = v === "1" || (v !== "0" && !tvUa && localStorage.getItem("sw-tv") !== "1");
+    on = v === "1" || (v !== "0" && !tvUa && !lite() && localStorage.getItem("sw-tv") !== "1");
   } catch {}
   let fresh = true; // sonraki çizim yumuşatmadan, tam olarak
   let still = 0;    // durmuşken üst üste kaç kez çizdik
@@ -91,7 +93,7 @@
   let timer = 0;
   function start() {
     clearInterval(timer);
-    timer = setInterval(tick, tv() ? 220 : 120);
+    timer = setInterval(tick, tv() || lite() ? 220 : 120);
   }
   start();
   setTimeout(start, 1500); // tv.js sınıfı sonradan koyabilir
@@ -109,6 +111,13 @@
     const open = menu.hidden;
     closePlayerMenus();
     if (open) { render(); menu.hidden = false; pWrap.classList.add("menuOpen"); showCtrls(); }
+  });
+  // Hafif kip değişince (Ayarlar) elle seçilmemişse varsayılan da değişir.
+  window.addEventListener("swlite", () => {
+    let v = null;
+    try { v = localStorage.getItem(KEY); } catch {}
+    if (v == null) { on = !tvUa && !lite() && !tv(); render(); fresh = true; tick(); }
+    start();
   });
   $("smAmbi").addEventListener("click", (e) => {
     e.stopPropagation();
