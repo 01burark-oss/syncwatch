@@ -209,7 +209,7 @@ function bindSearch(input, box, onToggle, draw) {
     box.textContent = "";
     if (d.nokey) box.appendChild(catNote("Film kataloğu henüz ayarlanmadı. Adı yazıp Ekle'ye basarak listeye yine ekleyebilirsin."));
     else if (d.error) box.appendChild(catNote(d.error));
-    else if (!d.items.length) box.appendChild(catNote("Sonuç bulunamadı."));
+    else if (!d.items.length) box.appendChild(catNote("Bu adla bir film ya da dizi bulamadık. Yazımı değiştirip yeniden dene."));
     else if (draw) box.appendChild(draw(d.items));
     else for (const x of d.items) box.appendChild(searchRow(x));
     show(true);
