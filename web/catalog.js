@@ -43,6 +43,7 @@ function catGet(path, ttl = 10 * 60 * 1000) {
   rec.p = catApi(path).then((d) => {
     rec.done = true;
     if (d.error && catMemo.get(path) === rec) catMemo.delete(path);
+    else if (!d.error && CAT_SNAP_PATHS.test(path)) catSnapPut(path, d);
     return d;
   });
   catMemo.set(path, rec);
@@ -56,6 +57,66 @@ function catReady(path, ttl = 10 * 60 * 1000) {
 }
 function catForget(prefix) {
   for (const k of [...catMemo.keys()]) if (k.startsWith(prefix)) catMemo.delete(k);
+  if (catSnap) for (const k of Object.keys(catSnap.d)) if (k.startsWith(prefix)) { delete catSnap.d[k]; catSnapSave(); }
+}
+
+// Son görülen ana sayfa (uygulama açılınca beklemeden çizilir, arkada tazelenir).
+// Ana sayfa sıraları, tanıtım, öneriler, kategoriler ve "İzlemeye devam et" son
+// yanıtları bu cihazda hesap adıyla birlikte saklanır. Başka hesap girince ya da
+// çıkış yapılınca silinir; bir haftadan eskisi kullanılmaz.
+const CAT_SNAP_KEY = "sw-snap";
+const CAT_SNAP_PATHS = /^\/api\/tmdb\/(home|hero|recs|genres)(\?|$)/;
+const CAT_SNAP_MAX = 14;                    // en çok bu kadar adres (en eskisi düşer)
+const CAT_SNAP_AGE = 7 * 24 * 3600 * 1000;
+let catSnap = null;                         // { u: hesap, d: { adres: { t, v } } }
+try {
+  const s = JSON.parse(localStorage.getItem(CAT_SNAP_KEY) || "null");
+  if (s && typeof s.u === "string" && s.u && s.d && typeof s.d === "object") catSnap = s;
+} catch {}
+let catSnapTimer = 0;
+function catSnapSave() {
+  if (catSnapTimer) return;
+  // Yazma ana iş parçacığında: boşta yapılsın, art arda gelen yanıtlar tek yazımda.
+  catSnapTimer = setTimeout(() => {
+    const run = () => {
+      catSnapTimer = 0;
+      try {
+        if (catSnap) localStorage.setItem(CAT_SNAP_KEY, JSON.stringify(catSnap));
+        else localStorage.removeItem(CAT_SNAP_KEY);
+      } catch { try { localStorage.removeItem(CAT_SNAP_KEY); } catch {} }
+    };
+    if ("requestIdleCallback" in window) requestIdleCallback(run, { timeout: 3000 }); else run();
+  }, 1200);
+}
+// Önizlemede kim adına çizildiği (oturum henüz doğrulanmadı, home.js homePreview), sonra myName.
+let catPreviewUser = "";
+const catSnapOwner = () => myName || catPreviewUser;
+function catSnapPut(path, v) {
+  const u = catSnapOwner();
+  if (!u) return;
+  if (!catSnap || catSnap.u !== u) catSnap = { u, d: {} };
+  delete catSnap.d[path];
+  catSnap.d[path] = { t: Date.now(), v };
+  const keys = Object.keys(catSnap.d);
+  for (let i = 0; i < keys.length - CAT_SNAP_MAX; i++) delete catSnap.d[keys[i]];
+  catSnapSave();
+}
+// Saklanan yanıt (yalnızca o hesabınsa). user verilmezse açık hesap.
+function catSnapGet(path, user) {
+  const u = user || catSnapOwner();
+  const e = catSnap && u && catSnap.u === u && catSnap.d[path];
+  return e && Date.now() - e.t < CAT_SNAP_AGE ? e.v : null;
+}
+const catSnapUser = () => (catSnap ? catSnap.u : "");
+// Giriş yapılan hesap saklanandan farklıysa (ya da çıkışta) eskiler silinir.
+function catSnapUse(name) {
+  if (catSnap && catSnap.u !== name) { catSnap = null; catSnapSave(); }
+}
+function catSnapClear() {
+  catSnap = null;
+  clearTimeout(catSnapTimer);
+  catSnapTimer = 0;
+  try { localStorage.removeItem(CAT_SNAP_KEY); } catch {}
 }
 
 function catEl(tag, cls, text) {
@@ -95,7 +156,9 @@ function posterEl(item, cls, size) {
     img.src = TM_IMG + w + item.poster;
     // Telefon ve yüksek çözünürlüklü ekranlarda afiş bulanık görünmesin: iki kat boy.
     // TV'de değil: az bellekli çubuklarda onlarca büyük afiş ana sayfayı ağırlaştırır.
-    if (TM_IMG_2X[w] && !document.documentElement.classList.contains("tv")) img.srcset = `${img.src} 1x, ${TM_IMG + TM_IMG_2X[w] + item.poster} 2x`;
+    // Hafif kipte de (az bellekli cihaz) tek boy.
+    const rc = document.documentElement.classList;
+    if (TM_IMG_2X[w] && !rc.contains("tv") && !rc.contains("lite")) img.srcset = `${img.src} 1x, ${TM_IMG + TM_IMG_2X[w] + item.poster} 2x`;
     // Yalnızca resmin yerine baş harf (afişin üstündeki IMDb rozeti kalsın).
     img.addEventListener("error", () => { img.replaceWith((item.title || "?").slice(0, 1).toLocaleUpperCase("tr")); });
     box.appendChild(img);

@@ -8,6 +8,8 @@
   const root = document.documentElement;
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   const isTv = () => root.classList.contains("tv");
+  // Hafif kip (zayıf cihaz, index.html swLiteSync): afiş belirme hareketleri TV'deki gibi yok.
+  const light = () => isTv() || root.classList.contains("lite");
   // Ayarlar > Az hareket (sw-calm) sistem ayarı gibi davranır.
   try { if (localStorage.getItem("sw-calm") === "1") root.classList.add("calm"); } catch {}
   const calm = () => reduce.matches || root.classList.contains("calm");
@@ -44,7 +46,7 @@
   // TV: afiş belirme hareketi yok. Yüzlerce afişi izleyen gözcü ve kayarken oynayan
   // animasyonlar zayıf TV işlemcisinde kumandayı ağırlaştırıyordu.
   function rise(el) {
-    if (!io || calm() || isTv()) return;
+    if (!io || calm() || light()) return;
     const k = keyOf(el);
     const now = Date.now();
     const last = seen.get(k);
@@ -57,7 +59,7 @@
 
   // ---------- Afiş resimleri yüklenince belirir ----------
   function fadeImg(img) {
-    if (calm() || isTv() || img.complete || !img.closest(".poster")) return;
+    if (calm() || light() || img.complete || !img.closest(".poster")) return;
     img.classList.add("mxImg");
     const on = () => img.classList.add("mxImgOn");
     img.addEventListener("load", on, { once: true });
@@ -154,7 +156,10 @@
       }
       lastOn = on;
     };
-    new MutationObserver(place).observe(nav, { subtree: true, attributes: true, attributeFilter: ["class"], childList: true });
+    // Ölçüm karede bir kez: sınıf değişir değişmez okumak yerleşimi betiğin ortasında zorluyordu.
+    let placeRaf = 0;
+    const placeSoon = () => { if (!placeRaf) placeRaf = requestAnimationFrame(() => { placeRaf = 0; place(); }); };
+    new MutationObserver(placeSoon).observe(nav, { subtree: true, attributes: true, attributeFilter: ["class"], childList: true });
     if ("ResizeObserver" in window) new ResizeObserver(() => { ind.classList.add("still"); place(); }).observe(nav);
     nav.addEventListener("animationend", (e) => { if (e.animationName === "mxBounce") e.target.classList.remove("mxBounce"); });
     place();

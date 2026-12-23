@@ -229,10 +229,13 @@ function renderSubNow(force) {
   subLayer.innerHTML = html;
   subLayer.hidden = !html;
 }
+// Altyazı yokken her karede uyanmasın (ana sayfada da sürekli kare istiyordu, zayıf
+// cihazda boşuna iş): o zaman 250 ms'de bir bakılır, altyazı gelince karede bir.
 (function loop() {
+  const busy = subCues.length || assInst;
   if (subCues.length) renderSubNow(false);
   if (assInst) assApply();
-  requestAnimationFrame(loop);
+  if (busy) requestAnimationFrame(loop); else setTimeout(loop, 250);
 })();
 
 // ---------- Görünüm (boyut ve konum, bu cihaza özel) ----------

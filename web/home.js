@@ -36,6 +36,13 @@ function recRow(title, items, subOf, hint, onAll) {
 // ---------- Kategoriler ----------
 async function getGenres() {
   if (genreList) return genreList;
+  // Son görülen liste varsa beklemeden o; arkada tazelenir.
+  const snap = catSnapGet("/api/tmdb/genres");
+  if (snap && Array.isArray(snap.movie)) {
+    genreList = snap;
+    catGet("/api/tmdb/genres", 24 * 3600 * 1000).then((d) => { if (d && Array.isArray(d.movie)) genreList = d; });
+    return genreList;
+  }
   const d = await catGet("/api/tmdb/genres", 24 * 3600 * 1000);
   if (d && Array.isArray(d.movie)) genreList = d;
   return genreList || { movie: [], tv: [] };
@@ -209,35 +216,11 @@ function homeSkeleton(rows) {
 }
 const homePath = (kind) => "/api/tmdb/home" + (kind === "all" ? "" : "?type=" + kind);
 const HOME_TTL = 10 * 60 * 1000;
-async function loadHome(force) {
-  if (homeGenre) return;
-  if (!force && Date.now() - homeLoaded < HOME_TTL) return;
-  homeLoaded = Date.now();
-  const my = ++homeSeq;
-  const kind = homeKind;
-  drawKindBar();
-  if (typeof heroLoad === "function") heroLoad(kind);
-  const box = $("homeRows");
-  const withRecs = kind === "all" || kind === "movie" || kind === "tv";
-  // Sekmeler arası geçişte sayfa boşalıp titremesin: daha önce açılmış tür bellekten
-  // aynı karede çizilir (catGet); yoksa eski sıralar soluk kalır, yenisi gelince
-  // yerine geçer. İlk açılışta afiş iskeleti görünür.
-  const ready = catReady(homePath(kind), HOME_TTL) && (!withRecs || catReady("/api/tmdb/recs", HOME_TTL));
-  if (!ready) {
-    if (!box.children.length || box.firstElementChild.classList.contains("skelBox")) {
-      box.textContent = "";
-      box.appendChild(homeSkeleton(3));
-    } else if (force) { box.style.minHeight = box.offsetHeight + "px"; box.classList.add("homeSwap"); }
-  }
-  const [recs, home] = await Promise.all([
-    withRecs ? catGet("/api/tmdb/recs", HOME_TTL) : Promise.resolve({}),
-    catGet(homePath(kind), HOME_TTL),
-  ]);
-  if (my !== homeSeq || homeGenre) return;
-  box.classList.remove("homeSwap");
+// Sıraları çizer (hem saklanan son yanıttan hem tazesinden).
+function homeFrag(kind, withRecs, recs, home) {
   const frag = document.createDocumentFragment();
-  if (home.nokey) { frag.appendChild(catNote("Film kataloğu henüz ayarlanmadı.")); homeLoaded = 0; }
-  else if (home.error) { frag.appendChild(homeRetry(home.error)); homeLoaded = 0; }
+  if (home.nokey) frag.appendChild(catNote("Film kataloğu henüz ayarlanmadı."));
+  else if (home.error) frag.appendChild(homeRetry(home.error));
   else {
     const recItems = (recs.items || []).filter((x) => kind === "all" || x.type === kind);
     if (withRecs && recItems.length >= 4 && recs.basis === "likes") {
@@ -253,8 +236,53 @@ async function loadHome(force) {
     }
     if (!frag.children.length) frag.appendChild(catNote("Şu an gösterilecek bir şey yok."));
   }
+  return frag;
+}
+async function loadHome(force) {
+  if (homeGenre) return;
+  if (!force && Date.now() - homeLoaded < HOME_TTL) return;
+  homeLoaded = Date.now();
+  const my = ++homeSeq;
+  const kind = homeKind;
+  drawKindBar();
+  if (typeof heroLoad === "function") heroLoad(kind);
+  const box = $("homeRows");
+  const withRecs = kind === "all" || kind === "movie" || kind === "tv";
+  // Sekmeler arası geçişte sayfa boşalıp titremesin: daha önce açılmış tür bellekten
+  // aynı karede çizilir (catGet); yoksa bu cihazda son görülen sıralar (catSnapGet)
+  // hemen çizilip arkada tazelenir; o da yoksa eski sıralar soluk kalır, yenisi gelince
+  // yerine geçer. İlk açılışta afiş iskeleti görünür.
+  const ready = catReady(homePath(kind), HOME_TTL) && (!withRecs || catReady("/api/tmdb/recs", HOME_TTL));
+  let stale = null;
+  if (!ready) {
+    const sh = catSnapGet(homePath(kind));
+    const sr = withRecs ? catSnapGet("/api/tmdb/recs") : {};
+    if (sh && sh.rows) {
+      stale = { home: sh, recs: sr || {} };
+      box.style.minHeight = "";
+      box.classList.remove("homeSwap");
+      box.replaceChildren(homeFrag(kind, withRecs, stale.recs, stale.home));
+    } else if (!box.children.length || box.firstElementChild.classList.contains("skelBox")) {
+      box.textContent = "";
+      box.appendChild(homeSkeleton(3));
+    } else if (force) { box.style.minHeight = box.offsetHeight + "px"; box.classList.add("homeSwap"); }
+  }
+  let [recs, home] = await Promise.all([
+    withRecs ? catGet("/api/tmdb/recs", HOME_TTL) : Promise.resolve({}),
+    catGet(homePath(kind), HOME_TTL),
+  ]);
+  if (my !== homeSeq || homeGenre) return;
+  box.classList.remove("homeSwap");
+  if (home.nokey || home.error) homeLoaded = 0;
+  if (stale) {
+    // Tazesi gelmediyse (bağlantı yok, oturum henüz doğrulanmadı) son görülen kalır.
+    if (home.error) return;
+    if (recs.error) recs = stale.recs;
+    // Değişmediyse yeniden çizilmez: afişler yeniden inmesin, kaydırma ve odak kaybolmasın.
+    if (JSON.stringify(home) === JSON.stringify(stale.home) && JSON.stringify(recs) === JSON.stringify(stale.recs)) return;
+  }
   // Tek seferde değiştir: ara karede boş sayfa görünmesin.
-  box.replaceChildren(frag);
+  box.replaceChildren(homeFrag(kind, withRecs, recs, home));
   requestAnimationFrame(() => { if (my === homeSeq) box.style.minHeight = ""; });
   getGenres(); // Filmler / Diziler'e geçince kategori düğmeleri beklemeden çizilsin
 }
@@ -505,6 +533,14 @@ document.addEventListener("keydown", (e) => {
 // Alt çubuk yalnızca giriş yapılmışken görünür (joinForm görünürse giriş yapılmıştır).
 function syncTabs() {
   const on = !$("joinForm").hidden;
+  if (on && joinEl.classList.contains("preAuth")) {
+    // Önizlemedeki ana sayfa gerçek oldu: aynı yerde kalır, hesaba ait kısımlar da yüklenir.
+    joinEl.classList.remove("preAuth");
+    joinEl.inert = false;
+    catPreviewUser = "";
+    if (joinEl.dataset.tab === "home") { loadHome(); if (typeof cwLoad === "function") cwLoad(); }
+    return;
+  }
   if (on === joinEl.classList.contains("tabs")) return;
   joinEl.classList.toggle("tabs", on);
   if (!on) return;
@@ -513,6 +549,42 @@ function syncTabs() {
   showTab(p.get("oda") || p.get("yok") || !$("joinErr").hidden ? "watch" : "home");
 }
 new MutationObserver(syncTabs).observe($("joinForm"), { attributes: true, attributeFilter: ["hidden"] });
+
+// ---------- Açılışta önizleme ----------
+// Oturum sorusu (/api/auth/me) yanıtlanmadan, bu cihazda son giren hesabın son gördüğü
+// ana sayfa çizilir (catSnapGet). Oturum doğrulanınca sayfa olduğu gibi kalır ve tazelenir;
+// başka hesap ya da oturum yoksa önizleme kalkar, giriş ekranı açılır. Önizlemede
+// dokunulamaz (inert): henüz hesap doğrulanmadı.
+function homePreview() {
+  const u = catSnapUser();
+  const p = new URLSearchParams(location.search);
+  p.delete("tv");
+  if (!u || [...p.keys()].length || joinEl.classList.contains("tabs") || !catSnapGet(homePath(homeKind), u)) return false;
+  catPreviewUser = u;
+  joinEl.inert = true;
+  joinEl.classList.add("tabs", "preAuth");
+  joinEl.dataset.tab = "home";
+  for (const b of $("homeNav").children) b.classList.toggle("on", b.dataset.tab === "home");
+  if (typeof cwPreview === "function") cwPreview();
+  loadHome(true);
+  return true;
+}
+const homePreviewing = () => (joinEl.classList.contains("preAuth") ? catPreviewUser : "");
+function homePreviewCancel() {
+  if (!joinEl.classList.contains("preAuth")) return;
+  joinEl.classList.remove("tabs", "preAuth");
+  joinEl.inert = false;
+  catPreviewUser = "";
+  homeSeq++;
+  homeLoaded = 0;
+  $("homeRows").textContent = "";
+  if (typeof cwItems !== "undefined" && !cwLoaded) cwItems = [];
+  $("homeCont").hidden = true;
+  $("homeCont").textContent = "";
+  $("homeCont")._cwSig = "";
+  if (typeof heroClear === "function") heroClear();
+  catForget("/api/"); // önizlemede başlayan istekler başka hesabın olabilir
+}
 // Oda kodu hatası çıkarsa kullanıcı onu görsün.
 new MutationObserver(() => { if (!$("joinErr").hidden && joinEl.classList.contains("tabs")) showTab("watch"); })
   .observe($("joinErr"), { attributes: true, attributeFilter: ["hidden"] });
