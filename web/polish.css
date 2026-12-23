@@ -402,3 +402,75 @@ html:not(.tv) body:has(.join.tabs:not([hidden])) .updCard { bottom: calc(118px +
   .endAsk .endAskIcon { width: 40px; height: 40px; margin-bottom: 8px; }
   .endAsk .endAskIcon svg { width: 20px; height: 20px; }
 }
+
+/* ======================================================================
+   Görsel tutarlılık (3. tur): ortak ölçüler, taşan başlıklar, boş durumlar
+   ====================================================================== */
+
+/* Sayfa kenar boşluğu ve bölüm aralığı 4/8 ölçeğinde: telefonda 16, büyük ekranda 24.
+   Telefonda 14, Ayarlar'da 16, sekmeler arasında 18/22 gibi birbirini tutmayan
+   değerler vardı; kayan sıralar da aynı değişkenle kenara kadar uzanır. */
+:root { --gutter: 20px; --page-gap: 16px; --sp-7: 48px; --r-xl: 32px; --fs-2xs: 11px; --fs-xl: 20px; }
+@media (max-width: 520px) { :root { --gutter: 16px; } }
+@media (min-width: 900px) { :root { --page-gap: 24px; } }
+html:not(.tv) .page { gap: var(--page-gap); padding-left: var(--gutter); padding-right: var(--gutter); }
+html:not(.tv) #pgSettings { gap: var(--sp-5); padding-left: var(--gutter); padding-right: var(--gutter); }
+html:not(.tv) .homeRow .recsRow { margin-left: calc(-1 * var(--gutter)); margin-right: calc(-1 * var(--gutter)); padding-left: var(--gutter); padding-right: var(--gutter); scroll-padding: 0 var(--gutter); }
+html:not(.tv) .kindRow, html:not(.tv) .genreRow { margin-left: calc(-1 * var(--gutter)); margin-right: calc(-1 * var(--gutter)); padding-left: var(--gutter); padding-right: var(--gutter); }
+@media (max-width: 520px) { html:not(.tv) .page .tiles { gap: var(--sp-4) var(--sp-3); } }
+@media (min-width: 900px) { html:not(.tv) .page .tiles { gap: var(--sp-5) var(--sp-4); } }
+
+/* Uzun Türkçe adlar: başlıklar dengeli kırılsın, tek uzun sözcük kutudan taşmasın. */
+.pageHead h2, .filmHead > strong, .homeRow .roomRecsHead strong, .listHead strong,
+.linkDlgCard > strong, .endAskCard strong, .heroTitle { text-wrap: balance; overflow-wrap: anywhere; }
+.filmOverview, .heroOverview, .listEmpty, .frNote { text-wrap: pretty; }
+/* Sıra başlığı uzunsa "Tümünü gör" alt satıra düşmesin: başlık iki satıra kırılır, bağlantı sağda kalır. */
+.homeRow .roomRecsHead:has(> .rowAll) { flex-wrap: nowrap; align-items: center; }
+.homeRow .roomRecsHead:has(> .rowAll) > strong {
+  min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; line-height: 1.3;
+}
+.homeRow .roomRecsHead > .rowAll { flex: none; white-space: nowrap; }
+/* Telefonda film kartında dört satıra uzayan başlık biraz küçülür. */
+@media (max-width: 520px) { .filmTop .filmHead > strong { font-size: 18px; line-height: 1.25; } }
+
+/* Tanıtımdaki iki düğme aynı hizada: .primary'nin üst boşluğu "İzle"yi 2 px aşağı itiyordu. */
+.heroActs > button { margin: 0; }
+
+/* Link penceresindeki alan sütun düzeninde flex: 1 yüzünden 20 px'e eziliyordu. */
+.linkDlgCard > input { flex: none; }
+
+/* ---------- Boş durumlar ---------- */
+/* Arama sonucu yoksa sol üstte küçük bir satır yerine ortalı, yumuşak bir kart. */
+#exResults > .listEmpty, #homeRows > .listEmpty {
+  margin: var(--sp-2) 0 0; padding: var(--sp-5); border-radius: var(--radius);
+  background: var(--surface); text-align: center; font-size: 14px; line-height: 1.55;
+}
+@media (min-width: 900px) { #exResults > .listEmpty { max-width: 560px; } }
+/* Dar telefonda sohbet alanı öneri kartının altında birkaç piksele iniyor,
+   "Henüz mesaj yok." yazısının yalnızca alt uçları görünüyordu. */
+@media (max-width: 520px) {
+  body:not(.immersive) #app:has(#roomRecs:not([hidden])) .chatEmpty { display: none; }
+}
+
+/* ---------- Kontrast (WCAG AA) ---------- */
+.catCredit { opacity: 1; font-size: var(--fs-2xs); color: #8f8f8f; }   /* .7 saydamlıkla 3,3:1'di */
+#pgSettings .stAbout small { color: #8f8f8f; }                                   /* #5f5f5f siyahta 3,2:1'di */
+.filmRating .score.rt b { background: #d42f0c; }                      /* beyaz yazı 3,8:1 → 4,9:1 */
+/* Film kartındaki "Sıfırla": 12 px soluk yazı, küçük dokunma alanı. */
+.filmContDel { min-height: 32px; padding: 0 var(--sp-3); font-size: var(--fs-xs); font-weight: 500; color: #c4c4c4; }
+.filmContDel:hover { background: #2c2c2c; color: var(--text); }
+
+/* ---------- Dik telefonda tam ekranda sohbet ----------
+   Yan panel ekranın %40'ı (156 px) oluyordu: yazı alanı "Bir şey y" diye kesiliyordu.
+   Dik tutulan telefonda sohbet videonun altındaki boşluğa açılan bir kart olur. */
+@media (orientation: portrait) and (max-width: 600px) {
+  body.immersive .chatDock {
+    top: auto; left: var(--sp-2); right: var(--sp-2); bottom: max(var(--sp-2), env(safe-area-inset-bottom));
+    width: auto; height: max(260px, calc(50dvh - 28vw - var(--sp-4)));
+    transform: translateY(calc(100% + 24px));
+  }
+  body.immersive .dockOpen .chatDock { transform: none; }
+  body.immersive .dockOpen video { width: 100%; }
+  body.immersive .dockOpen .ctrls { visibility: hidden; }
+  body.immersive .dockOpen .subLayer, body.immersive .dockOpen .reactLayer, body.immersive .dockOpen .driftBar { right: 0; }
+}
