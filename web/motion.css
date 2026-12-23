@@ -337,3 +337,22 @@ html.calm .primary.busy::after { animation: mxSpinFade .15s ease .3s forwards, p
 .mxPillsOn > .kindBtn { transition: color .25s cubic-bezier(.22, 1, .36, 1), transform .12s ease; }
 html.calm .mxPill { transition: none; }
 @media (prefers-reduced-motion: reduce) { .mxPill { transition: none; } }
+
+/* ---------- Dokunma hedefleri: parmakla en az 44 px ----------
+   Görünüş değişmez; küçük düğmelerin basılabilir alanı görünmez bir katmanla 44 px'e
+   büyür (devam.css .cwDel ile aynı yol). Yalnızca dokunmatik ekranda, TV hariç. */
+@media (pointer: coarse) {
+  html:not(.tv) :is(.cBtn, .iconBtn, .send, .stStepBtn, .stBack, .kindBtn, .catTab, .ghost.small, .stSeg button, .genreChip) { position: relative; }
+  html:not(.tv) :is(.cBtn, .iconBtn, .send, .stStepBtn, .stBack, .kindBtn, .catTab, .ghost.small, .stSeg button, .genreChip)::before {
+    content: ""; position: absolute; left: 50%; top: 50%;
+    width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%);
+  }
+}
+
+/* ---------- Durum yazısı değişimi (motion.js .mxSwap) ----------
+   transitions.dev "Text states swap" (04) tarifinden uyarlandı: 150 ms, 4 px, hafif bulanıklık. */
+.mxSwap { animation: mxSwap .15s ease-in-out; }
+@keyframes mxSwap { from { opacity: 0; transform: translateY(4px); filter: blur(2px); } }
+html.tv .mxSwap { animation-name: mxFade; }
+html.calm .mxSwap { animation: none; }
+@media (prefers-reduced-motion: reduce) { .mxSwap { animation: none; } }

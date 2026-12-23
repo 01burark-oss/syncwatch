@@ -160,6 +160,23 @@
     place();
   }
 
+  // ---------- Durum yazıları yerinde değişir ----------
+  // transitions.dev "Text states swap" (04): "Senkron" ↔ "Eşitleniyor…" gibi yazılar bir
+  // anda zıplamak yerine hafifçe aşağıdan süzülür. Aynı yazı yeniden yazılırsa oynamaz.
+  for (const id of ["syncState", "readyText"]) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    let last = el.textContent;
+    new MutationObserver(() => {
+      const now = el.textContent;
+      if (now === last) return;
+      last = now;
+      if (calm() || !el.getClientRects().length) return;
+      restart(el, "mxSwap");
+    }).observe(el, { childList: true, characterData: true, subtree: true });
+    el.addEventListener("animationend", (e) => { if (e.animationName === "mxSwap") el.classList.remove("mxSwap"); });
+  }
+
   // ---------- Sekme grupları: seçili zemin kayar ----------
   // transitions.dev "Tabs sliding" (16): seçili düğmenin zemini yerine ayrı bir hap çizilir
   // ve yeni seçilene kayar. Ana sayfanın tür sırası (Tümü / Filmler …) ve iki-üç seçenekli
