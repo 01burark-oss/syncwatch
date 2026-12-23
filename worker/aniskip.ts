@@ -59,6 +59,7 @@ async function malByTitle(bucket: R2Bucket, q: string): Promise<number> {
         query: "query($q:String){Page(perPage:5){media(search:$q,type:ANIME){idMal format title{romaji english}}}}",
         variables: { q },
       }),
+      signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) throw new Error(`anilist ${res.status}`);
     const d: any = await res.json();
@@ -77,7 +78,7 @@ async function skipTimes(bucket: R2Bucket, mal: number, ep: number, len: number)
     const q = new URLSearchParams();
     for (const t of ["op", "ed", "mixed-op", "mixed-ed"]) q.append("types[]", t);
     q.set("episodeLength", String(len));
-    const res = await fetch(`${ANISKIP}/${mal}/${ep}?${q}`, { headers: { accept: "application/json", "user-agent": UA } });
+    const res = await fetch(`${ANISKIP}/${mal}/${ep}?${q}`, { headers: { accept: "application/json", "user-agent": UA }, signal: AbortSignal.timeout(8000) });
     if (res.status === 404) return { found: false, mal, ep };
     if (!res.ok) throw new Error(`aniskip ${res.status}`);
     const d: any = await res.json();

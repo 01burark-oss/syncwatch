@@ -12,8 +12,11 @@
 "use strict";
 
 const AIR_TTL = 30 * 60 * 1000;
-const airMap = new Map();      // TMDB kimliği -> { info, t }
+const AIR_FAIL_TTL = 2 * 60 * 1000;   // sunucu TVmaze'e ulaşamadıysa bu kadar sonra yeniden sorulur
+const airMap = new Map();      // TMDB kimliği -> { info, t, ttl }
+const airFly = new Map();      // sorulmakta olan kimlik -> Promise
 let airAsking = null;
+let airAgain = null;           // sorulurken gelen yeni liste (bitince sorulur)
 let folSet = null;             // takip edilen dizilerin kimlikleri (Set) ya da henüz bilinmiyor
 let folLoading = null;
 
@@ -28,24 +31,54 @@ function airSig() {
   return s;
 }
 
+// Sunucu bir istekte dış istek sınırı yüzünden bazı dizileri sormayabilir (`more`):
+// onlar kısa bir aradan sonra ayrıca sorulur. Ulaşılamayanlar (`fail`) kısa süre saklanır.
+async function airAsk(ids) {
+  let rest = ids, got = false;
+  for (let round = 0; rest.length && round < 4; round++) {
+    if (round) await new Promise((r) => setTimeout(r, 1500 * round));
+    const d = await catApi("/api/tv/air?ids=" + rest.join(","));
+    if (!d.items) break;
+    const more = new Set(Array.isArray(d.more) ? d.more.map(Number) : []);
+    const fail = new Set(Array.isArray(d.fail) ? d.fail.map(Number) : []);
+    for (const id of rest) {
+      if (more.has(id)) continue;
+      airMap.set(id, { info: d.items[id] || null, t: Date.now(), ttl: fail.has(id) ? AIR_FAIL_TTL : AIR_TTL });
+      got = true;
+    }
+    rest = rest.filter((id) => more.has(id));
+  }
+  return got;
+}
 async function airLoad(ids) {
   const now = Date.now();
-  const want = [...new Set(ids.map(Number))].filter((id) => id > 0 && !(airMap.get(id) && now - airMap.get(id).t < AIR_TTL)).slice(0, 24);
-  if (!want.length) return false;
-  const d = await catApi("/api/tv/air?ids=" + want.join(","));
-  if (!d.items) return false;
-  for (const id of want) airMap.set(id, { info: d.items[id] || null, t: Date.now() });
-  return true;
+  const fresh = (id) => { const r = airMap.get(id); return r && now - r.t < r.ttl; };
+  const uniq = [...new Set(ids.map(Number))].filter((id) => id > 0 && !fresh(id));
+  // Aynı dizi aynı anda iki kez sorulmasın (film kartı ve devam sırası).
+  const wait = uniq.filter((id) => airFly.has(id)).map((id) => airFly.get(id));
+  const want = uniq.filter((id) => !airFly.has(id));
+  const jobs = [];
+  for (let i = 0; i < want.length; i += 24) {
+    const part = want.slice(i, i + 24);
+    const p = airAsk(part).catch(() => false).finally(() => { for (const id of part) if (airFly.get(id) === p) airFly.delete(id); });
+    for (const id of part) airFly.set(id, p);
+    jobs.push(p);
+  }
+  if (!jobs.length && !wait.length) return false;
+  const r = await Promise.all([...jobs, ...wait]);
+  return r.some(Boolean);
 }
 
 // devam.js liste değişince çağırır.
 async function airWant(items) {
   const ids = items.filter((x) => x.type === "tv").map((x) => x.id);
-  if (!ids.length || airAsking) return;
+  if (!ids.length) return;
+  if (airAsking) { airAgain = ids; return; }
   airAsking = airLoad(ids);
   const got = await airAsking.catch(() => false);
   airAsking = null;
   if (got) { cwRenderHome(); cwRenderFilm(); }
+  if (airAgain) { const n = airAgain; airAgain = null; void airWant(n.map((id) => ({ type: "tv", id }))); }
 }
 
 // ---------- Tarih yazımı ----------

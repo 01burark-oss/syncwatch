@@ -220,7 +220,9 @@ function inCacheGet(key) {
   try {
     const v = JSON.parse(localStorage.getItem(INTRO_CACHE + key) || "null");
     if (!v) return null;
-    if (v.none && Date.now() - v.at > 6 * 3600e3) return null; // sonradan başka bölüm eklenmiş olabilir
+    // Bulunamadı kaydı: kaç başka bölümle karşılaştırıldığı (n) biliniyorsa, sunucuda yeni
+    // bölüm izi oldukça yeniden bakılır (introCheck). Eski kayıtlar 6 saat sonra silinir.
+    if (v.none && typeof v.n !== "number" && Date.now() - v.at > 6 * 3600e3) return null;
     return v;
   } catch { return null; }
 }
@@ -292,6 +294,8 @@ async function inReadPrint(len, still) {
 }
 
 const inApi = (q) => "/api/intro?" + new URLSearchParams(q).toString();
+// Sunucudaki izli bölümler ([sezon, bölüm] listesi); ulaşılamazsa null.
+const inList = (show) => fetch(inApi({ show, list: "1" })).then((r) => r.ok ? r.json() : null).then((d) => d && Array.isArray(d.eps) ? d.eps : null).catch(() => null);
 
 // Odadakiyle paylaşma: aynı dosyayı (ad + boyut) izleyen herkes bulunan intro'yu kullanır.
 // TV sesi kendisi incelemez (zayıf işlemcide açılışta görüntüyü takıltıyordu); odadaki
@@ -321,7 +325,18 @@ async function introCheck() {
   if (!key || inBusy === key || inTried === key) return;
   const ep = inEpisode();
   if (!ep) return;
-  const cached = inCacheGet(key);
+  let cached = inCacheGet(key);
+  let listP = null;
+  if (cached && cached.none && typeof cached.n === "number" && !inIsTv()) {
+    // Daha önce bulunamadı: o zamandan beri başka bölümlerin izi eklendiyse yeniden incele.
+    inBusy = key;
+    listP = inList(ep.show);
+    const eps = await listP;
+    if (inBusy === key) inBusy = "";
+    if (inSrcKey() !== key || inTried === key) return;
+    if (eps && eps.filter(([s, e]) => s !== ep.s || e !== ep.e).length > cached.n) { inDiag("yeni bölüm izleri var, yeniden bakılıyor"); cached = null; }
+    else listP = null;
+  }
   if (cached) {
     inTried = key;
     // Eski kayıtlar { start, end } biçiminde.
@@ -366,9 +381,10 @@ async function introCheck() {
     if (video.currentTime > len) { if (!ani) inTried = ""; return; }
     // TV: 10 dakikalık sesi çözmek zayıf işlemcide oynatmayı takıltıyor; odadan gelmesini bekle.
     if (inIsTv()) { inDiag("TV: ses incelenmiyor, odadan beklenir"); return; }
-    const listP = fetch(inApi({ show: ep.show, list: "1" })).then((r) => r.ok ? r.json() : { eps: [] }).catch(() => ({ eps: [] }));
+    if (!listP) listP = inList(ep.show);
     const mine = await inReadPrint(len, still);
-    const { eps = [] } = await listP;
+    const listed = await listP;
+    const eps = listed || [];
     if (!still()) return;
     const others = eps.filter(([s, e]) => s !== ep.s || e !== ep.e);
     // Kendi bölümümüzün izi yoksa sonraki bölümler için bırak.
@@ -377,17 +393,20 @@ async function introCheck() {
     }
     // Aynı sezondan en yakın bölümler önce, sonra diğer sezonlar.
     others.sort((x, y) => ((x[0] !== ep.s) - (y[0] !== ep.s)) || (Math.abs(x[0] - ep.s) - Math.abs(y[0] - ep.s)) || (Math.abs(x[1] - ep.e) - Math.abs(y[1] - ep.e)));
-    let found = null;
+    let found = null, missed = false;
     for (const [s, e] of others.slice(0, 3)) {
       const r = await fetch(inApi({ show: ep.show, s, e })).catch(() => null);
-      if (!r || !r.ok || !still()) continue;
+      if (!still()) return;
+      if (!r || !r.ok) { missed = true; continue; }
       const other = new Uint32Array(await r.arrayBuffer());
       const m = await inCompare(mine.print, other);
       if (!still()) return;
       if (m) { found = m; inDiag(`${s}x${e} ile eşleşti`); break; }
     }
-    if (!others.length) { inDiag("karşılaştıracak başka bölüm yok"); inCacheSet(key, { none: true, ed }); return; }
-    if (!found) { inDiag("ortak parça bulunamadı"); inCacheSet(key, { none: true, ed }); return; }
+    // n: kaç bölümle denendi (bir iz alınamadıysa yazılmaz, 6 saat sonra yeniden denenir).
+    const none = listed && !missed ? { none: true, ed, n: others.length } : { none: true, ed };
+    if (!others.length) { inDiag("karşılaştıracak başka bölüm yok"); inCacheSet(key, none); return; }
+    if (!found) { inDiag("ortak parça bulunamadı"); inCacheSet(key, none); return; }
     const start = Math.max(0, inTime(mine.t0, found.a0));
     const end = inTime(mine.t0, found.a1) + 0.3;
     const op = { start: start < 3 ? 0 : start, end };
