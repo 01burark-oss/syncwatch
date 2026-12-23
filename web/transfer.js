@@ -1400,6 +1400,9 @@ function renderUploadUi() {
   const bar = $("upProgress");
   const setInfo = (t) => { if (info.textContent !== t) info.textContent = t; info.hidden = !t; };
   const setBtn = (t) => { if (btn.textContent !== t) btn.textContent = t; };
+  // Duraklatılmış / yarım kalmış yükleme başka bir dosyanınsa bırak: yeni film açılınca
+  // "Devam et" yeni filmi yüklüyordu. Yarım kalan parçalar kayıtlı, o film açılınca sürer.
+  if (upload && upload.state !== "uploading" && !(myFileObj && myFileObj.name === upload.file.name && myFileObj.size === upload.file.size)) upload = null;
   if (upload) {
     const pct = (uploadBytes(upload) / upload.file.size) * 100;
     bar.hidden = false;
