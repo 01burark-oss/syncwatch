@@ -1732,21 +1732,28 @@ if (window.visualViewport) visualViewport.addEventListener("resize", () => {
 // Telefonda klavye açıkken yazı kutusu klavyenin arkasında kalmasın: üst çubuk, film adı,
 // indirme kartı gibi şeyler gizlenir, oda klavyenin üstündeki alana sığdırılır (video + sohbet + yazı kutusu).
 // Klavye, kullanıcı kendisi kapatana kadar açık kalır (Gönder'e basınca kapanmaz).
-(function chatKeyboard() {
+// Tam ekranda / telefon yan tutulurken klavyenin üstünde ~100 piksellik bir şerit kalır (kbTight):
+// sohbet kartının başlığı gizlenir, yazı kutusu tam görünür, kalan yere son mesajlar sığar.
+const checkChatKeyboard = (function chatKeyboard() {
   const input = $("chatInput");
   const vv = window.visualViewport;
   const phone = matchMedia("(max-width: 820px)");
   const h = () => (vv ? vv.height : innerHeight);
   let base = h(); // klavye kapalıyken görünen yükseklik
-  let open = false;
+  const TIGHT = 260; // yan tutulan telefon klavyesizken bundan hep daha yüksektir
+  let open = false, tight = false;
   function check() {
+    const tv = document.documentElement.classList.contains("tv"); // tv.js sonradan yüklenir
     const typing = document.activeElement === input;
     if (!typing || base === 0) base = Math.max(base, h());
-    const now = phone.matches && !immersive && typing && h() < base * 0.8;
+    const nowTight = immersive && !tv && typing && h() < TIGHT;
+    const now = nowTight || ((immersive ? !tv : phone.matches) && typing && h() < base * 0.8);
     if (now) document.documentElement.style.setProperty("--kbH", Math.round(h()) + "px");
-    if (now === open) { if (now) window.scrollTo(0, 0); return; }
+    if (now === open && nowTight === tight) { if (now) window.scrollTo(0, 0); return; }
     open = now;
+    tight = nowTight;
     document.body.classList.toggle("kbOpen", now);
+    document.body.classList.toggle("kbTight", nowTight);
     if (now) window.scrollTo(0, 0);
     requestAnimationFrame(restoreChatScroll);
   }
@@ -1760,6 +1767,7 @@ if (window.visualViewport) visualViewport.addEventListener("resize", () => {
   const keep = (e) => { if (document.activeElement === input) e.preventDefault(); };
   send.addEventListener("pointerdown", keep);
   send.addEventListener("mousedown", keep);
+  return check;
 })();
 
 function appendMsg(el) {
@@ -1822,6 +1830,7 @@ function updateImmersive() {
     if (screen.orientation && screen.orientation.unlock) { try { screen.orientation.unlock(); } catch {} }
   }
   placePtt();
+  checkChatKeyboard();
 }
 
 // Telefonda dik tutarken bas-konuş düğmesi yazı satırına geçer, diğer durumlarda videonun üstünde durur.
