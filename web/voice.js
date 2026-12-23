@@ -570,9 +570,20 @@ function unduck() {
 function setSpeaking(peerId, on) {
   const el = document.querySelector(`.avatar[data-id="${peerId}"]`);
   if (el) el.classList.toggle("speaking", on);
+  if (typeof sitSpeak === "function") sitSpeak(peerId, on); // köşedeki karakterin başında dalga
+}
+
+// Kendi konuşman: mikrofon açıkken (bas konuşta basılıyken) ses düzeyi.
+function selfSpeaking() {
+  if (!voiceOn || !micMeter || (pttMode && !pttHeld)) return false;
+  micMeter.an.getFloatTimeDomainData(micMeter.buf);
+  let sum = 0;
+  for (const x of micMeter.buf) sum += x * x;
+  return Math.sqrt(sum / micMeter.buf.length) > SPEAK_LEVEL;
 }
 
 setInterval(() => {
+  if (typeof sitSpeak === "function" && myId && (voiceOn || micMeter)) sitSpeak(myId, selfSpeaking());
   if (!vpeers.size) { unduck(); return; }
   let anyone = false;
   for (const [id, vp] of vpeers) {

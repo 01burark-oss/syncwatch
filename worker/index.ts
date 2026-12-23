@@ -69,6 +69,9 @@ const MAX_SUB = 900 * 1024;          // altyazı (JSON) en fazla ~900 KB
 const MAX_SYNC_AUDIO = 4 * 1024 * 1024; // eşitleme için ses parçası
 const SYNC_PER_DAY = 120;            // oda başına günlük yapay zekâ eşitleme hakkı (her ses parçası bir hak; bir eşitleme 3-4 parça)
 const REACTIONS = ["❤️", "😂", "😮", "😢", "😡", "👍", "🔥", "🍿"];
+// Çak: aynı tepki filmin en çok 3 sn farklı anına, en çok 20 sn arayla; aynı emoji 30 sn'de bir.
+const CAK_T = 3, CAK_MS = 20_000, CAK_WAIT = 30_000;
+const LEAN_MS = 20_000; // omzuna yaslanma en çok bu kadar sürer
 const MAX_FILE = 5 * 1024 ** 3; // 5 GB
 const PART_SIZE = 5 * 1024 * 1024; // 5 MB (R2 alt sınırı); son parça hariç hepsi bu boyutta
 const GRACE_MS = 15_000;     // bağlantısı kopan bu kadar beklenir; dönerse film hiç durmaz
@@ -687,6 +690,11 @@ export class Room extends DurableObject<Env> {
   // sohbet bildirimi göndermek için.
   private seen: Record<string, number> = {};
   private lastChatPush = 0;
+  // Çak: kişi başı son emoji tepkisi (yalnız bellekte; nesne uyuyunca silinmesi sorun değil).
+  private reacts = new Map<string, { emoji: string; t: number; at: number }>();
+  private cakAt = new Map<string, number>(); // emoji -> son çak (aynı emoji için 30 sn bekleme)
+  // Omzuna yaslan: 20 sn sonra kendiliğinden kapatma zamanlayıcıları (kişi başı).
+  private leanT = new Map<string, ReturnType<typeof setTimeout>>();
   private accounts() { return this.env.ACCOUNTS.get(this.env.ACCOUNTS.idFromName("all")); }
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -935,6 +943,41 @@ export class Room extends DurableObject<Env> {
       case "react": {
         if (!REACTIONS.includes(m.emoji)) return;
         this.broadcast({ type: "react", emoji: m.emoji, from: me.name, fromId: me.id });
+        // Çak: iki kişi filmin aynı anına (|t farkı| <= 3 sn) 20 sn içinde aynı
+        // tepkiyi verdiyse ikisine {type:"cak"}. Eski istemciler t göndermez, onlarda olmaz.
+        const t = Number(m.t);
+        if (m.t == null || !(t >= 0 && t <= 24 * 3600)) { this.reacts.delete(me.id); break; }
+        for (const [id, r] of this.reacts) {
+          if (id === me.id || r.emoji !== m.emoji || Math.abs(r.t - t) > CAK_T || now - r.at > CAK_MS) continue;
+          if (now - (this.cakAt.get(m.emoji) ?? 0) < CAK_WAIT) break;
+          this.cakAt.set(m.emoji, now);
+          this.reacts.delete(id);
+          this.reacts.delete(me.id);
+          const msg = { type: "cak", emoji: m.emoji, t: Math.round(Math.min(r.t, t) * 10) / 10 };
+          for (const w of this.openSockets()) {
+            const a = w.deserializeAttachment() as Attachment | null;
+            if (a && (a.id === id || a.id === me.id)) this.sendTo(w, msg);
+          }
+          return;
+        }
+        this.reacts.set(me.id, { emoji: m.emoji, t, at: now });
+        break;
+      }
+
+      case "lean": {
+        // Omzuna yaslan: köşedeki kendi karakterine basılı tutma. fromId eklenip
+        // herkese yayılır; bırakılmazsa (uygulama kapandı vb.) 20 sn sonra kapanır.
+        if (typeof m.on !== "boolean") return;
+        const was = this.leanT.get(me.id);
+        if (was) clearTimeout(was);
+        this.leanT.delete(me.id);
+        this.broadcast({ type: "lean", on: m.on, from: me.name, fromId: me.id });
+        if (m.on) {
+          this.leanT.set(me.id, setTimeout(() => {
+            this.leanT.delete(me.id);
+            this.broadcast({ type: "lean", on: false, from: me.name, fromId: me.id });
+          }, LEAN_MS));
+        }
         break;
       }
 
