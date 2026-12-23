@@ -625,6 +625,9 @@ function onMessage(m) {
     case "react":
       if (typeof onReact === "function") onReact(m);
       break;
+    case "cak":
+      if (typeof sitCak === "function") sitCak(m);
+      break;
     case "intro":
       if (typeof onIntroMessage === "function") onIntroMessage(m);
       break;

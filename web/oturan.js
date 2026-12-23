@@ -151,7 +151,7 @@ function sitBox() {
 // "order": [0,1,2,3,4,3,4] gibi kare sırası (0 tabanlı); yoksa 0..n-1.
 // Hesap adı küçük harfle anahtardır. Olmayan ifade için "normal" kullanılır.
 // Listede olmayan hesaplara yukarıdaki üretilmiş karakter çizilir.
-const SIT_FRAME = { giris: "mutlu", love: "mutlu", comfort: "normal", laugh: "gulme", shock: "sasirma", sad: "uzgun", angry: "kizgin", nod: "mutlu", hype: "mutlu", catch: "mutlu", throw: "normal", startle: "sasirma", idle: "bos" };
+const SIT_FRAME = { giris: "mutlu", cak: "mutlu", love: "mutlu", comfort: "normal", laugh: "gulme", shock: "sasirma", sad: "uzgun", angry: "kizgin", nod: "mutlu", hype: "mutlu", catch: "mutlu", throw: "normal", startle: "sasirma", idle: "bos" };
 let sitList = null;
 fetch("avatarlar/liste.json", { cache: "no-cache" })
   .then((r) => (r.ok ? r.json() : {}))
@@ -699,6 +699,67 @@ function sitTalkShow(id, on) {
   }
   el.classList.toggle("konus", on);
 }
+
+// ---------- Çak ----------
+// İkiniz filmin aynı anına (3 sn içinde) aynı tepkiyi verince sunucu ikinize
+// {type:"cak", emoji, t} yollar: iki karakter mutlu olur, ortada emoji patlar,
+// ilerleme çubuğunda o ana yeşil nokta konur (bu oturumda, bu dosyada).
+// Çak, az önce başlayan aynı emojinin tepkisinin yerine geçer (onun büyümüş hali);
+// başka bir emoji tepkisi sürerken yalnız nokta konur.
+const sitCakDots = [];
+function sitCak(m) {
+  if (!m || !m.emoji) return;
+  if (Number.isFinite(Number(m.t))) {
+    sitCakDots.push({ t: Number(m.t), emoji: m.emoji, file: (myFile && myFile.name) || "" });
+    sitCakDraw();
+  }
+  if (!sitOn) return;
+  const b = document.getElementById("sitBox");
+  if (!b || !b.classList.contains("duo")) return;
+  const now = Date.now();
+  if (sitBusy.kind === "emoji" && sitBusy.until > now && sitBusy.emoji !== m.emoji) return;
+  sitBusy = { p: 0, until: 0, kind: "", emoji: "" };
+  if (!sitClaim("cak", 2600, m.emoji)) return;
+  const els = [...b.querySelectorAll(".sitAv")];
+  for (const el of els) { clearTimeout(el._sitD); el.querySelectorAll(".sitPop").forEach((x) => x.remove()); }
+  // Tepkinin ayırdığı eller birleşsin, kutu hareketleri dursun.
+  clearTimeout(b._apT); b.classList.remove("apart");
+  clearTimeout(b._fxT); if (b.dataset.fx) b.classList.remove("fx-" + b.dataset.fx);
+  clearTimeout(b._leanT); b.classList.remove("lean");
+  els.forEach((el, i) => setTimeout(() => sitAct(el, "cak", 2200), i * 90));
+  const [a, c] = els;
+  const k = document.createElement("span");
+  k.className = "sitCak";
+  k.textContent = m.emoji;
+  k.style.left = (a.offsetLeft + a.offsetWidth + c.offsetLeft) / 2 + "px";
+  b.appendChild(k);
+  setTimeout(() => k.remove(), 1700);
+  sitBurst(b, [m.emoji, "✨", m.emoji], 8, false);
+  try {
+    if (localStorage.getItem("sw-cak-bilgi") !== "1") {
+      localStorage.setItem("sw-cak-bilgi", "1");
+      setTimeout(() => sitSay("Çak! İkiniz aynı anda aynı tepkiyi verdiniz", 4000), 600);
+    }
+  } catch {}
+}
+// İlerleme çubuğunda çak noktaları.
+function sitCakDraw() {
+  const track = document.querySelector("#seek .seekTrack");
+  if (!track) return;
+  track.querySelectorAll(".cakDot").forEach((x) => x.remove());
+  const d = video.duration, file = (myFile && myFile.name) || "";
+  if (!(d > 0) || !isFinite(d)) return;
+  for (const p of sitCakDots) {
+    if (p.file !== file || p.t > d) continue;
+    const dot = document.createElement("span");
+    dot.className = "cakDot";
+    dot.style.left = (p.t / d) * 100 + "%";
+    dot.title = "Çak " + p.emoji + " · " + (typeof fmtTime === "function" ? fmtTime(p.t) : Math.round(p.t) + " sn");
+    track.insertBefore(dot, document.getElementById("seekThumb"));
+  }
+}
+video.addEventListener("durationchange", sitCakDraw);
+video.addEventListener("loadedmetadata", sitCakDraw);
 
 // Aç/kapat: oynatıcının Görüntü menüsünde ve Ayarlar > Görüntü'de. Yalnız bu
 // cihazda geçerli (karşı taraf kendi ekranında ayrı seçer), varsayılan açık.

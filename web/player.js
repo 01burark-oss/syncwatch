@@ -330,7 +330,8 @@ for (const em of REACTIONS) {
   b.setAttribute("aria-label", "Tepki " + em);
   b.addEventListener("click", (e) => {
     e.stopPropagation();
-    send({ type: "react", emoji: em });
+    // t: filmin neresinde (sunucu "çak" için aynı ana denk gelen tepkileri eşler).
+    send(fileLoaded ? { type: "react", emoji: em, t: Math.round(video.currentTime * 10) / 10 } : { type: "react", emoji: em });
     scheduleHide();
   });
   $("reactPick").appendChild(b);

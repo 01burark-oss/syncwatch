@@ -251,6 +251,28 @@ body.immersive .videoWrap.cHidden .sitBox { bottom: max(10px, env(safe-area-inse
 html.calm .sitAv.konus .sitTalk i { animation: none; transform: scaleY(.6); }
 html.calm .sitAv.konus .sitTalk i:nth-child(2) { transform: scaleY(1); }
 
+/* Çak: ikisi mutlu, ortada emoji patlar; ilerleme çubuğunda yeşil nokta */
+.sitAv[data-mood="cak"] { animation: sitHop .4s ease 3; }
+.sitAv[data-mood="cak"] .eyes, .sitAv[data-mood="cak"] .mSmile { display: none; }
+.sitAv[data-mood="cak"] .eyesC, .sitAv[data-mood="cak"] .mBig, .sitAv[data-mood="cak"] .blush { display: inline; }
+.sitCak {
+  position: absolute; bottom: 82%; font-size: calc(var(--sitW) * .7); line-height: 1;
+  filter: drop-shadow(0 2px 4px rgba(0,0,0,.5));
+  animation: sitCak 1.6s cubic-bezier(.2,.8,.3,1) forwards;
+}
+@keyframes sitCak {
+  0% { transform: translate(-50%, 10px) scale(.1) rotate(-20deg); opacity: 0; }
+  18% { transform: translate(-50%, -8px) scale(1.45) rotate(8deg); opacity: 1; }
+  32% { transform: translate(-50%, -6px) scale(1) rotate(0); }
+  75% { opacity: 1; }
+  100% { transform: translate(-50%, -30px) scale(.9); opacity: 0; }
+}
+.cakDot {
+  position: absolute; top: 50%; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%;
+  background: var(--accent, #4fcf7f); box-shadow: 0 0 0 2px rgba(0,0,0,.45);
+  transform: translateY(-50%); pointer-events: none;
+}
+
 /* Kamera da sol alttaysa avatarların üstünde dursun; sohbet balonları da. */
 .videoWrap:has(.sitBox.on) #camLayer.posL.posB { bottom: calc(var(--ctrlH, 76px) + 16px + clamp(40px, 4.6vw, 60px) * 2.4); }
 .videoWrap.cHidden:has(.sitBox.on) #camLayer.posL.posB { bottom: calc(20px + clamp(40px, 4.6vw, 60px) * 2.4); }
@@ -262,7 +284,8 @@ html.calm .sitAv.konus .sitTalk i:nth-child(2) { transform: scaleY(1); }
 }
 html.tv .sitBox { --sitW: 52px; }
 @media (prefers-reduced-motion: reduce) {
-  .sitAv, .sitBox, .sitBox .sitAv, .sitPop, .sitCorn, .sitFx, .sitCloud, .sitCloud i, .sitSteam, .sitBucket, .sitKernel, .sitKalp { animation-duration: .01s !important; animation-iteration-count: 1 !important; }
+  .sitAv, .sitBox, .sitBox .sitAv, .sitPop, .sitCorn, .sitFx, .sitCloud, .sitCloud i, .sitSteam, .sitBucket, .sitKernel, .sitKalp, .sitCak { animation-duration: .01s !important; animation-iteration-count: 1 !important; }
 }
 html.calm .sitAv, html.calm .sitBox, html.calm .sitBox .sitAv { animation: none !important; }
 html.calm .sitFx, html.calm .sitCorn, html.calm .sitSteam, html.calm .sitKernel { display: none; }
+html.calm .sitKalp, html.calm .sitCak { animation: none; transform: translate(-50%, -6px); }
