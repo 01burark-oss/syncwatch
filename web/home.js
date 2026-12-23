@@ -105,6 +105,7 @@ function drawGenreView(box, view, onBack) {
       note.textContent = d.nokey ? "Film kataloğu henüz ayarlanmadı." : d.error;
       note.hidden = false;
       more.hidden = !page;
+      if (page) more.textContent = "Tekrar dene";
       return;
     }
     page = d.page;
