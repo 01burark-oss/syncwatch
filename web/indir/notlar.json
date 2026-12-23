@@ -1,4 +1,5 @@
-{"items":[{"t":"TV'de açılış takılması ve kumanda düzeltmeleri","d":"2026-12-21","android":null,"windows":null,"pr":127},
+{"items":[{"t":"Baştan sona iyileştirme: 12 ajanla düzeltmeler ve cila","d":"2026-12-23","android":null,"windows":null,"pr":129,"app":["android","windows"]},
+{"t":"TV'de açılış takılması ve kumanda düzeltmeleri","d":"2026-12-21","android":null,"windows":null,"pr":127},
 {"t":"Avatarlar: şerit inmeden oynatma (karakter kaybolmasın), buwwak kızgın ayak vurma karesi kesilmesin","d":"2026-12-21","android":null,"windows":null,"pr":126},
 {"t":"Avatarlar: Görüntü menüsünden ve Ayarlar'dan aç/kapat","d":"2026-12-21","android":null,"windows":null,"pr":125},
 {"t":"\"İzlemeye devam et\" ana sayfanın her sekmesinde görünür","d":"2026-12-21","android":null,"windows":null,"pr":124},
