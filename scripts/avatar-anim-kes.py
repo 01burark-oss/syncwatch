@@ -1,6 +1,6 @@
 # Gemini avatar animasyon şeridini keser: magenta zemini siler, kareleri ayırır, normal kareyle aynı boy/ayak hizasına getirir.
 # Sonra çıktıyı 96 renge indir: Image.quantize(colors=96, method=FASTOCTREE, dither=NONE).
-# python3 kes_seq.py sheet.jpeg N ref-normal.png out.png [PT PS [govde] [ayir=X,...]]
+# python3 kes_seq.py sheet.jpeg N ref-normal.png out.png [PT PS [govde] [ayir=X,...] [kay=DX]]
 import sys, numpy as np
 from collections import deque
 from PIL import Image
@@ -16,13 +16,16 @@ GOVDE = "govde" in EK
 # Komşu karelerin arası çok darsa (ör. çak'taki patlama yıldızı yandaki kareye değecek kadar
 # yakınsa) küçültülmüş ızgarada birleşmesinler; sütunun solu soldaki, sağı sağdaki kareye kalır.
 AYIR = [int(v) for t in EK if t.startswith("ayir=") for v in t[5:].split(",") if v]
+# isteğe bağlı "kay=DX": kareler sonuçta DX piksel sağa (eksi: sola) kayar (çiftin yürüme şeridi
+# boştaki çift çizimiyle aynı yerde bitsin diye; "govde" hizası ayak ortasından biraz farklı).
+KAY = sum(int(t[4:]) for t in EK if t.startswith("kay="))
 R = np.array(Image.open(ref)); ra = R[...,3] > 0
 rys, rxs = np.where(ra)
 RW0, RH0 = ra.shape[1], ra.shape[0]
 RW, RH = round(RW0 * (1 + 2 * PS)), round(RH0 * (1 + PT))
 ref_h = rys.max() - rys.min(); ref_bot = rys.max()
 sel = rys > ref_bot - ref_h * .25
-ref_ax = (rxs[sel].min() + rxs[sel].max()) / 2 + RW0 * PS
+ref_ax = (rxs[sel].min() + rxs[sel].max()) / 2 + RW0 * PS + KAY
 ref_bot = ref_bot + RH0 * PT
 a = np.array(Image.open(src).convert("RGB")).astype(np.int32)
 r,g,b = a[...,0],a[...,1],a[...,2]

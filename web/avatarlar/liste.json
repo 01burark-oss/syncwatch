@@ -586,6 +586,81 @@
           6,
           7
         ]
+      },
+      "yuru": {
+        "yamur": {
+          "src": "yamur-buwwak-yuru-yamur-solda-anim.png",
+          "n": 8,
+          "fps": 9,
+          "order": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          "hiz": 0.75
+        },
+        "buwwak": {
+          "src": "yamur-buwwak-yuru-buwwak-solda-anim.png",
+          "n": 8,
+          "fps": 9,
+          "order": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "hiz": 0.75
+        }
+      },
+      "sokul": {
+        "src": "yamur-buwwak-sokul-anim.png",
+        "n": 8,
+        "fps": 4,
+        "giris": [
+          1,
+          2
+        ],
+        "order": [
+          3,
+          4,
+          4,
+          4,
+          5,
+          5
+        ],
+        "cikis": [
+          6
+        ]
+      },
+      "cak": {
+        "src": "yamur-buwwak-cak-anim.png",
+        "n": 8,
+        "fps": 6,
+        "order": [
+          1,
+          1,
+          2,
+          2,
+          3,
+          3,
+          3,
+          4,
+          4,
+          5,
+          4,
+          5,
+          6,
+          7
+        ],
+        "vurus": 3
       }
     }
   ]

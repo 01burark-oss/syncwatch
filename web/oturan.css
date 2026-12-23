@@ -40,6 +40,8 @@ body.immersive .videoWrap.cHidden .sitBox { bottom: max(10px, env(safe-area-inse
   position: absolute; bottom: 0; opacity: 0; background-repeat: no-repeat; background-position: 0 0;
   image-rendering: pixelated; filter: drop-shadow(0 3px 5px rgba(0,0,0,.55));
 }
+/* Birlikte giriş çizimi inerken görünmez bekler. */
+.sitBox.bekle { opacity: 0 !important; transition: none; }
 .sitCift.ters { transform: scaleX(-1); }
 .sitBox.cift .sitCift { opacity: 1; transition: opacity .14s linear; }
 .sitBox.cift .sitAv > .sitImg { visibility: hidden; transition: visibility 0s .14s; }
@@ -254,6 +256,7 @@ html.calm .sitAv.konus .sitTalk i:nth-child(2) { transform: scaleY(1); }
 }
 /* Çak şeridinde eller baş hizasında vurur: emoji başların üstünde, vuruş anında patlar. */
 .sitCak.serit { bottom: 104%; animation-delay: .3s; animation-fill-mode: both; }
+.sitCak.serit.hemen { animation-delay: 0s; }
 @keyframes sitCak {
   0% { transform: translate(-50%, 10px) scale(.1) rotate(-20deg); opacity: 0; }
   18% { transform: translate(-50%, -8px) scale(1.45) rotate(8deg); opacity: 1; }
