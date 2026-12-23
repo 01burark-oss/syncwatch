@@ -1,121 +1,10 @@
 // Ön sıradaki siz: oynatıcının sol alt köşesinde ikinizin küçük karakteri
 // el ele durur (sağdaki aynalanır, uzanan kollar ortada buluşur). Biri tepki (emoji) attığında karakterler o tepkiye göre hareket eder.
 // Odadaki "react" mesajını kullanır; ayrıca bağlantı durumunu (presence, pos) izler.
-// Kullandıkları (app.js): $, members, myId, myName, avatarColor, AVATAR_COLORS, initials,
+// Kullandıkları (app.js): $, members, myId, myName, initials,
 // hold, serverNow, expectedPosition; player.js: peerPos.
 // Çağrılır: app.js renderPeople() -> sitRender(), player.js onReact() -> sitReact(m).
 // Hafif tutuldu: yalnızca CSS transform/opacity animasyonu, tepki yokken hiçbir şey çalışmaz.
-
-// ---------- Piksel sanat karakter ----------
-// 24×28'lik bir ızgarada çizilir: saç, ten, gömlek (profil rengi), pantolon,
-// ayakkabı; dış çizgi kendiliğinden eklenir. Yüz ifadeleri ayrı katmanlardır,
-// CSS hangisinin görüneceğini seçer (data-mood). Saç biçimi, saç ve ten rengi
-// isimden türetilir; her açılışta aynı çıkar. Bir kez çizilip saklanır.
-const SIT_W = 24, SIT_H = 28;
-const SIT_SKIN = [["#f6d2b4", "#e0b08e"], ["#e9b98f", "#cf966b"], ["#c98c5f", "#a96f45"], ["#8d5a3b", "#6f432a"]];
-const SIT_HAIR = [["#2b1d16", "#4a3326"], ["#5a3a22", "#7d5433"], ["#c8923f", "#e2b261"], ["#1b1b22", "#3a3a48"], ["#8a2f2a", "#b0473d"]];
-const SIT_OUT = "#121212", SIT_EYE = "#1d1a1f", SIT_PANTS = ["#2f3d5c", "#24304a"], SIT_SHOE = "#3b2b25";
-const sitCache = new Map();
-
-function sitHash(str) {
-  let h = 2166136261;
-  for (const ch of str) h = Math.imul(h ^ ch.codePointAt(0), 16777619) >>> 0;
-  return h;
-}
-
-// Bir ızgarayı SVG dikdörtgenlerine çevirir (yan yana aynı renkler tek parça).
-function sitRects(g, cls) {
-  let out = "";
-  for (let y = 0; y < SIT_H; y++) {
-    let x = 0;
-    while (x < SIT_W) {
-      const c = g[y][x];
-      if (!c) { x++; continue; }
-      let e = x + 1;
-      while (e < SIT_W && g[y][e] === c) e++;
-      out += `<rect x="${x}" y="${y}" width="${e - x}" height="1" fill="${c}"/>`;
-      x = e;
-    }
-  }
-  return cls ? `<g class="${cls}">${out}</g>` : out;
-}
-
-function sitLayer(pts) {
-  const g = Array.from({ length: SIT_H }, () => Array(SIT_W).fill(null));
-  for (const [x, y, c] of pts) g[y][x] = c;
-  return g;
-}
-
-function sitSprite(name) {
-  if (sitCache.has(name)) return sitCache.get(name);
-  const h = sitHash(name || "?");
-  const [sk, skD] = SIT_SKIN[h % SIT_SKIN.length];
-  const [hr, hrL] = SIT_HAIR[(h >>> 3) % SIT_HAIR.length];
-  const style = (h >>> 7) % 3; // 0 kısa, 1 uzun, 2 topuz
-  const g = Array.from({ length: SIT_H }, () => Array(SIT_W).fill(null));
-  const put = (x, y, c) => { if (x >= 0 && x < SIT_W && y >= 0 && y < SIT_H) g[y][x] = c; };
-  const box = (x0, y0, x1, y1, c) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) put(x, y, c); };
-  const SH = "rgba(0,0,0,.28)", HL = "rgba(255,255,255,.18)";
-
-  // Uzun saç gövdenin arkasında kalır, önce çizilir.
-  if (style === 1) { box(5, 8, 18, 20, hr); box(6, 21, 17, 21, hr); }
-  // Kollar, gövde
-  box(5, 16, 18, 23, "T");
-  box(4, 17, 4, 22, "T"); box(19, 17, 19, 19, "T");
-  box(4, 23, 5, 23, sk);                                        // sol el yanda
-  box(16, 16, 18, 23, "t"); box(19, 17, 19, 19, "t");          // gölge tarafı
-  box(19, 20, 21, 21, "t"); box(22, 20, 22, 21, sk);           // sağ kol öbürünün eline uzanır
-  box(10, 16, 13, 16, sk); put(11, 17, sk); put(12, 17, sk);   // yaka
-  // Bacaklar (oturuyor: dizler öne), ayakkabılar
-  box(6, 24, 17, 26, SIT_PANTS[0]); box(11, 25, 12, 26, SIT_PANTS[1]); box(15, 24, 17, 26, SIT_PANTS[1]);
-  box(6, 27, 10, 27, SIT_SHOE); box(13, 27, 17, 27, SIT_SHOE);
-  // Boyun ve baş
-  box(10, 15, 13, 15, skD);
-  box(6, 4, 17, 14, sk);
-  box(5, 6, 5, 13, sk); box(18, 6, 18, 13, sk);
-  box(16, 7, 18, 14, skD); put(5, 10, skD); put(18, 10, skD);  // kulak ve gölge
-  box(7, 14, 16, 14, sk); put(6, 14, null); put(17, 14, null);
-  // Saç üstü ve perçem
-  box(6, 1, 17, 3, hr); box(5, 2, 18, 5, hr); box(4, 4, 4, 8, hr); box(19, 4, 19, 8, hr);
-  box(6, 6, 8, 6, hr); box(12, 6, 15, 6, hr); put(9, 6, hr); put(6, 7, hr); put(15, 7, hr);
-  box(8, 2, 12, 2, hrL); box(7, 3, 9, 3, hrL);
-  if (style === 0) { put(4, 9, null); put(19, 9, null); }
-  if (style === 1) { box(4, 4, 4, 18, hr); box(19, 4, 19, 18, hr); box(5, 14, 5, 19, hr); box(18, 14, 18, 19, hr); }
-  if (style === 2) { box(9, 0, 14, 1, hr); box(10, 0, 13, 0, hrL); put(4, 8, null); put(19, 8, null); }
-  // Gömlekte düğme izi
-  put(11, 19, SH); put(11, 21, SH);
-
-  // Renkler: T = profil rengi, t = onun gölgesi (CSS'ten gelir).
-  const col = (c) => c === "T" ? "var(--c)" : c === "t" ? "var(--c)" : c;
-  // Dış çizgi: dolu bir pikselin boş komşusu
-  const line = Array.from({ length: SIT_H }, () => Array(SIT_W).fill(null));
-  for (let y = 0; y < SIT_H; y++) for (let x = 0; x < SIT_W; x++) {
-    if (g[y][x]) continue;
-    const n = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => g[y + dy] && g[y + dy][x + dx]);
-    if (n) line[y][x] = SIT_OUT;
-  }
-  const base = g.map((r) => r.map((c) => c && col(c)));
-  const shade = g.map((r) => r.map((c) => c === "t" ? SH : null));
-  const hi = sitLayer([[6, 8, HL], [7, 5, HL], [6, 17, HL], [6, 18, HL], [7, 17, HL]]);
-
-  const E = SIT_EYE, W = "#ffffff", R = "#c0392b", P = "#ff8fa3", B = "#7cc7ff";
-  const L = (pts, cls) => sitRects(sitLayer(pts), cls);
-  const face =
-    L([[8, 9, E], [9, 9, E], [8, 10, E], [9, 10, E], [14, 9, E], [15, 9, E], [14, 10, E], [15, 10, E], [8, 9, W], [14, 9, W]], "eyes") +
-    L([[7, 10, E], [8, 9, E], [9, 9, E], [10, 10, E], [13, 10, E], [14, 9, E], [15, 9, E], [16, 10, E]], "eyesC") +
-    L([[10, 12, E], [11, 13, E], [12, 13, E], [13, 12, E]], "m mSmile") +
-    L([[9, 12, E], [10, 12, E], [11, 12, E], [12, 12, E], [13, 12, E], [14, 12, E], [10, 13, E], [11, 13, R], [12, 13, R], [13, 13, E], [11, 14, E], [12, 14, E]], "m mBig") +
-    L([[11, 12, E], [12, 12, E], [10, 13, E], [13, 13, E], [11, 14, E], [12, 14, E], [11, 13, R], [12, 13, R]], "m mO") +
-    L([[11, 12, E], [12, 12, E], [10, 13, E], [13, 13, E]], "m mSad") +
-    L([[7, 7, E], [8, 7, E], [9, 8, E], [16, 7, E], [15, 7, E], [14, 8, E]], "brow") +
-    L([[8, 11, B], [8, 12, B], [7, 13, B]], "tear") +
-    L([[7, 11, P], [16, 11, P], [6, 11, P], [17, 11, P]], "blush");
-
-  const svg = `<svg viewBox="0 0 ${SIT_W} ${SIT_H}" shape-rendering="crispEdges" aria-hidden="true">` +
-    sitRects(line) + sitRects(base) + sitRects(shade) + sitRects(hi) + face + `</svg>`;
-  sitCache.set(name, svg);
-  return svg;
-}
 
 // Her tepkinin karakterlere etkisi: gönderen ne yapar, öbürü ne yapar.
 // me: gönderenin hali, other: öbürünün ona tepkisi (biraz gecikmeyle, başının
@@ -161,7 +50,7 @@ function sitBox() {
 // "orta": normal karede ayakların ortası (soldan oran).
 // Ayrıca "ciftler": iki kişinin el ele çizildiği boşta şeritleri, bkz. sitCift.
 // Hesap adı küçük harfle anahtardır. Olmayan ifade için "normal" kullanılır.
-// Listede olmayan hesaplara yukarıdaki üretilmiş karakter çizilir.
+// Listede olmayan hesabın karakteri hiç görünmez; odadaki çizimi olan tek başına durur.
 const SIT_FRAME = { giris: "mutlu", cak: "cak", shy: "utanma", love: "mutlu", comfort: "normal", laugh: "gulme", shock: "sasirma", sad: "uzgun", angry: "kizgin", nod: "mutlu", hype: "mutlu", catch: "mutlu", throw: "normal", startle: "sasirma", idle: "bos" };
 let sitList = null;
 fetch("avatarlar/liste.json", { cache: "no-cache" })
@@ -188,29 +77,26 @@ function sitChar(box, id, name, self) {
     el.dataset.id = id;
     el.dataset.n = name || "?";
     const fr = sitFrames(name);
-    if (fr) {
-      el.classList.add("img");
-      if (fr.boy) el.style.setProperty("--boy", fr.boy);
-      const im = document.createElement("img");
-      im.className = "sitImg";
-      im.alt = "";
-      im.src = "avatarlar/" + fr.normal;
-      im.addEventListener("load", () => {
-        // Yeni gelenin resmi inince kendi karakterin yana kayar (atlamasın).
-        const s = !self && box.querySelector(".sitAv.self"), x = s && box._selfX;
-        sitHands();
-        if (s && x != null) sitKay(s, x);
-        if (el._giris) { el._giris = false; sitEnter(el); }
-      }, { once: true });
-      el.appendChild(im);
-    } else el.innerHTML = sitSprite(name || "?");
+    el.classList.add("img");
+    if (fr.boy) el.style.setProperty("--boy", fr.boy);
+    const im = document.createElement("img");
+    im.className = "sitImg";
+    im.alt = "";
+    im.src = "avatarlar/" + fr.normal;
+    im.addEventListener("load", () => {
+      // Yeni gelenin resmi inince kendi karakterin yana kayar (atlamasın).
+      const s = !self && box.querySelector(".sitAv.self"), x = s && box._selfX;
+      sitHands();
+      if (s && x != null) sitKay(s, x);
+      if (el._giris) { el._giris = false; sitEnter(el); }
+    }, { once: true });
+    el.appendChild(im);
     el._yeni = true;
     const tag = document.createElement("span");
     tag.className = "sitTag";
     el.appendChild(tag);
   }
   if (el._yeni && sitTalk.get(id) && sitTalk.get(id).shown) requestAnimationFrame(() => sitTalkShow(id, true));
-  el.style.setProperty("--c", avatarColor(name || "?"));
   el.querySelector(".sitTag").textContent = self ? "Sen" : initials(name || "?");
   el.title = self ? "Sen" : name;
   return el;
@@ -222,7 +108,9 @@ function sitRender() {
   const box = sitBox();
   if (!sitOn) { box.classList.remove("on", "duo"); sitCiftBak(); return; }
   const me = members.find((m) => m.id === myId);
-  const other = members.find((m) => m.id !== myId && !m.away) || members.find((m) => m.id !== myId);
+  // Yalnız kendi çizimi olan hesaplar (liste.json) görünür.
+  const digerleri = members.filter((m) => m.id !== myId && sitFrames(m.name));
+  const other = digerleri.find((m) => !m.away) || digerleri[0];
   const want = [];
   // Biri gelip gidince kendi karakterin yer değiştirir: atlamasın, kaysın (aşağıda).
   const selfOld = box.classList.contains("on") && box.querySelector(".sitAv.self");
@@ -252,14 +140,10 @@ function sitRender() {
   for (const x of box.querySelectorAll(".sitAv")) if (x._cikis && !want.includes(x)) sitYuruDur(x);
   if (sitKnown) for (const m of members) sitKnown.add(m.id);
   sitOtherId = other ? other.id : "";
-  if (me || myId) want.push(sitChar(box, myId, (me && me.name) || myName, true));
+  const benimAd = (me && me.name) || myName;
+  if (myId && sitFrames(benimAd)) want.push(sitChar(box, myId, benimAd, true));
   for (const el of [...box.children]) if (!want.includes(el) && !el.classList.contains("sitCift")) el.remove();
   want.forEach((el, i) => { if (box.children[i] !== el) box.insertBefore(el, box.children[i] || null); });
-  // İkiniz aynı renge düşerseniz senin karakterin bir sonraki rengi alsın.
-  if (want.length > 1 && other) {
-    const oc = avatarColor(other.name || "?"), mc = avatarColor((me && me.name) || myName || "?");
-    if (oc === mc) want[1].style.setProperty("--c", AVATAR_COLORS[(AVATAR_COLORS.indexOf(mc) + 1) % AVATAR_COLORS.length]);
-  }
   for (const el of want) el._yeni = false;
   box.classList.toggle("on", want.length > 0);
   box.classList.toggle("duo", want.length > 1);
@@ -714,7 +598,7 @@ function sitKay(el, x0) {
 // odaya girince köşenin dışından yürüyerek yerine gelir, çıkınca ters yöne
 // yürüyüp kaybolur. Soldaki soldan, sağdaki (aynalı) sağdan gelir. Yürüme
 // el ele önceliğindedir (sitClaim "elele"); az hareket, hafif kip, TV, şerit
-// inmemişse ve üretilmiş piksel karakterde yok, eskisi gibi belirir.
+// inmemişse yok, eskisi gibi belirir.
 // Kayma: CSS transform (WAAPI), adım hızı karakterin boyuna göre (ayak kaymasın).
 function sitYuruKipGenel() {
   const h = document.documentElement.classList;
@@ -865,7 +749,7 @@ function sitHit(e) {
   // Eğilen karakterlerin kutuları üst üste binebilir: ortasına en yakın olan.
   let best = null, bd = Infinity;
   for (const el of document.querySelectorAll("#sitBox .sitAv")) {
-    const pic = el.querySelector(".sitImg, svg") || el;
+    const pic = el.querySelector(".sitImg") || el;
     const r = pic.getBoundingClientRect();
     if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) continue;
     const d = Math.abs(e.clientX - (r.left + r.right) / 2);
