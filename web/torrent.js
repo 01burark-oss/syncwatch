@@ -272,6 +272,9 @@ function openStream(job) {
       return;
     }
     // Oynarken hata: o kısım zamanında inmedi. Kaldığı yerden yeniden dene.
+    // Bekleme art arda gelen hatalarda uzar; bir dakika sorunsuz geçtiyse baştan başlar.
+    if (Date.now() - (s.lastErr || 0) > 60000) s.retries = 0;
+    s.lastErr = Date.now();
     s.retries++;
     s.resumeAt = video.currentTime || s.resumeAt || 0;
     diag(`torrent akış koptu (${e && e.code}) ${Math.round(s.resumeAt)}sn deneme=${s.retries}`);
@@ -472,11 +475,15 @@ function sendProgress(pct, phase) {
   send({ type: "tprog", pct: Math.floor(pct), phase });
 }
 
+// Önceki sorgu yanıtlanmadan yenisi gitmez: zayıf cihazda (TV) uygulama
+// meşgulken saniyede bir gelen sorgular üst üste binip yükü artırıyordu.
+let tPolling = false;
 async function pollTorrent() {
   const job = tJob;
-  if (!job || job.copying) return;
+  if (!job || job.copying || tPolling) return;
   let st;
-  try { st = await tInvoke("torrent_status"); } catch { return; }
+  tPolling = true;
+  try { st = await tInvoke("torrent_status"); } catch { return; } finally { tPolling = false; }
   if (tJob !== job || job.copying) return;
   job.st = st;
   job.phase = st.phase;
@@ -714,9 +721,15 @@ function renderTorrent() {
     ? `${rt.by} bir torrent kaynağı ekledi${title ? `: “${title}”` : "."}`
     : `“${title}”`;
   const files = $("tFiles");
-  files.textContent = "";
   files.hidden = !(job && job.phase === "choose" && st);
-  if (!files.hidden) {
+  // Liste her saniyelik yenilemede baştan kurulmaz: kurulunca kumanda/klavye
+  // odağı ve kaydırma yeri kayboluyordu. Yalnızca dosyalar değişince çizilir.
+  const filesKey = files.hidden ? "" : st.files.map((f) => `${f.index}:${f.size}`).join(",");
+  if (files.dataset.key !== filesKey) {
+    files.dataset.key = filesKey;
+    files.textContent = "";
+  }
+  if (!files.hidden && !files.firstChild) {
     const h = document.createElement("small");
     h.textContent = "Bu torrentte birden fazla video var. Hangisini izleyeceksiniz?";
     files.appendChild(h);

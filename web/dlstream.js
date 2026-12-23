@@ -189,6 +189,9 @@ function dlsOpen(dl) {
       return;
     }
     // Oynarken hata: o kısım zamanında inmedi. Kaldığı yerden yeniden dene.
+    // Bekleme art arda gelen hatalarda uzar; bir dakika sorunsuz geçtiyse baştan başlar.
+    if (Date.now() - (s.lastErr || 0) > 60000) s.retries = 0;
+    s.lastErr = Date.now();
     s.retries++;
     s.resumeAt = video.currentTime || s.resumeAt || 0;
     diag(`inerken izleme koptu (${e && e.code}) ${Math.round(s.resumeAt)}sn deneme=${s.retries}`);
