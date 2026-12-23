@@ -310,8 +310,11 @@ function serveLane(peerId, peerName, ch, file) {
 }
 
 async function sendRange(peerId, peerName, ch, ref, a, b) {
+  // Kanal beklerken kapanırsa söz de çözülür (yoksa okunan blok bellekte asılı kalırdı).
   const waitDrain = () => new Promise((res) => {
-    ch.onbufferedamountlow = () => { ch.onbufferedamountlow = null; res(); };
+    const done = () => { ch.onbufferedamountlow = null; ch.removeEventListener("close", done); res(); };
+    ch.onbufferedamountlow = done;
+    ch.addEventListener("close", done);
   });
   let pos = a;
   try {
@@ -401,8 +404,11 @@ async function streamFile(peerId, peerName, ch, file, offset) {
   renderUploads();
   const ref = { file };
   let pos = offset;
+  // Kanal beklerken kapanırsa söz de çözülür (yoksa okunan blok bellekte asılı kalırdı).
   const waitDrain = () => new Promise((res) => {
-    ch.onbufferedamountlow = () => { ch.onbufferedamountlow = null; res(); };
+    const done = () => { ch.onbufferedamountlow = null; ch.removeEventListener("close", done); res(); };
+    ch.onbufferedamountlow = done;
+    ch.addEventListener("close", done);
   });
   try {
     while (pos < ref.file.size) {
@@ -688,6 +694,8 @@ setInterval(() => {
 }, 2000);
 
 async function finishDownload(dl) {
+  // Son parça ile "bitti" mesajı aynı anda gelirse iki kez kaydedilmesin.
+  if (dl.state === "saving" || dl.state === "done") return;
   dl.state = "saving";
   renderDownload();
   if (dl.peerId) closePeer(dl.peerId);
@@ -739,15 +747,17 @@ function failDownload(reason) {
 
 function cancelDownload() {
   const dl = download;
-  if (!dl) return;
+  if (!dl) return Promise.resolve();
   if (dl.ctrl) dl.ctrl.abort();
   if (dl.peerId) closePeer(dl.peerId);
-  dl.sink.abort().catch(() => {});
+  // Depo kapanınca çözülür (İndirilenler'den silmeden önce beklenir).
+  const closed = dl.sink.abort().catch(() => {});
   if (typeof dlStreamClose === "function") dlStreamClose(dl);
   download = null;
   renderDownload();
   renderOffer();
   if (typeof checkFiles === "function") checkFiles();
+  return closed;
 }
 
 // Diske yaz (Chrome/Edge masaüstü) ya da belleğe topla (diğerleri).
@@ -781,6 +791,7 @@ async function opfsSink(fileInfo) {
   // Önce inerken okunabilen depo denenir; olmazsa eski yol (bitince okunur).
   const sink = (await akisSink("indirilenler", fname, handle)) || diskSink(handle);
   sink.kind = "opfs";
+  sink.opfsName = fname; // İndirilenler, inmekte olan dosyayı bundan tanır
   const finish = sink.finish;
   sink.finish = async () => {
     const f = await finish();
@@ -1220,6 +1231,13 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && download) { autoTries = 0; autoResume(download); }
 });
 window.addEventListener("online", () => { if (download) autoResume(download); });
+// Odaya yükleme internet koptuğu için durduysa (kullanıcı duraklatmadıysa)
+// internet gelince ya da sayfaya dönülünce kaldığı parçadan sürer.
+function uploadAutoResume() {
+  if (upload && upload.state === "failed" && upload.file === myFileObj && navigator.onLine !== false) startUpload();
+}
+window.addEventListener("online", () => setTimeout(uploadAutoResume, 1000));
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") uploadAutoResume(); });
 
 // ---------- Arka planda sürsün (Android uygulaması) ----------
 // Uygulama arka plana alınınca ya da ekran kilitlenince Android sayfayı durdurabilir.
@@ -1517,7 +1535,8 @@ async function startUpload() {
     }
     if (upload !== up) return;
     up.state = "failed";
-    up.error = err.message || "Yükleme durdu.";
+    // fetch'in İngilizce hata yazısı ("Failed to fetch") kullanıcıya gitmesin.
+    up.error = err.name === "TypeError" ? "İnternet bağlantısı koptu." : (err.message || "Yükleme durdu.");
     renderUploadUi();
   }
 }
@@ -1588,16 +1607,20 @@ async function startCloudDownload(sh, resume) {
     // Dosya aynı anda birkaç Range isteğiyle iner; parçalar sırayla yazılır.
     const plan = dl.plan = planFor(dl, offset, CLOUD_SEG);
     let n = 0;
+    const fatal = (msg) => Object.assign(new Error(msg), { fatal: true });
     const lane = async () => {
+      // Tek bir şeridin anlık ağ hatası bütün indirmeyi durdurmasın: parça
+      // diğer şeritlere bırakılır, bu şerit kısa bir beklemeden sonra yeniden dener.
+      let fails = 0;
       for (;;) {
         if (download !== dl || dl.state === "failed" || plan.finished()) return;
         const seg = plan.take();
         if (!seg) { await plan.wait(); continue; }
         try {
           const res = await fetch(url, { headers: { Range: `bytes=${seg.a + seg.got}-${seg.b - 1}` }, signal: ctrl.signal });
-          if (res.status === 404) throw new Error("Dosya artık odada değil.");
+          if (res.status === 404) throw fatal("Dosya artık odada değil.");
           if (!res.ok) throw new Error("İndirme başlamadı.");
-          if (res.status !== 206) throw new Error("Sunucu devam etmeye izin vermedi.");
+          if (res.status !== 206) throw fatal("Sunucu devam etmeye izin vermedi.");
           if (dl.state === "connecting") { dl.state = "receiving"; renderDownload(); }
           const reader = res.body.getReader();
           for (;;) {
@@ -1609,9 +1632,11 @@ async function startCloudDownload(sh, resume) {
             if (sink.flush && ++n % 64 === 0) await sink.flush();
           }
           if (seg.got < seg.b - seg.a) throw new Error("Bağlantı koptu.");
+          fails = 0;
         } catch (err) {
           plan.requeue(seg);
-          throw err;
+          if (err.fatal || err.name === "AbortError" || download !== dl || dl.state === "failed" || ++fails > 3) throw err;
+          await new Promise((r) => setTimeout(r, 800 * fails));
         }
       }
     };

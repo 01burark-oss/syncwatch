@@ -594,19 +594,37 @@ async function api(req: Request, url: URL, env: Env, bucket: R2Bucket, by: strin
 
   // Dosyayı indir (Range destekli)
   if (p.startsWith("/api/files/") && (req.method === "GET" || req.method === "HEAD")) {
-    const key = decodeURIComponent(p.slice("/api/files/".length));
-    const obj = await bucket.get(key, { range: req.headers });
+    let key: string;
+    try { key = decodeURIComponent(p.slice("/api/files/".length)); } catch { return new Response("Dosya bulunamadı", { status: 404 }); }
+    let obj: R2Object | R2ObjectBody | null;
+    try {
+      obj = await bucket.get(key, { range: req.headers });
+    } catch (err) {
+      // Dosyanın dışında kalan aralık (ör. boyuttan büyük başlangıç): 500 yerine 416.
+      if (!/range/i.test(String(err))) throw err;
+      const head = await bucket.head(key);
+      if (!head) return new Response("Dosya bulunamadı", { status: 404 });
+      return new Response(null, { status: 416, headers: { "content-range": `bytes */${head.size}` } });
+    }
     if (!obj) return new Response("Dosya bulunamadı", { status: 404 });
+    const askedStart = /^bytes=(\d+)-/.exec(req.headers.get("range") || "");
+    if (askedStart && Number(askedStart[1]) >= obj.size) {
+      if ("body" in obj) obj.body.cancel().catch(() => {});
+      return new Response(null, { status: 416, headers: { "content-range": `bytes */${obj.size}` } });
+    }
     const headers = new Headers();
     obj.writeHttpMetadata(headers);
     headers.set("etag", obj.httpEtag);
     headers.set("accept-ranges", "bytes");
     headers.set("cache-control", "private, max-age=0");
     let status = 200;
-    const r = obj.range as { offset?: number; length?: number } | undefined;
-    if (req.headers.has("range") && r && r.offset !== undefined) {
-      const len = r.length ?? obj.size - r.offset;
-      headers.set("content-range", `bytes ${r.offset}-${r.offset + len - 1}/${obj.size}`);
+    const r = obj.range as { offset?: number; length?: number; suffix?: number } | undefined;
+    // "bytes=-N" (son N bayt) R2'de suffix olarak gelir; eskiden 200 + tam boy
+    // yazılıp yalnızca son kısım gönderiliyordu (bozuk yanıt).
+    const offset = r && r.offset !== undefined ? r.offset : r && r.suffix !== undefined ? Math.max(0, obj.size - r.suffix) : undefined;
+    if (req.headers.has("range") && r && offset !== undefined) {
+      const len = Math.min(r.length ?? obj.size - offset, obj.size - offset);
+      headers.set("content-range", `bytes ${offset}-${offset + len - 1}/${obj.size}`);
       headers.set("content-length", String(len));
       status = 206;
     } else {
