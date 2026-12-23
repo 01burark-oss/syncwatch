@@ -806,6 +806,25 @@ function sitLeanApply(newId) {
   if (other) sitAct(other, "shy", 1500);
 }
 
+// ---------- Sahne (sahne.js) ----------
+// En düşük öncelikli hareket: başka bir şey oynarken, yaslanırken ya da eller
+// ayrıyken olmaz. "sokul": ikisi ms boyunca birbirine sokulur; "irkil": ikisi şaşırır.
+function sitSahne(kind, ms) {
+  const b = document.getElementById("sitBox");
+  if (!sitShown() || !b || sitEl.on || sitHigher(SIT_ONCELIK.sahne)) return false;
+  if (kind === "sokul") {
+    ms = ms || 6000;
+    if (!sitClaim("sahne", ms)) return false;
+    b.classList.add("sokul");
+    clearTimeout(b._sokT);
+    b._sokT = setTimeout(() => b.classList.remove("sokul"), ms);
+    return true;
+  }
+  if (!sitClaim("sahne", 2000)) return false;
+  [...b.querySelectorAll(".sitAv")].forEach((el, i) => setTimeout(() => sitAct(el, "startle", 1600), i * 140));
+  return true;
+}
+
 // Aç/kapat: oynatıcının Görüntü menüsünde ve Ayarlar > Görüntü'de. Yalnız bu
 // cihazda geçerli (karşı taraf kendi ekranında ayrı seçer), varsayılan açık.
 var sitOn = (() => { try { return localStorage.getItem("sw-avatar") !== "0"; } catch { return true; } })();

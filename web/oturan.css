@@ -278,6 +278,10 @@ html.calm .sitAv.konus .sitTalk i:nth-child(2) { transform: scaleY(1); }
 .sitBox.duo .sitAv.yasla.self { rotate: -8deg; translate: 0 0; }
 .sitBox.duo.basbasa .sitAv:not(.self) { rotate: 5deg; }
 .sitBox.duo.basbasa .sitAv.self { rotate: -5deg; }
+/* Sahne: uzun sessiz sahnede ikisi birbirine sokulur (sahne.js). */
+.sitBox.duo.sokul .sitAv:not(.self) { rotate: 5deg; }
+.sitBox.duo.sokul .sitAv.self { rotate: -5deg; }
+.sitBox.duo.sokul .sitAv { transition-duration: .25s, .45s, 1.2s, .6s; }
 /* Utanma (üretilmiş karakterde): kapalı gözler, yanaklar pembe */
 .sitAv[data-mood="shy"] .eyes { display: none; }
 .sitAv[data-mood="shy"] .eyesC, .sitAv[data-mood="shy"] .blush { display: inline; }
