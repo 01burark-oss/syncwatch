@@ -684,6 +684,7 @@ export class Room extends DurableObject<Env> {
     ctx.blockConcurrencyWhile(async () => {
       this.play = (await ctx.storage.get<PlayState>("play")) ?? this.play;
       this.hold = (await ctx.storage.get<Room["hold"]>("hold")) ?? null;
+      this.ask = (await ctx.storage.get<Room["ask"]>("ask")) ?? null;
       this.shared = (await ctx.storage.get<Shared>("shared")) ?? null;
       this.sub = (await ctx.storage.get<SubState>("sub")) ?? null;
       this.link = (await ctx.storage.get<LinkState>("link")) ?? null;
@@ -885,13 +886,13 @@ export class Room extends DurableObject<Env> {
       case "readyAsk": {
         if (this.play.playing) return;
         this.ask = { id: me.id, name: me.name, ok: [] };
-        if (!(await this.maybeStart())) this.broadcast({ type: "ready", ask: this.ask });
+        if (!(await this.maybeStart())) { this.saveAsk(); this.broadcast({ type: "ready", ask: this.ask }); }
         break;
       }
       case "readyOk": {
         if (!this.ask || this.ask.id === me.id) return;
         if (!this.ask.ok.includes(me.id)) this.ask.ok.push(me.id);
-        if (!(await this.maybeStart())) this.broadcast({ type: "ready", ask: this.ask });
+        if (!(await this.maybeStart())) { this.saveAsk(); this.broadcast({ type: "ready", ask: this.ask }); }
         break;
       }
       case "readyCancel":
@@ -1267,6 +1268,13 @@ export class Room extends DurableObject<Env> {
     else await this.ctx.storage.delete("hold");
   }
 
+  // "Hazır mısın?" sorusu da uykuda kaybolmasın (yoksa "Hazırım" boşa gider).
+  // Yazma sırası Durable Object'te korunur; beklemeye gerek yok.
+  private saveAsk() {
+    if (this.ask) this.ctx.storage.put("ask", this.ask).catch(() => {});
+    else this.ctx.storage.delete("ask").catch(() => {});
+  }
+
   private async saveGhosts() {
     if (Object.keys(this.ghosts).length) await this.ctx.storage.put("ghosts", this.ghosts);
     else await this.ctx.storage.delete("ghosts");
@@ -1291,6 +1299,7 @@ export class Room extends DurableObject<Env> {
   private clearAsk(sockets = this.openSockets()) {
     if (!this.ask) return;
     this.ask = null;
+    this.saveAsk();
     this.broadcast({ type: "ready", ask: null }, sockets);
   }
 
@@ -1303,6 +1312,7 @@ export class Room extends DurableObject<Env> {
       .filter((a) => a.id !== ask.id && a.file);
     if (need.some((a) => !ask.ok.includes(a.id))) return false;
     this.ask = null;
+    this.saveAsk();
     this.hold = null;
     this.play = { playing: true, position: this.play.position, serverTime: Date.now() + 3000, touched: true };
     await this.savePlay();
