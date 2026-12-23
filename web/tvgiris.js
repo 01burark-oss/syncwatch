@@ -73,15 +73,26 @@
         box.innerHTML = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
       } else box.textContent = "";
       setState("Kod 10 dakika geçerli · telefonda onaylamanı bekliyor");
-      expTimer = setTimeout(() => start(true), Math.max(30_000, d.exp - Date.now() - 5_000));
+      expTimer = setTimeout(renew, Math.max(30_000, d.exp - Date.now() - 5_000));
       poll();
     } catch {
       setState("Kod alınamadı. İnternetini kontrol et; 10 saniye sonra yeniden denenecek.");
-      expTimer = setTimeout(() => start(true), 10_000);
+      expTimer = setTimeout(renew, 10_000);
     } finally {
       starting = false;
     }
   }
+
+  // Süresi dolan kod yenilenir; uygulama arka plandaysa (TV başka uygulamada) yenilenmez ve
+  // sorulmaz, öne gelince yeni kod alınır. Yoksa arkada saatlerce 10 dakikada bir kod alıp
+  // 10 saniyede bir soruyordu.
+  function renew() {
+    if (document.hidden) { stop(); setState("Kodun süresi doldu, yenileniyor…"); return; }
+    start(true);
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && panel && !panel.hidden && !pair && !$("authForm").hidden) start(false);
+  });
 
   function stop() {
     clearTimeout(pollTimer); clearTimeout(expTimer);
@@ -110,7 +121,7 @@
           setTimeout(() => location.reload(), 400);
           return;
         }
-        if (d.state === "gone") { start(true); return; }
+        if (d.state === "gone") { renew(); return; }
       } catch {}
       // Sayfa arkadaysa (TV başka uygulamada) daha seyrek sor.
       poll.n = document.hidden ? 10_000 : 2_500;

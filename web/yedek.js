@@ -14,7 +14,7 @@
 // kapanır.
 // Kütüphane: web/vendor/libmedia (LGPL-3.0), yalnızca gerektiğinde yüklenir.
 (() => {
-  const LM_BASE = "/vendor/libmedia/1.4.0";
+  const LM_BASE = "/vendor/libmedia/1.4.0-2";
   const video = document.getElementById("video");
   if (!video) return;
   const P_MEDIA = HTMLMediaElement.prototype;
@@ -299,14 +299,25 @@
   }
   function tick(on) {
     clearInterval(ticker);
+    if (st) { st.lastT = -1; st.still = 0; }
     ticker = on ? setInterval(() => {
       if (!st || st.paused) return;
+      // Sona çok yakınken libmedia bazen "ended" demeden durur: saat 2 sn
+      // ilerlemezse film bitmiş say.
+      const t = curTime();
+      if (!st.seeking && t >= st.dur - 1.5 && Math.abs(t - st.lastT) < 0.01) {
+        if (++st.still >= 8) { onEnded(); return; }
+      } else st.still = 0;
+      st.lastT = t;
       fire("timeupdate");
     }, 250) : 0;
     kickRvfc();
   }
   function onEnded() {
     if (!st || st.ended) return;
+    // Sarma sürerken gelen "ended" (sarma sona yakın bir yere düştü ve çözümleyici
+    // dosya sonuna değdi) filmin bittiği anlamına gelmez; sarma kendi sonucunu verir.
+    if (st.seeking) return;
     st.ended = true;
     st.paused = true;
     tick(false);
@@ -420,6 +431,12 @@
     });
   }
 
+  // Tuvalden alınan akış bırakılınca durdurulur (yoksa tuval her karede boşuna kopyalanır).
+  function pipStream(ms) {
+    const old = pipVid && pipVid.srcObject;
+    if (old && old !== ms) for (const t of old.getTracks()) t.stop();
+    if (pipVid) pipVid.srcObject = ms;
+  }
   // Küçük pencere: görüntü tuvalinden bir akış, ses zaten sayfadan çalıyor.
   async function pip() {
     const c = box && box.querySelector("canvas");
@@ -433,10 +450,10 @@
       pipVid.addEventListener("enterpictureinpicture", () => video.dispatchEvent(new Event("enterpictureinpicture")));
       pipVid.addEventListener("leavepictureinpicture", () => {
         video.dispatchEvent(new Event("leavepictureinpicture"));
-        if (pipVid) { pipVid.srcObject = null; }
+        if (pipVid) pipStream(null);
       });
     }
-    pipVid.srcObject = c.captureStream(30);
+    pipStream(c.captureStream(30));
     await pipVid.play();
     return pipVid.requestPictureInPicture();
   }

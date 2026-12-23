@@ -18,8 +18,13 @@ const MAX_USERS = 50;
 const PBKDF2_ITER = 100_000;
 const LOCK_AFTER = 5;           // art arda bu kadar yanlış şifreden sonra
 const LOCK_MS = 5 * 60 * 1000;  // bu süre bekletilir
+const FAIL_FORGET_MS = 30 * 60 * 1000; // son yanlıştan bu kadar sonra sayaç sıfırlanır
+// Oturum kullanıldıkça uzar: süresinin bu kadarı geçmişse (ayda bir) yeniden 365 gün olur.
+// Böylece uygulamayı açan kimse bir yıl dolunca birden çıkış yapmış olmaz.
+const RENEW_AFTER_MS = 30 * 864e5;
 
 type User = { name: string; salt: string; hash: string; created: number; rec?: string };
+type Fail = { n: number; until: number; at?: number };
 type Session = { user: string; name: string; exp: number };
 export type AuthUser = { user: string; name: string };
 
@@ -126,6 +131,23 @@ export class Accounts extends DurableObject {
   // Arkadaşsa görünen adını döndürür.
   async profileFriend(id: string, other: string) { return (await this.prof.isFriend(id, other)) ? this.prof.nameOf(other) : null; }
 
+  // Yanlış deneme sayacı. Eski yanlışlar unutulur: aylar önceki 4 yanlış + bugünkü 1
+  // yanlış hesabı kilitlemesin. Kilit bitince sayaç baştan başlar.
+  private async failGet(key: string): Promise<Fail> {
+    const f = await this.ctx.storage.get<Fail>(key);
+    if (!f) return { n: 0, until: 0 };
+    const now = Date.now();
+    if (f.until <= now && (!f.at || now - f.at > FAIL_FORGET_MS)) return { n: 0, until: 0 };
+    return f;
+  }
+  private async failAdd(key: string, f: Fail): Promise<void> {
+    const now = Date.now();
+    f.n++;
+    f.at = now;
+    if (f.n >= LOCK_AFTER) { f.n = 0; f.until = now + LOCK_MS; }
+    await this.ctx.storage.put(key, f);
+  }
+
   async register(name: string, password: string): Promise<{ ok: true; token: string; name: string; recovery: string } | { ok: false; error: string; status: number }> {
     const key = userKey(name);
     if (await this.ctx.storage.get(key)) return { ok: false, error: "Bu kullanıcı adı alınmış", status: 409 };
@@ -151,14 +173,12 @@ export class Accounts extends DurableObject {
   async login(name: string, password: string): Promise<{ ok: true; token: string; name: string } | { ok: false; error: string; status: number }> {
     const key = await this.keyFor(name);
     const failKey = "f:" + key;
-    const fail = (await this.ctx.storage.get<{ n: number; until: number }>(failKey)) ?? { n: 0, until: 0 };
+    const fail = await this.failGet(failKey);
     if (fail.until > Date.now()) return { ok: false, error: "Çok fazla deneme. Birkaç dakika sonra tekrar dene.", status: 429 };
     const user = await this.ctx.storage.get<User>(key);
     const hash = await hashPassword(password, user?.salt ?? "yok");
     if (!user || !sameText(hash, user.hash)) {
-      fail.n++;
-      if (fail.n >= LOCK_AFTER) { fail.n = 0; fail.until = Date.now() + LOCK_MS; }
-      await this.ctx.storage.put(failKey, fail);
+      await this.failAdd(failKey, fail);
       return { ok: false, error: "Kullanıcı adı ya da şifre yanlış", status: 401 };
     }
     await this.ctx.storage.delete(failKey);
@@ -182,14 +202,12 @@ export class Accounts extends DurableObject {
     { ok: true; token: string; name: string; recovery: string; dropped: string[] } | { ok: false; error: string; status: number }> {
     const key = await this.keyFor(name);
     const failKey = "r:" + key;
-    const fail = (await this.ctx.storage.get<{ n: number; until: number }>(failKey)) ?? { n: 0, until: 0 };
+    const fail = await this.failGet(failKey);
     if (fail.until > Date.now()) return { ok: false, error: "Çok fazla deneme. Birkaç dakika sonra tekrar dene.", status: 429 };
     const user = await this.ctx.storage.get<User>(key);
     const given = await recHash(code);
     if (!user || !user.rec || !sameText(given, user.rec)) {
-      fail.n++;
-      if (fail.n >= LOCK_AFTER) { fail.n = 0; fail.until = Date.now() + LOCK_MS; }
-      await this.ctx.storage.put(failKey, fail);
+      await this.failAdd(failKey, fail);
       return { ok: false, error: "Kullanıcı adı ya da kurtarma kodu yanlış", status: 401 };
     }
     const recovery = newRecoveryCode();
@@ -253,7 +271,12 @@ export class Accounts extends DurableObject {
   async check(tokenHash: string): Promise<AuthUser | null> {
     const s = await this.ctx.storage.get<Session>("s:" + tokenHash);
     if (!s) return null;
-    if (s.exp < Date.now()) { await this.ctx.storage.delete("s:" + tokenHash); return null; }
+    const now = Date.now();
+    if (s.exp < now) { await this.ctx.storage.delete("s:" + tokenHash); return null; }
+    if (s.exp - now < SESSION_DAYS * 864e5 - RENEW_AFTER_MS) {
+      s.exp = now + SESSION_DAYS * 864e5;
+      await this.ctx.storage.put("s:" + tokenHash, s);
+    }
     return { user: s.user.slice(2), name: s.name };
   }
 

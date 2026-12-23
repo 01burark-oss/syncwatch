@@ -160,8 +160,10 @@ video.addEventListener("loadedmetadata", () => {
   // çökertebiliyor: önizleme küçük resmi yalnızca bilgisayarda.
   $("seekPrev").classList.remove("hasThumb"); // önceki videonun karesi kalmasın
   thumbBusy = false; thumbHave = null;
-  if (video.src && video.src.startsWith("blob:") && !/Android/i.test(navigator.userAgent)) prevVideo.src = video.src;
-  else prevVideo.removeAttribute("src");
+  // Yedek oynatıcıyla açılan dosyayı tarayıcı zaten çözemiyor: önizleme için ikinci kez açılmasın.
+  const yedekte = typeof yedekAcik === "function" && yedekAcik();
+  if (video.src && video.src.startsWith("blob:") && !yedekte && !/Android/i.test(navigator.userAgent)) { if (prevVideo.src !== video.src) prevVideo.src = video.src; }
+  else if (prevVideo.hasAttribute("src")) { prevVideo.removeAttribute("src"); prevVideo.load(); } // eski dosyanın çözücüsü bellekte kalmasın
   seekEl.setAttribute("aria-valuemax", String(Math.floor(video.duration || 0)));
 });
 
@@ -267,6 +269,12 @@ prevVideo.addEventListener("seeked", () => {
   if (thumbWant !== null && Math.abs(thumbWant - thumbHave) > 1) wantThumb(thumbWant);
 });
 prevVideo.addEventListener("error", () => { thumbBusy = false; });
+// Video kapatılınca (odadan çıkış, dosyayı kaldırma) önizleme oynatıcısı da dosyayı bıraksın.
+video.addEventListener("emptied", () => {
+  if (video.currentSrc || !prevVideo.hasAttribute("src")) return;
+  prevVideo.removeAttribute("src"); prevVideo.load();
+  thumbBusy = false; thumbHave = null;
+});
 
 // ---------- Ses ----------
 (function initVolume() {
@@ -499,7 +507,8 @@ video.addEventListener("timeupdate", () => {
 document.addEventListener("keydown", (e) => {
   if (e.target.closest("input, textarea, [contenteditable]") || e.ctrlKey || e.metaKey || e.altKey) return;
   if (!fileLoaded || !$("readyOverlay").hidden) return;
-  const k = e.key;
+  // Büyük harf kilidi açıkken de çalışsın (F, K, M ...).
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   if (k === " " || k === "k") { togglePlay(); e.preventDefault(); }
   else if (k === "ArrowLeft" || k === "j") { skip(-10); tapFx("left", "−10"); e.preventDefault(); }
   else if (k === "ArrowRight" || k === "l") { skip(10); tapFx("right", "+10"); e.preventDefault(); }
@@ -552,6 +561,8 @@ const KBD_ROWS = [
   [["↑", "↓"], "Ses aç / kıs"],
   [["M"], "Sesi kapat / aç"],
   [["F"], "Tam ekran"],
+  [["G", "H"], "Altyazı 0,5 sn geri / ileri"],
+  [["C"], "Altyazıyı göster / gizle"],
   [["Esc"], "Menüyü kapat"],
   [["?"], "Bu liste"],
 ];

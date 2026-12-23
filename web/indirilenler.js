@@ -39,6 +39,7 @@ async function opfsDownloads() {
     out.push({
       kind: "opfs", id: name, name: m ? m[1] : name, size,
       open: typeof myFileObj !== "undefined" && myFileObj && myFileObj._opfsName === name,
+      busy: dlBusyWith(name),
     });
   }
   return out;
@@ -53,11 +54,18 @@ async function torrentDownloads() {
   } catch { return null; }
 }
 
+// Bu dosya şu an odadan iniyor mu (ya da yarıda durup devam bekliyor mu)?
+// İnerken depo işçisi dosyayı açık tutar; önce indirme bırakılmazsa silinemez.
+function dlBusyWith(name) {
+  return typeof download !== "undefined" && !!download && !!download.sink && download.sink.opfsName === name;
+}
+
 async function deleteDownload(d) {
   if (d.kind === "torrent") {
     await tInvoke("torrent_delete_saved", { id: d.id });
     return;
   }
+  if (dlBusyWith(d.id) && typeof cancelDownload === "function") await cancelDownload();
   // Açık video önce kapanır: açık dosya bazı sistemlerde silinemez.
   if (d.open && typeof closeMyFile === "function") closeMyFile();
   const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("indirilenler");
@@ -113,7 +121,7 @@ async function openDownloads() {
       nm.textContent = d.name;
       nm.title = d.name;
       const sub = document.createElement("small");
-      sub.textContent = `${fmtSize(d.size)} · ${d.kind === "torrent" ? "torrent" : "odadan indirildi"}${d.open ? (d.kind === "torrent" ? " · son indirme" : " · şu an açık") : ""}`;
+      sub.textContent = `${fmtSize(d.size)} · ${d.kind === "torrent" ? "torrent" : "odadan indirildi"}${d.busy ? " · iniyor, silersen indirme durur" : d.open ? (d.kind === "torrent" ? " · son indirme" : " · şu an açık") : ""}`;
       txt.append(nm, sub);
       const b = document.createElement("button");
       b.type = "button";

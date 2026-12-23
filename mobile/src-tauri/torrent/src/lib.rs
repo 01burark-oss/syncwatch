@@ -1079,6 +1079,11 @@ fn find_file(root: &Path, file: &FileEntry) -> Option<PathBuf> {
 /// dolarken zayıf cihazlar (TV) parça doğrulama ve diske yazmayla boğuluyor,
 /// görüntü takılıyordu. İleride yeterince kısım birikince hız, filmin
 /// tüketildiği hızın iki katıyla sınırlanır; azalınca sınır kalkar.
+///
+/// Açılışta (ya da sarmadan sonra) oynatmaya yetecek kadar kısım (`early`)
+/// tam hızla iner; oradan üst eşiğe kadar dolum da ölçülü yapılır (`FILL_BPS`
+/// ya da bit hızının dört katı). Eskiden bu ara bölge sınırsızdı: hızlı bir
+/// hatta TV, film tam açılırken saniyede 7-10 MB doğrulayıp yazıyordu.
 #[derive(Default)]
 struct Pace {
     last_play: u64,
@@ -1095,6 +1100,8 @@ impl Pace {
     const MIN_BPS: f64 = 1024.0 * 1024.0;
     /// Bit hızı henüz ölçülmediyken sınır.
     const START_BPS: f64 = 2.0 * 1024.0 * 1024.0;
+    /// Önbellek dolarken (oynatmaya yetecek kısım indikten sonra) en düşük hız.
+    const FILL_BPS: f64 = 4.0 * 1024.0 * 1024.0;
 
     fn rate(&self) -> Option<f64> {
         // Açılışta oynatıcı hızlıca biraz ileriyi okur; ölçüm biraz sürsün.
@@ -1131,13 +1138,53 @@ impl Pace {
         } else if ahead >= hi {
             self.limited = true;
         }
-        if !self.limited {
-            return None;
-        }
-        let bps = match self.rate() {
-            Some(r) => (r * 2.0).max(Self::MIN_BPS),
-            None => Self::START_BPS,
+        let bps = if self.limited {
+            match self.rate() {
+                Some(r) => (r * 2.0).max(Self::MIN_BPS),
+                None => Self::START_BPS,
+            }
+        } else {
+            // Oynatmaya yetecek kısım (en az 16 MB, üst eşiğin üçte biri) tam hızla iner.
+            let early = (hi / 3).max(16 << 20).min(hi);
+            if cap == 0 || ahead < early {
+                return None;
+            }
+            match self.rate() {
+                Some(r) => (r * 4.0).max(Self::FILL_BPS),
+                None => Self::FILL_BPS,
+            }
         };
         std::num::NonZeroU32::new(bps.min(u32::MAX as f64) as u32)
+    }
+}
+
+#[cfg(test)]
+mod pace_tests {
+    use super::Pace;
+
+    const MB: u64 = 1 << 20;
+
+    #[test]
+    fn baslangic_ve_sarma_tam_hizla() {
+        let mut p = Pace::default();
+        // Önbellek yok: hiç sınır yok.
+        assert_eq!(p.next(0, 200 * MB, 0), None);
+        // Az kısım varken (açılış, sarma sonrası) tam hız.
+        assert_eq!(p.next(0, 10 * MB, 375 * MB), None);
+    }
+
+    #[test]
+    fn dolum_olculu_ust_esikte_film_hizi() {
+        let mut p = Pace::default();
+        let cap = 375 * MB; // hi = 93 MB, early = 31 MB
+        let fill = p.next(0, 40 * MB, cap).expect("dolum sınırlı olmalı").get() as f64;
+        assert_eq!(fill, Pace::FILL_BPS);
+        let hi = p.next(0, 100 * MB, cap).expect("üst eşikte sınır").get() as f64;
+        assert_eq!(hi, Pace::START_BPS);
+        // Üst eşikten 60%'ın altına inmeden sınır sürer.
+        assert!(p.next(0, 70 * MB, cap).is_some_and(|b| b.get() as f64 == Pace::START_BPS));
+        // 60%'ın altına inince dolum hızına döner, early altında sınır kalkar.
+        assert!(p.next(0, 50 * MB, cap).is_some_and(|b| b.get() as f64 == Pace::FILL_BPS));
+        assert_eq!(p.next(0, 5 * MB, cap), None);
     }
 }

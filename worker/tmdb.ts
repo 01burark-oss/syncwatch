@@ -87,7 +87,8 @@ export async function tm(env: TmEnv, path: string, params: Record<string, string
   // v4 anahtarı (JWT) başlıkta, v3 anahtarı adreste gider.
   if (key.startsWith("eyJ")) headers.authorization = "Bearer " + key;
   else u.searchParams.set("api_key", key);
-  const res = await fetch(u, { headers, cf: { cacheTtl: ttl, cacheEverything: true } } as RequestInit);
+  // Takılan bir TMDB yanıtı bütün sayfayı bekletmesin.
+  const res = await fetch(u, { headers, signal: AbortSignal.timeout(10000), cf: { cacheTtl: ttl, cacheEverything: true } } as RequestInit);
   if (res.status === 401) throw new NoKey();
   if (!res.ok) throw new Error(`tmdb ${res.status} ${path}`);
   return res.json();
@@ -1034,35 +1035,89 @@ async function addAni(env: TmEnv, lists: { raw: any; type?: TmType; items: WithA
 
 // Anime sekmesinin başı: AniList'e göre bu sezon en çok izlenen yayındaki animeler,
 // TMDB'deki karşılıklarıyla. Sonuç R2'de 12 saat saklanır.
+// Her AniList yapımı TMDB'de adlarıyla aranır. Soğuk açılışta bu 30 yapım x 4 ada
+// kadar (120+) dış istek ediyordu; Workers'ın istek başına alt istek sınırını aşıp
+// sıranın hiç gelmemesine yol açabiliyordu. Şimdi:
+//  - süresi geçmiş kayıttaki eşleşmeler (AniList kimliğiyle) yeniden kullanılır,
+//    TMDB'de bulunamayanlar (miss) aynı sezonda yeniden aranmaz;
+//  - yeni yapımlar için arama sayısı SEASON_SEARCH ile sınırlı; ilk turda her yapım
+//    tek adla, kalan hak ikinci, üçüncü adlara gider. Hak yetmediyse sıra eksik
+//    saklanır ve kısa süre sonra kalanlar aranır.
+//  - AniList'e ulaşılamazsa eski kayıt gösterilir.
 const SEASON_TTL = 12 * 3600_000;
-let seasonMem: { k: string; t: number; items: WithAni<TmItem>[] } | null = null;
+const SEASON_RETRY = 15 * 60_000;
+const SEASON_SEARCH = 24;
+// tried: henüz bulunamamış yapımların kaç adının denendiği (sonraki turda kalınan yerden).
+type SeasonSaved = { t: number; items: WithAni<TmItem>[]; miss?: number[]; tried?: Record<string, number> };
+let seasonMem: ({ k: string } & SeasonSaved) | null = null;
 async function seasonRow(env: TmEnv): Promise<WithAni<TmItem>[]> {
   const k = seasonKey();
-  if (seasonMem && seasonMem.k === k && Date.now() - seasonMem.t < SEASON_TTL) return seasonMem.items;
-  const o = await env.FILES?.get(k).catch(() => null);
-  if (o) {
-    try {
-      const s = (await o.json()) as { t: number; items: WithAni<TmItem>[] };
-      if (Date.now() - s.t < SEASON_TTL) { seasonMem = { k, ...s }; return s.items; }
-    } catch {}
-  }
-  const list = await seasonList(env);
-  let bad = false;
-  const found = await Promise.all(list.map(async (p) => {
-    const names = [baseTitle(p.romaji), baseTitle(p.english), baseTitle(p.title), p.romaji, p.english];
-    for (const q of [...new Set(names.filter((x) => x.length >= 2))].slice(0, 4)) {
-      const d = await tm(env, "/search/tv", { query: q, language: LANG }, 24 * 3600).catch(() => { bad = true; return null; });
-      const hit = (d?.results || []).find((x: any) => isAnime(x) && posterOk(x?.poster_path));
-      if (hit) { const it = norm(hit, "tv"); if (it) { delete it.overview; return { ...it, ani: p.a } as WithAni<TmItem>; } }
+  let prev: SeasonSaved | null = seasonMem && seasonMem.k === k ? seasonMem : null;
+  if (prev && Date.now() - prev.t < SEASON_TTL) return prev.items;
+  if (!prev) {
+    const o = await env.FILES?.get(k).catch(() => null);
+    if (o) {
+      try {
+        const s = (await o.json()) as SeasonSaved;
+        if (Array.isArray(s?.items)) {
+          prev = s;
+          if (Date.now() - s.t < SEASON_TTL) { seasonMem = { k, ...s }; return s.items; }
+        }
+      } catch {}
     }
-    return null;
-  }));
+  }
+  let list: Awaited<ReturnType<typeof seasonList>>;
+  try {
+    list = await seasonList(env);
+  } catch (err) {
+    if (prev?.items.length) return prev.items; // AniList şu an yok: eski sıra
+    throw err;
+  }
+  const known = new Map<number, WithAni<TmItem>>();
+  for (const it of prev?.items || []) if (it?.ani?.id) known.set(it.ani.id, it);
+  const missed = new Set(prev?.miss || []);
+  const hits = new Map<number, WithAni<TmItem>>();
+  const want: { p: (typeof list)[number]; names: string[]; tried: number }[] = [];
+  for (const p of list) {
+    const old = known.get(p.a.id);
+    if (old) { hits.set(p.a.id, { ...old, ani: p.a }); continue; } // puan ve sıradaki bölüm tazelenir
+    if (missed.has(p.a.id)) continue;
+    const names = [baseTitle(p.romaji), baseTitle(p.english), baseTitle(p.title), p.romaji, p.english];
+    const tried = Number(prev?.tried?.[p.a.id]) || 0;
+    want.push({ p, names: [...new Set(names.filter((x) => x.length >= 2))].slice(0, 4), tried });
+  }
+  let budget = SEASON_SEARCH;
+  let bad = false;
+  for (let round = 0; round < 4 && budget > 0; round++) {
+    // Her turda bulunamamış her yapımın sıradaki tek adı: önce az denenmiş olanlar.
+    const step = want.filter((w) => !hits.has(w.p.a.id) && w.tried <= round && w.tried < w.names.length).slice(0, budget);
+    if (!step.length) break;
+    budget -= step.length;
+    await Promise.all(step.map(async (w) => {
+      const q = w.names[w.tried];
+      const d = await tm(env, "/search/tv", { query: q, language: LANG }, 24 * 3600).catch(() => { bad = true; return null; });
+      if (!d) return; // hata: bu yapım bu sefer sorulmamış sayılır
+      w.tried++;
+      const hit = (d.results || []).find((x: any) => isAnime(x) && posterOk(x?.poster_path));
+      const it = hit ? norm(hit, "tv") : null;
+      if (it) { delete it.overview; hits.set(w.p.a.id, { ...it, ani: w.p.a }); }
+    }));
+  }
+  // Bütün adları denenip bulunamayanlar bu sezon yeniden aranmaz.
+  const miss = [...missed, ...want.filter((w) => !hits.has(w.p.a.id) && w.tried >= w.names.length).map((w) => w.p.a.id)];
+  const partial = bad || want.some((w) => !hits.has(w.p.a.id) && w.tried < w.names.length);
   const seen = new Set<string>();
-  const items = found.filter((x): x is WithAni<TmItem> => !!x && !seen.has(keyOf(x)) && !!seen.add(keyOf(x)));
-  // Bazı aramalar hata verdiyse eksik sıra yarım gün kalmasın, 10 dakika sonra yeniden kurulsun.
-  const s = { t: Date.now() - (bad ? SEASON_TTL - 10 * 60_000 : 0), items };
+  const items: WithAni<TmItem>[] = [];
+  for (const p of list) {
+    const it = hits.get(p.a.id);
+    if (it && !seen.has(keyOf(it))) { seen.add(keyOf(it)); items.push(it); }
+  }
+  // Eksik sıra yarım gün kalmasın: birkaç dakika sonra kalanlar aranır.
+  const tried: Record<string, number> = {};
+  for (const w of want) if (!hits.has(w.p.a.id) && w.tried > 0 && w.tried < w.names.length) tried[w.p.a.id] = w.tried;
+  const s: SeasonSaved = { t: Date.now() - (partial ? SEASON_TTL - SEASON_RETRY : 0), items, miss: [...new Set(miss)].slice(-200), tried };
   seasonMem = { k, ...s };
-  if (items.length) await env.FILES?.put(k, JSON.stringify(s), { httpMetadata: { contentType: "application/json" } }).catch(() => {});
+  if (items.length || s.miss!.length) await env.FILES?.put(k, JSON.stringify(s), { httpMetadata: { contentType: "application/json" } }).catch(() => {});
   return items;
 }
 

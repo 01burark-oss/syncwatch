@@ -22,7 +22,7 @@ async function tmFetch(env: AiEnv, path: string, params: Record<string, string |
   const headers: Record<string, string> = { accept: "application/json" };
   if (key.startsWith("eyJ")) headers.authorization = "Bearer " + key;
   else u.searchParams.set("api_key", key);
-  const res = await fetch(u, { headers, cf: { cacheTtl: ttl, cacheEverything: true } } as RequestInit);
+  const res = await fetch(u, { headers, signal: AbortSignal.timeout(10000), cf: { cacheTtl: ttl, cacheEverything: true } } as RequestInit);
   if (res.status === 401) throw new NoKey();
   if (!res.ok) throw new Error(`tmdb ${res.status} ${path}`);
   return res.json();
@@ -207,15 +207,28 @@ async function resolve(env: AiEnv, p: Pick): Promise<TmItem | null> {
   return best;
 }
 
-// Yumuşak günlük sınır: sayaç Cloudflare önbelleğinde durur (kesin değildir, yeterlidir).
-async function overLimit(user: string): Promise<boolean> {
+// Günlük sınır: sayaç R2'de kişi başına tek dosyada durur (ai-limit/<kimlik>.json,
+// { d: gün, n: sayı }); yeni günde üstüne yazılır, dosya birikmez. workers.dev'de
+// caches.default çalışmadığı için önbellekte tutulan eski sayaç hiç artmıyordu.
+// Aynı anda gelen iki istek bir hakkı paylaşabilir; yumuşak sınır için yeterlidir.
+const limitMem = new Map<string, { d: string; n: number }>();
+async function overLimit(env: AiEnv, user: string): Promise<boolean> {
+  const d = new Date().toISOString().slice(0, 10);
+  const key = `ai-limit/${encodeURIComponent(user)}.json`;
+  let n = 0;
+  const m = limitMem.get(user);
+  if (m && m.d === d) n = m.n;
   try {
-    const cache = (caches as any).default as Cache;
-    const key = new Request(`https://ai-limit.syncwatch/${encodeURIComponent(user)}/${new Date().toISOString().slice(0, 10)}`);
-    const n = Number(await (await cache.match(key))?.text()) || 0;
-    if (n >= DAILY) return true;
-    await cache.put(key, new Response(String(n + 1), { headers: { "cache-control": "max-age=86400" } }));
-  } catch { /* önbellek yoksa sınır uygulanmaz */ }
+    const o = await env.FILES?.get(key);
+    if (o) {
+      const s = (await o.json()) as { d?: string; n?: number };
+      if (s?.d === d) n = Math.max(n, Number(s.n) || 0);
+    }
+  } catch { /* okunamadıysa bellekteki sayı */ }
+  if (n >= DAILY) return true;
+  limitMem.set(user, { d, n: n + 1 });
+  if (limitMem.size > 500) limitMem.delete(limitMem.keys().next().value!);
+  await env.FILES?.put(key, JSON.stringify({ d, n: n + 1 }), { httpMetadata: { contentType: "application/json" } }).catch(() => {});
   return false;
 }
 
@@ -234,7 +247,7 @@ export async function aiRecs(req: Request, env: AiEnv, acc: ProfileStore, me: st
   }
 
   try {
-    if (await overLimit(me)) return json({ error: "Bugünlük öneri hakkın doldu, yarın yine dene." }, 429);
+    if (await overLimit(env, me)) return json({ error: "Bugünlük öneri hakkın doldu, yarın yine dene." }, 429);
     const profiles = await Promise.all(ids.map((id) => acc.profileGet(id)));
     const people = profiles.map((items, i) => ({ name: i === 0 ? "Person A (asking)" : `Person ${String.fromCharCode(65 + i)}`, items }));
     const known = new Set<string>();

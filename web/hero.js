@@ -37,7 +37,9 @@ function heroImg(item) {
   if (heroTall() && item.tall) return heroSrc(item.tall, "w1280");
   // TV: en fazla 1280 genişlik. "original" 4K görseller az bellekli TV çubuğunda her
   // geçişte onlarca MB açılıyor, ana sayfa kumandada ağırlaşıyordu.
-  if (document.documentElement.classList.contains("tv")) return heroSrc(item.backdrop, "w1280");
+  // Hafif kipte (zayıf cihaz) de aynı sınır.
+  const root = document.documentElement.classList;
+  if (root.contains("tv") || root.contains("lite")) return heroSrc(item.backdrop, "w1280");
   const px = Math.min(window.innerWidth, 1500) * (window.devicePixelRatio || 1);
   return heroSrc(item.backdrop, px > 1280 || heroTall() ? "original" : "w1280");
 }
@@ -54,17 +56,23 @@ function heroIcon(path) {
 const HEART = '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"/>';
 
 // Arka plan iki katmanla yumuşakça değişir.
+// Hızlı geçişte görseller sırasız inebilir: yalnızca en son istenen gösterilir.
+let heroWant = "";
 function heroSetArt(item) {
   const url = heroImg(item);
+  heroWant = url;
   const cur = heroArt.querySelector(".heroImg.on");
   if (cur && cur.dataset.src === url) return;
   const img = new Image();
   img.className = "heroImg" + (heroTall() && item.tall ? " tall" : "");
   img.alt = "";
   img.decoding = "async";
+  // İlk tanıtım görseli sayfanın en büyük öğesi: afişlerden önce insin.
+  if (!cur && "fetchPriority" in img) img.fetchPriority = "high";
   img.dataset.src = url;
   img.src = url;
   const show = () => {
+    if (heroWant !== url) return; // bu arada başka bir yapıma geçildi
     heroArt.appendChild(img);
     requestAnimationFrame(() => requestAnimationFrame(() => {
       img.classList.add("on");
@@ -157,7 +165,8 @@ function heroDraw(dir) {
   if (hadFocus) play.focus({ preventScroll: true });
   heroBox.setAttribute("aria-label", item.title);
   heroDots();
-  heroFit();
+  // Yükseklik ResizeObserver'dan gelir (yerleşim bittikten sonra, ölçüm zorlanmadan).
+  if (!("ResizeObserver" in window)) heroFit();
 }
 
 function heroDots() {
@@ -245,10 +254,18 @@ heroBox.addEventListener("touchend", (e) => {
 window.addEventListener("resize", heroFit);
 if ("ResizeObserver" in window) new ResizeObserver(heroFit).observe(heroBox);
 
+// Son görülen tanıtım (catSnapGet) beklemeden çizilir, tazesi gelince aynıysa dokunulmaz.
 async function heroLoad(kind) {
   const my = ++heroSeq;
-  const d = await catGet(heroPath(kind), HERO_TTL);
+  const path = heroPath(kind);
+  const snap = !catReady(path, HERO_TTL) && catSnapGet(path);
+  if (snap) heroApply(kind, snap);
+  const d = await catGet(path, HERO_TTL);
   if (my !== heroSeq) return;
+  if (snap && d && d.error) return; // tazesi gelmedi: son görülen kalsın
+  heroApply(kind, d);
+}
+function heroApply(kind, d) {
   const items = (d && Array.isArray(d.items) ? d.items : []).filter((x) => x && x.backdrop);
   if (!items.length) {
     heroBox.hidden = heroArt.hidden = true;
@@ -258,15 +275,27 @@ async function heroLoad(kind) {
   const same = kind === heroKind && items.length === heroItemsNow.length &&
     items.every((x, i) => x.id === heroItemsNow[i].id);
   heroKind = kind;
-  if (same && !heroBox.hidden) return;
+  if (same && !heroBox.hidden) { heroItemsNow = items; return; }
   heroItemsNow = items;
   heroIdx = 0;
   heroBox.hidden = heroArt.hidden = false;
   heroPg.classList.add("withHero");
   heroDraw(0);
   heroArm();
-  // Sıradaki görseller önceden insin: geçişte boşluk olmasın.
-  setTimeout(() => { for (const x of items.slice(1, 3)) { const i = new Image(); i.src = heroImg(x); } }, 1500);
+  // Sıradaki görseller önceden insin: geçişte boşluk olmasın (hafif kipte yalnızca biri).
+  setTimeout(() => {
+    for (const x of items.slice(1, document.documentElement.classList.contains("lite") ? 2 : 3)) { const i = new Image(); i.src = heroImg(x); }
+  }, 1500);
+}
+// Önizleme kalkınca (başka hesap ya da oturum yok) tanıtım da boşalır.
+function heroClear() {
+  heroSeq++;
+  heroKind = null;
+  heroItemsNow = [];
+  clearTimeout(heroTimer);
+  heroBox.hidden = heroArt.hidden = true;
+  heroPg.classList.remove("withHero");
+  heroArt.querySelectorAll(".heroImg").forEach((i) => i.remove());
 }
 // home.js sayfayı bu dosyadan önce açtıysa tanıtım da gelsin.
 if (homeLoaded) heroLoad(homeKind);
