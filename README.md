@@ -76,7 +76,7 @@ Sesi AC3, E-AC3 (Dolby Digital / DDP), DTS ya da TrueHD olan MKV ve MP4'lerde se
 
 Bağlantı: `/ws?room=<oda>&cid=<sekme kimliği>`
 
-ICE/TURN: `GET /api/ice`. Dosya uçları: `POST /api/upload/start`, `PUT /api/upload/part`, `POST /api/upload/complete`, `POST /api/upload/abort`, `GET /api/files/<key>` (Range destekli).
+ICE/TURN: `GET /api/ice`. Dosya uçları: `POST /api/upload/start`, `PUT /api/upload/part`, `POST /api/upload/complete`, `POST /api/upload/abort`, `GET /api/files/<key>` (Range destekli). Bağlantı ölçümü: `POST /api/olcum`, `GET /api/olcum?u=<ad>` (yalnızca kendin ve arkadaşların).
 
 | İstemci → sunucu | Açıklama |
 |---|---|
@@ -91,6 +91,8 @@ ICE/TURN: `GET /api/ice`. Dosya uçları: `POST /api/upload/start`, `PUT /api/up
 | `{type:"readyAsk"\|"readyOk"}` | Mola sonrası hazır mısın sorusu / cevabı |
 | `{type:"listAdd"\|"listDone"\|"listDel"\|"watched", ...}` | İzleme listesi |
 | `{type:"intro", name, size, op?, ed?}` | Bu dosyada bulunan intro / bitiş jeneriği (`{start,end}` sn). Sunucu odaya `fromId` ekleyip yayar; aynı ad + boyuttaki dosyayı izleyen herkes kullanır (TV sesi kendisi incelemez) |
+| `{type:"react", emoji, t?}` | Emoji tepkisi. `t`: tepkinin filmdeki anı (sn, kendi `video.currentTime`); eski istemciler göndermez. Sunucu odaya `{type:"react", emoji, from, fromId}` yayar ve kişi başı son tepkiyi bellekte tutar (çak için) |
+| `{type:"lean", on}` | Omzuna yaslan: köşedeki kendi karakterine basılı tutuyor / bıraktı. Sunucu `fromId`, `from` ekleyip odaya yayar; açık kalırsa 20 sn sonra kendisi `on:false` yayar |
 
 | Sunucu → istemci | Açıklama |
 |---|---|
@@ -105,6 +107,8 @@ ICE/TURN: `GET /api/ice`. Dosya uçları: `POST /api/upload/start`, `PUT /api/up
 | `{type:"welcome", id, storage, shared, resumed, alone}` | Bağlanınca: kimliğin, depolama açık mı, odadaki dosya; `resumed`: kısa kopmadan sonra aynı kimlikle dönüldü, `alone`: odada başka kimse yok |
 | `{type:"shared", shared:{key,name,size,by}}` | Odaya yeni dosya yüklendi |
 | `{type:"signal", fromId, from, data}` | WebRTC mesajı |
+| `{type:"lean", on, from, fromId}` | Omzuna yaslan durumu (biri karakterine basılı tutuyor) |
+| `{type:"cak", emoji, t}` | Çak: iki kişi filmin aynı anına (`t` farkı ≤ 3 sn) 20 sn içinde aynı tepkiyi verdi; yalnız o ikisine gider. Aynı emoji için 30 sn'de bir |
 
 ## Yol haritası
 

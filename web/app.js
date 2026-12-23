@@ -701,6 +701,12 @@ function onMessage(m) {
     case "react":
       if (typeof onReact === "function") onReact(m);
       break;
+    case "cak":
+      if (typeof sitCak === "function") sitCak(m);
+      break;
+    case "lean":
+      if (typeof sitLean === "function") sitLean(m);
+      break;
     case "intro":
       if (typeof onIntroMessage === "function") onIntroMessage(m);
       break;
@@ -726,8 +732,10 @@ function onMessage(m) {
       members = m.members || [];
       if (typeof roomRecsRefresh === "function") roomRecsRefresh();
       // Kopan / geri gelen kişiyi haber ver (kısa kopmada film durmaz).
+      // Köşedeki karakterler görünürken bunu onlar gösterir (el ele, oturan.js).
+      const sitSees = typeof sitShown === "function" && sitShown();
       for (const x of members) {
-        if (x.id === myId) continue;
+        if (x.id === myId || sitSees) continue;
         if (x.away && !wasAway.has(x.id)) toast(`${x.name}: bağlantı koptu, bekleniyor…`);
         if (!x.away && wasAway.has(x.id)) toast(`${x.name} geri geldi`);
       }

@@ -1,6 +1,6 @@
 # Gemini avatar animasyon şeridini keser: magenta zemini siler, kareleri ayırır, normal kareyle aynı boy/ayak hizasına getirir.
 # Sonra çıktıyı 96 renge indir: Image.quantize(colors=96, method=FASTOCTREE, dither=NONE).
-# python3 kes_seq.py sheet.jpeg N ref-normal.png out.png
+# python3 kes_seq.py sheet.jpeg N ref-normal.png out.png [PT PS [govde] [ayir=X,...]]
 import sys, numpy as np
 from collections import deque
 from PIL import Image
@@ -8,6 +8,14 @@ src, N, ref, out = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
 # isteğe bağlı boşluk: üstte PT, iki yanda PS (normal kare boyunun oranı); liste.json'da "pad": [PT, PS]
 PT = float(sys.argv[5]) if len(sys.argv) > 5 else 0.0
 PS = float(sys.argv[6]) if len(sys.argv) > 6 else 0.0
+# isteğe bağlı 7. değer "govde": kareler ayak yerine gövdenin ortasına (boyun %30-50'si) hizalanır;
+# yan dönmüş yürüme şeridinde adım açılıp kapanınca karakter yerinde titremesin diye.
+EK = sys.argv[7:]
+GOVDE = "govde" in EK
+# isteğe bağlı "ayir=X,...": kaynakta bu x sütunlarından (boş sütun seç) kareler kesin ayrılır.
+# Komşu karelerin arası çok darsa (ör. çak'taki patlama yıldızı yandaki kareye değecek kadar
+# yakınsa) küçültülmüş ızgarada birleşmesinler; sütunun solu soldaki, sağı sağdaki kareye kalır.
+AYIR = [int(v) for t in EK if t.startswith("ayir=") for v in t[5:].split(",") if v]
 R = np.array(Image.open(ref)); ra = R[...,3] > 0
 rys, rxs = np.where(ra)
 RW0, RH0 = ra.shape[1], ra.shape[0]
@@ -26,6 +34,7 @@ rgb[...,0] = np.where(spill, np.minimum(r, g + 40 + (r-b).clip(0)), r)
 rgb[...,2] = np.where(spill, np.minimum(b, g + 40 + (b-r).clip(0)), b)
 h, w = fg.shape; S = 8
 small = fg[:h//S*S, :w//S*S].reshape(h//S, S, w//S, S).mean((1,3)) > 0.08
+for X in AYIR: small[:, X // S] = False
 sh, sw = small.shape
 lab = np.zeros(small.shape, int); n = 0; sizes = {}
 for y in range(sh):
@@ -54,9 +63,16 @@ def up(m):
 frames = []
 for i in range(N):
     mask = fg & up(np.isin(lab, [k for k,v in assign.items() if v == i]))
+    for X in AYIR:  # kesilen ızgara sütunundaki pikseller: X'in hangi yanındaysa o kare
+        c0 = X // S * S
+        if i < N - 1 and cent[i] * S < X < cent[i + 1] * S:
+            mask[:, c0:X] = fg[:, c0:X]
+        if i > 0 and cent[i - 1] * S < X < cent[i] * S:
+            mask[:, X:c0 + S] = fg[:, X:c0 + S]
     main = fg & up(lab == big[i])
     ys, xs = np.where(main)
     bot = ys.max(); sel = ys > bot - (bot - ys.min()) * .25
+    if GOVDE: sel = (ys > ys.min() + (bot - ys.min()) * .3) & (ys < ys.min() + (bot - ys.min()) * .5)
     frames.append((mask, (xs[sel].min()+xs[sel].max())/2, ys.min(), bot))
 f0 = frames[0]; sc = ref_h / (f0[3] - f0[2]); base = max(f[3] for f in frames if True)
 base = f0[3]  # ayak hizası: ilk kare

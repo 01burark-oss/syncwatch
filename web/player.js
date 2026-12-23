@@ -338,7 +338,8 @@ for (const em of REACTIONS) {
   b.setAttribute("aria-label", "Tepki " + em);
   b.addEventListener("click", (e) => {
     e.stopPropagation();
-    send({ type: "react", emoji: em });
+    // t: filmin neresinde (sunucu "çak" için aynı ana denk gelen tepkileri eşler).
+    send(fileLoaded ? { type: "react", emoji: em, t: Math.round(video.currentTime * 10) / 10 } : { type: "react", emoji: em });
     scheduleHide();
   });
   $("reactPick").appendChild(b);
@@ -477,7 +478,8 @@ function renderRoomBar() {
       btn = "Devam et";
       roomBarFn = () => send({ type: "play", position: state ? state.position : video.currentTime });
     }
-  } else if (away && state && state.playing) {
+  } else if (away && state && state.playing && !(typeof sitShown === "function" && sitShown())) {
+    // Karakterler görünürken kopukluğu el ele duran karakterler gösterir (oturan.js).
     text = `${away.name}: bağlantı koptu, bekleniyor…`;
   }
   $("roomBarText").textContent = text;
