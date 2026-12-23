@@ -19,7 +19,7 @@ import { aniskipApi } from "./aniskip";
 import { catalogApi, cleanTm, type ProfileStore, type TmRef } from "./tmdb";
 import { episodeCron, tvApi, type AiredStore, type FollowStore } from "./tvmaze";
 import { DurableObject } from "cloudflare:workers";
-import { Accounts, AuthUser, cleanPairCode, cleanRecoveryCode, cleanUsername, readToken, sessionCookie, sha256 } from "./auth";
+import { Accounts, AuthUser, COOKIE, cleanPairCode, cleanRecoveryCode, cleanUsername, readToken, sessionCookie, sha256 } from "./auth";
 export { Accounts };
 
 export interface Env {
@@ -82,7 +82,7 @@ function cleanText(s: unknown, max: number): string {
 }
 
 const json = (data: unknown, status = 200) =>
-  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
+  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", "x-content-type-options": "nosniff" } });
 
 export default {
   // Saatlik: takip edilen dizilerde yeni bölüm çıktı mı? (wrangler.jsonc "triggers")
@@ -96,12 +96,17 @@ export default {
     if (url.pathname === "/healthz") return new Response("ok");
 
     if (url.pathname.startsWith("/api/auth/")) {
+      let res: Response;
       try {
-        return await authApi(req, url, env);
+        res = await authApi(req, url, env);
       } catch (err) {
         console.error("auth", err);
-        return json({ error: "Sunucu hatası" }, 500);
+        res = json({ error: "Sunucu hatası" }, 500);
       }
+      // Oturum anahtarı ya da kurtarma kodu taşıyan yanıtlar hiçbir yerde saklanmasın.
+      res.headers.set("cache-control", "no-store");
+      res.headers.set("x-content-type-options", "nosniff");
+      return res;
     }
 
     // Bundan sonrası (oda bağlantısı, dosyalar, ses, altyazı) giriş ister.
@@ -241,7 +246,14 @@ async function authApi(req: Request, url: URL, env: Env): Promise<Response> {
 
   if (p === "/api/auth/me") {
     const u = await currentUser(req, url, env);
-    return json(u ? { ok: true, name: u.name } : { ok: false, signupCode }, u ? 200 : 401);
+    if (!u) return json({ ok: false, signupCode }, 401);
+    // Uygulama her açılışta sorar: çerezin ömrü de baştan başlasın (sunucudaki oturum
+    // kullanıldıkça uzuyor, çerez bir yıl dolunca silinmesin).
+    const token = readToken(req, url);
+    const fromCookie = (req.headers.get("Cookie") || "").includes(`${COOKIE}=${token}`);
+    const res = json({ ok: true, name: u.name });
+    if (fromCookie) res.headers.set("set-cookie", sessionCookie(token, url));
+    return res;
   }
 
   if (p === "/api/auth/logout" && req.method === "POST") {

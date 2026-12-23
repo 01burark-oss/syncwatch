@@ -391,3 +391,14 @@ html:not(.tv) body:has(.join.tabs:not([hidden])) .updCard { bottom: calc(118px +
 }
 @media (min-width: 900px) { #pgBody > .listEmpty { max-width: 560px; } }
 .field .passBox { padding-left: 0; font-size: inherit; color: inherit; }
+
+/* Küçük pencereler (kurtarma kodu, TV'ye giriş, film bitti sorusu) yan çevrilmiş telefonda
+   ekrandan taşıyordu: üstü ve "Kaydettim" düğmesi görünmüyordu. Ekrana sığmazsa içi kayar.
+   Listeli pencereler (indirilenler, sürüm notları) kendi listelerini zaten kaydırır. */
+.endAsk:not(.dlAsk):not(.rnAsk) .endAskCard { max-height: calc(100dvh - 2 * var(--sp-3, 12px)); overflow-y: auto; overscroll-behavior: contain; }
+.endAsk:not(.dlAsk):not(.rnAsk) .endAskCard > * { flex-shrink: 0; }
+@media (max-height: 480px) {
+  .endAsk { padding: var(--sp-3, 12px); }
+  .endAsk .endAskIcon { width: 40px; height: 40px; margin-bottom: 8px; }
+  .endAsk .endAskIcon svg { width: 20px; height: 20px; }
+}
