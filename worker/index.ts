@@ -752,9 +752,11 @@ export class Room extends DurableObject<Env> {
 
     this.sendTo(server, { type: "welcome", id: me.id, storage: !!this.env.FILES, shared: this.shared, ai: !!this.env.AI, resumed: !!old,
       alone: !this.openSockets().some((w) => (w.deserializeAttachment() as Attachment | null)?.id !== me.id) && !Object.keys(this.ghosts).length });
-    if (this.sub) this.sendTo(server, { type: "subtitle", ...this.sub, quiet: true });
-    if (this.link) this.sendTo(server, { type: "link", ...this.link, quiet: true });
-    if (this.torrent) this.sendTo(server, { type: "torrent", ...this.torrent, quiet: true });
+    // Kaldırılmış olanlar da bildirilir: bağlantı kopukken karşı taraf altyazıyı, linki
+    // ya da torrenti kaldırdıysa geri gelen tarafta eskisi ekranda kalıyordu.
+    this.sendTo(server, this.sub ? { type: "subtitle", ...this.sub, quiet: true } : { type: "subClear", quiet: true });
+    this.sendTo(server, this.link ? { type: "link", ...this.link, quiet: true } : { type: "link", url: "", quiet: true });
+    this.sendTo(server, this.torrent ? { type: "torrent", ...this.torrent, quiet: true } : { type: "torrent", url: "", quiet: true });
     this.sendTo(server, { type: "history", items: this.chat });
     this.sendTo(server, { type: "list", items: this.list });
     this.sendTo(server, this.stateMsg(""));
