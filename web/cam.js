@@ -40,7 +40,11 @@ async function startCam() {
   } catch (err) {
     camBusy = false;
     setCamBtn();
-    toast(err && err.name === "NotFoundError" ? "Kamera bulunamadı" : "Kamera izni verilmedi");
+    const n = err && err.name;
+    toast(n === "NotFoundError" || n === "OverconstrainedError" ? "Kamera bulunamadı"
+      : n === "NotReadableError" || n === "AbortError" ? "Kamera açılamadı · başka bir uygulama kullanıyor olabilir"
+      : n === "NotAllowedError" || n === "SecurityError" ? "Kamera izni verilmedi · tarayıcının adres çubuğundan izin verebilirsin"
+      : "Kamera açılamadı");
     return;
   }
   // Kamera başka yerden kapatılırsa (izin geri alındı, cihaz çıkarıldı) düğme de kapansın.

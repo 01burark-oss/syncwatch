@@ -23,6 +23,7 @@ let voiceOn = false;
 let micStream = null;        // mikrofonun kendisi
 let sendStream = null;       // karşıya giden ses (güçlü modda RNNoise çıkışı)
 let micChain = null;         // { ctx, nodes, rn } yalnız güçlü modda
+let micDefaultGroup = "";    // mikrofon açılırken "varsayılan" cihazın groupId'si (Bluetooth takılınca değişir)
 let audioCtx = null;         // konuşanı algılamak için
 let strongNs = readStrongNs();
 // Sesli sohbete butona dokununca bağlanılır, bas konuş varsayılan açık: mikrofon
@@ -50,6 +51,7 @@ $("vmPtt").addEventListener("click", () => {
   pttMode = !pttMode;
   try { localStorage.setItem(PTT_KEY, pttMode ? "1" : "0"); } catch {}
   pttHeld = false;
+  dropHold();
   applyMicGate();
   renderVoiceMenu();
   toast(pttMode ? "Bas konuş açık" : "Mikrofon açık · konuştuğun her şey duyulur");
@@ -88,6 +90,11 @@ function startHold() {
   sentBytes().then((b) => { h.bytes0 = b; });
   h.timer = setInterval(() => { h.peak = Math.max(h.peak, micLevel()); }, 100);
 }
+// Ölçümü sonuçsuz bırak (bas konuş kapandı, sesli sohbetten çıkıldı): zamanlayıcı kalmasın.
+function dropHold() {
+  if (holdInfo) clearInterval(holdInfo.timer);
+  holdInfo = null;
+}
 async function endHold() {
   const h = holdInfo;
   holdInfo = null;
@@ -118,11 +125,23 @@ function talk(on) {
   for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(ev, () => talk(false));
   b.addEventListener("click", (e) => e.stopPropagation());
   b.addEventListener("contextmenu", (e) => e.preventDefault());
+  // Klavyeyle odaklanan düğme: Boşluk / Enter basılıyken konuşur.
+  b.addEventListener("keydown", (e) => {
+    if (e.key !== " " && e.key !== "Enter") return;
+    e.preventDefault(); e.stopPropagation();
+    if (!e.repeat) talk(true);
+  });
+  b.addEventListener("keyup", (e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); talk(false); } });
+  b.addEventListener("blur", () => talk(false));
   document.addEventListener("keydown", (e) => {
-    if ((e.key === "v" || e.key === "V") && !e.repeat && !e.target.closest("input, textarea")) talk(true);
+    // Ctrl+V (yapıştır) ya da yazı alanındayken V konuşma başlatmasın.
+    if ((e.key === "v" || e.key === "V") && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey
+      && !(e.target.closest && e.target.closest("input, textarea, select, [contenteditable]"))) talk(true);
   });
   document.addEventListener("keyup", (e) => { if (e.key === "v" || e.key === "V") talk(false); });
   window.addEventListener("blur", () => talk(false));
+  // Telefonda uygulama arka plana geçince parmak kalkmasa da bas konuş bırakılsın.
+  document.addEventListener("visibilitychange", () => { if (document.hidden) talk(false); });
 })();
 document.addEventListener("click", (e) => {
   if (!$("voiceMenu").hidden && !e.target.closest("#voiceMenu")) closeVoiceMenu();
@@ -169,7 +188,7 @@ async function joinVoiceNow() {
   } catch (err) {
     vdiag(`mikrofon açılamadı ${err && err.name}`);
     setVoiceBtn("off");
-    toast("Mikrofon izni verilmedi");
+    toast(micErrorText(err));
     return;
   }
   await loadIceServers();
@@ -183,6 +202,14 @@ async function joinVoiceNow() {
     : pttMode ? "Sesli sohbete bağlandın · konuşmak için “Bas konuş”u basılı tut"
     : "Sesli sohbettesin · en iyi ses için kulaklık tak");
   syncVoicePeers();
+}
+
+function micErrorText(err) {
+  const n = err && err.name;
+  if (n === "NotFoundError" || n === "OverconstrainedError") return "Mikrofon bulunamadı";
+  if (n === "NotReadableError" || n === "AbortError") return "Mikrofon açılamadı · başka bir uygulama kullanıyor olabilir";
+  if (n === "NotAllowedError" || n === "SecurityError") return "Mikrofon izni verilmedi · tarayıcının adres çubuğundan izin verebilirsin";
+  return "Mikrofon açılamadı";
 }
 
 // Mikrofonu aç; güçlü modda RNNoise'tan geçir. micStream ve sendStream'i kurar.
@@ -212,48 +239,70 @@ async function openMic(strong) {
   sendStream = out;
   micChain = chain;
   micMeter = null;
+  // Cihaz çıkarıldı (Bluetooth kulaklık koptu, kablo çekildi) ya da izin geri alındı:
+  // sessizce ölü mikrofonla kalınmasın, varsayılan mikrofon yeniden açılsın.
+  for (const t of mic.getAudioTracks()) t.addEventListener("ended", () => { if (voiceOn && micStream === mic) micLost(); });
   try {
     ensureAudioCtx();
     if (audioCtx) {
       const an = audioCtx.createAnalyser();
       an.fftSize = 1024;
-      audioCtx.createMediaStreamSource(mic).connect(an);
-      micMeter = { an, buf: new Float32Array(an.fftSize) };
+      const src = audioCtx.createMediaStreamSource(mic);
+      src.connect(an);
+      micMeter = { an, src, buf: new Float32Array(an.fftSize) };
     }
   } catch {}
+  micDefaultGroup = await defaultMicGroup();
+}
+
+// Tarayıcının "varsayılan" mikrofon kaydı (yalnız masaüstü Chrome/Edge'de var).
+async function defaultMicGroup() {
+  try {
+    const d = (await navigator.mediaDevices.enumerateDevices()).find((x) => x.kind === "audioinput" && x.deviceId === "default");
+    return d ? d.groupId : "";
+  } catch { return ""; }
+}
+
+// Verilen mikrofon takımını kapat (genel değişkenlere dokunmaz).
+function releaseMic(m) {
+  if (m.micChain) {
+    for (const n of m.micChain.nodes) { try { n.disconnect(); } catch {} }
+    try { m.micChain.rn.port.postMessage("destroy"); } catch {}
+    try { m.micChain.ctx.close(); } catch {}
+  }
+  if (m.micMeter) { try { m.micMeter.src.disconnect(); } catch {} }
+  if (m.sendStream && m.sendStream !== m.micStream) m.sendStream.getTracks().forEach((t) => t.stop());
+  if (m.micStream) m.micStream.getTracks().forEach((t) => t.stop());
 }
 
 function closeMic() {
-  if (micChain) {
-    for (const n of micChain.nodes) { try { n.disconnect(); } catch {} }
-    try { micChain.rn.port.postMessage("destroy"); } catch {}
-    try { micChain.ctx.close(); } catch {}
-    micChain = null;
-  }
-  if (sendStream && sendStream !== micStream) sendStream.getTracks().forEach((t) => t.stop());
-  if (micStream) micStream.getTracks().forEach((t) => t.stop());
+  releaseMic({ micStream, sendStream, micChain, micMeter });
+  micChain = null;
+  micMeter = null;
   micStream = null;
   sendStream = null;
 }
 
-// Görüşmeyi kesmeden modu değiştir: yeni mikrofon sesini mevcut bağlantılara tak.
-let nsSwitching = false;
-async function setStrongNs(on) {
-  if (nsSwitching) return;
-  strongNs = on;
-  try { localStorage.setItem(NS_KEY, on ? "1" : "0"); } catch {}
-  renderVoiceMenu();
-  if (!voiceOn) return;
-  nsSwitching = true;
-  const old = { micStream, sendStream, micChain };
-  micChain = null;
+// Görüşmeyi kesmeden mikrofonu yeniden aç (mod değişti, cihaz değişti) ve yeni
+// sesi mevcut bağlantılara tak. Başarısızsa eskisi kalır ve false döner.
+let micSwapping = false;
+async function swapMic(strong) {
+  if (micSwapping || !voiceOn) return false;
+  micSwapping = true;
+  const old = { micStream, sendStream, micChain, micMeter };
   try {
-    await openMic(on);
-  } catch {
-    micStream = old.micStream; sendStream = old.sendStream; micChain = old.micChain;
-    nsSwitching = false;
-    toast("Mikrofon değiştirilemedi");
-    return;
+    await openMic(strong);
+  } catch (err) {
+    micStream = old.micStream; sendStream = old.sendStream; micChain = old.micChain; micMeter = old.micMeter;
+    micSwapping = false;
+    vdiag(`mikrofon yeniden açılamadı ${err && err.name}`);
+    return false;
+  }
+  if (!voiceOn) { // açılırken sesli sohbetten çıkıldı
+    releaseMic({ micStream, sendStream, micChain, micMeter });
+    micStream = sendStream = micChain = micMeter = null;
+    micSwapping = false;
+    return false;
   }
   applyMicGate();
   const track = sendStream.getAudioTracks()[0];
@@ -262,13 +311,58 @@ async function setStrongNs(on) {
       if (s.track && s.track.kind === "audio") await s.replaceTrack(track).catch(() => {});
     }
   }
-  // Eskisini kapat.
-  const cur = { micStream, sendStream, micChain };
-  micStream = old.micStream; sendStream = old.sendStream; micChain = old.micChain;
-  closeMic();
-  micStream = cur.micStream; sendStream = cur.sendStream; micChain = cur.micChain;
-  nsSwitching = false;
+  releaseMic(old);
+  micSwapping = false;
+  return true;
+}
+
+// Görüşmeyi kesmeden modu değiştir.
+async function setStrongNs(on) {
+  if (micSwapping) return;
+  strongNs = on;
+  try { localStorage.setItem(NS_KEY, on ? "1" : "0"); } catch {}
   renderVoiceMenu();
+  if (!voiceOn) return;
+  if (!(await swapMic(on))) toast("Mikrofon değiştirilemedi");
+  renderVoiceMenu();
+}
+
+// Mikrofon kendiliğinden kapandı: yenisini aç. Hiç yoksa sohbette kalınır (karşıyı
+// duymaya devam edersin), cihaz takılınca devicechange yeniden dener.
+let micLostAt = 0;
+async function micLost() {
+  if (micSwapping) return; // zaten yenisi açılıyor
+  vdiag("mikrofon kapandı (cihaz çıkarıldı?)");
+  if (await swapMic(strongNs)) {
+    if (Date.now() - micLostAt > 5000) toast("Mikrofon değişti · ses yeni cihazdan gidiyor");
+  } else if (voiceOn && Date.now() - micLostAt > 5000) {
+    toast("Mikrofon bağlantısı koptu · karşı taraf seni duyamıyor");
+  }
+  micLostAt = Date.now();
+}
+
+// Kulaklık takıldı / çıkarıldı: kullanılan mikrofon gittiyse ya da tarayıcının
+// varsayılanı değiştiyse yeni varsayılana geç.
+let devTimer = 0;
+async function micDevicesChanged() {
+  if (!voiceOn || !micStream || micSwapping) return;
+  const t = micStream.getAudioTracks()[0];
+  if (!t || t.readyState === "ended") { micLost(); return; }
+  let inputs;
+  try { inputs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput"); } catch { return; }
+  const id = (t.getSettings && t.getSettings().deviceId) || "";
+  const def = inputs.find((d) => d.deviceId === "default");
+  const gone = !!id && inputs.some((d) => d.deviceId) && !inputs.some((d) => d.deviceId === id);
+  const moved = def && micDefaultGroup && def.groupId && def.groupId !== micDefaultGroup;
+  if (!gone && !moved) return;
+  vdiag(`mikrofon cihazı değişti (${gone ? "çıkarıldı" : "varsayılan değişti"})`);
+  if (await swapMic(strongNs)) toast("Mikrofon değişti · ses yeni cihazdan gidiyor");
+}
+if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
+  navigator.mediaDevices.addEventListener("devicechange", () => {
+    clearTimeout(devTimer);
+    devTimer = setTimeout(micDevicesChanged, 700); // takılırken birkaç olay art arda gelir
+  });
 }
 
 // mic -> RNNoise -> karşı taraf. Kendi AudioContext'i, cihazın doğal hızında
@@ -321,9 +415,12 @@ function leaveVoice() {
   for (const id of [...vpeers.keys()]) closeVoicePeer(id, true);
   closeMic();
   pttHeld = false;
+  dropHold();
   applyMicGate();
   setVoiceBtn("off");
   unduck();
+  // Ses bağlamı boşta da cihazın ses donanımını uyanık tutar (pil): katılınca yeniden açılır.
+  if (audioCtx) { try { audioCtx.close(); } catch {} audioCtx = null; }
 }
 
 function setVoiceBtn(state) {
@@ -509,7 +606,7 @@ function ensureAudioCtx() {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (AC) audioCtx = new AC();
   }
-  if (audioCtx && audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+  if (audioCtx && audioCtx.state !== "running" && audioCtx.state !== "closed") audioCtx.resume().catch(() => {});
 }
 
 function attachRemoteAudio(peerId, vp, stream) {
@@ -536,14 +633,17 @@ function attachRemoteAudio(peerId, vp, stream) {
       const an = audioCtx.createAnalyser();
       an.fftSize = 512;
       src.connect(an);
+      vp.src = src;
       vp.analyser = an;
       vp.buf = new Float32Array(an.fftSize);
     } catch {}
   }
 }
 
-// iOS/Safari ses bağlamını ilk dokunuşta açar.
+// iOS/Safari ses bağlamını ilk dokunuşta açar (ya da kesintiden sonra sürdürür).
+// Sesli sohbette değilken boşuna ses bağlamı kurulmasın.
 document.addEventListener("pointerdown", () => {
+  if (!voiceOn) return;
   ensureAudioCtx();
   for (const vp of vpeers.values()) if (vp.audio && vp.audio.paused) vp.audio.play().catch(() => {});
 }, { passive: true });
