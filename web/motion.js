@@ -71,6 +71,11 @@
   new MutationObserver((muts) => {
     let chatAdds = [];
     for (const m of muts) {
+      // Hata yazısı görünürken yeni bir hata gelince (ör. ikinci kez yanlış şifre) yeniden sallanır.
+      const t = m.target;
+      if (m.addedNodes.length && t.classList && t.classList.contains("joinErr") && !t.hidden && !calm()) {
+        t.style.animation = "none"; void t.offsetWidth; t.style.animation = "";
+      }
       for (const n of m.addedNodes) {
         if (n.nodeType !== 1) continue;
         if (m.target === msgs) { chatAdds.push(n); continue; }
@@ -153,6 +158,55 @@
     if ("ResizeObserver" in window) new ResizeObserver(() => { ind.classList.add("still"); place(); }).observe(nav);
     nav.addEventListener("animationend", (e) => { if (e.animationName === "mxBounce") e.target.classList.remove("mxBounce"); });
     place();
+  }
+
+  // ---------- Sekme grupları: seçili zemin kayar ----------
+  // transitions.dev "Tabs sliding" (16): seçili düğmenin zemini yerine ayrı bir hap çizilir
+  // ve yeni seçilene kayar. Ana sayfanın tür sırası (Tümü / Filmler …) ve iki-üç seçenekli
+  // sekmeler (.catTabs). #pgTabs ve giriş sekmeleri polish.css'te zaten kayıyor. TV'de yok.
+  const PILLS = ".kindRow, .catTabs:not(#pgTabs)";
+  const pillRO = "ResizeObserver" in window ? new ResizeObserver((es) => {
+    for (const e of es) { const box = e.target.closest(PILLS); if (box && box._mxPill) box._mxPill(true); }
+  }) : null;
+  function pill(box) {
+    if (box._mxPill || isTv() || !pillRO) return;
+    const p = document.createElement("span");
+    p.className = "mxPill still";
+    p.setAttribute("aria-hidden", "true");
+    box.prepend(p);
+    box.classList.add("mxPills");
+    const place = (still) => {
+      const on = box.querySelector(":scope > .on:not([hidden]):not(.mxPill)");
+      const show = !!on && on.offsetWidth > 0;
+      if (show) {
+        if (still) p.classList.add("still");
+        p.style.width = on.offsetWidth + "px";
+        p.style.height = on.offsetHeight + "px";
+        p.style.transform = `translate(${on.offsetLeft}px, ${on.offsetTop}px)`;
+        if (p.classList.contains("still")) requestAnimationFrame(() => requestAnimationFrame(() => p.classList.remove("still")));
+      }
+      p.classList.toggle("mxPillShow", show);
+      box.classList.toggle("mxPillsOn", show);
+    };
+    box._mxPill = place;
+    // Sekme kodu bazen tüm çocukları dolaşıp "on" sınıfını değiştirir; hap etkilenmesin.
+    new MutationObserver((muts) => {
+      if (p.classList.contains("on")) p.classList.remove("on");
+      if (muts.some((m) => m.target !== p)) place(false);
+    }).observe(box, { subtree: true, attributes: true, attributeFilter: ["class", "hidden"], childList: true });
+    pillRO.observe(box);
+    for (const b of box.children) if (b !== p) pillRO.observe(b);
+    place(true);
+  }
+  const pillScan = (n) => {
+    if (n.matches(PILLS)) pill(n);
+    if (n.firstElementChild) for (const x of n.querySelectorAll(PILLS)) pill(x);
+  };
+  if (!isTv()) {
+    for (const x of document.querySelectorAll(PILLS)) pill(x);
+    new MutationObserver((muts) => {
+      for (const m of muts) for (const n of m.addedNodes) if (n.nodeType === 1 && n.className !== "mxPill") pillScan(n);
+    }).observe(document.body, { childList: true, subtree: true });
   }
 
   // ---------- Bildirim (toast): sıra, tür, süre ----------
@@ -255,6 +309,47 @@
       arm(t, ms);
     };
   }
+
+  // ---------- Bekleyen düğme: dönen halka ----------
+  // Birçok düğme işi bitene kadar kendini kapatıyor (disabled) ama bekleme belli olmuyordu.
+  // Tıklama sırasında kapanan ve yazısı değişmeyen düğme "bekliyor" sayılır. transitions.dev
+  // "Button loading" (40): halka 300 ms gecikir (hızlı işte hiç görünmez), çıkınca en az
+  // 500 ms kalır, düğmenin genişliği değişmez. Yazısını değiştiren düğmeler (ör. "Listede"),
+  // kendi göstergesi olanlar (.busy, güncelleme kartı) ve oynatıcı düğmeleri dışarıda.
+  const LOAD_SKIP = ".updCard, .ctrls, .homeNav, .tile, .cwTile, .vmRow, .stRow";
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest && e.target.closest("button");
+    if (!b || b.disabled || b.closest(LOAD_SKIP)) return;
+    const text = b.textContent;
+    setTimeout(() => {
+      if (!b.disabled || !b.isConnected || b.textContent !== text || b.classList.contains("busy") || b.classList.contains("mxLoad")) return;
+      const t0 = performance.now();
+      const sp = document.createElement("span");
+      sp.className = "mxSpin";
+      sp.setAttribute("aria-hidden", "true");
+      sp.style.color = getComputedStyle(b).color;
+      if (getComputedStyle(b).position === "static") b.style.position = "relative";
+      b.appendChild(sp);
+      b.classList.add("mxLoad");
+      b.setAttribute("aria-busy", "true");
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        mo.disconnect();
+        clearTimeout(cap);
+        const shown = performance.now() - t0 - 300;
+        setTimeout(() => {
+          b.classList.remove("mxLoad");
+          b.removeAttribute("aria-busy");
+          sp.remove();
+        }, shown > 0 ? Math.max(0, 500 - shown) : 0);
+      };
+      const mo = new MutationObserver(() => { if (!b.disabled) finish(); });
+      mo.observe(b, { attributes: true, attributeFilter: ["disabled"] });
+      const cap = setTimeout(finish, 30000);
+    }, 0);
+  }, true);
 
   // ---------- Yeşil düğmelerde basılan yerden dalga ----------
   document.addEventListener("pointerdown", (e) => {

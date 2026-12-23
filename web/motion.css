@@ -17,14 +17,15 @@
 @keyframes mxFade { from { opacity: 0; } }
 @keyframes mxRise { from { opacity: 0; transform: translateY(14px); } }
 @keyframes mxPop { from { opacity: 0; transform: scale(.82); } }
-@keyframes mxDlgIn { from { opacity: 0; transform: translateY(18px) scale(.97); } }
-@keyframes mxDrop { from { opacity: 0; transform: translateY(-8px) scale(.97); } }
+/* Pencere ve menü: transitions.dev "Modal" (06) ve "Menu dropdown" (05) tariflerinden uyarlandı:
+   açılış 250 ms, kapanış 150 ms, tetikleyicinin köşesinden büyür. */
+@keyframes mxDlgIn { from { opacity: 0; transform: translateY(6px) scale(.96); } }
+@keyframes mxDrop { from { opacity: 0; transform: scale(.97); } }
 @keyframes mxOut { to { opacity: 0; } }
-@keyframes mxDlgOut { to { opacity: 0; transform: translateY(10px) scale(.97); } }
-@keyframes mxMenuOut { to { opacity: 0; transform: translateY(-4px) scale(.97); } }
+@keyframes mxDlgOut { to { opacity: 0; transform: scale(.96); } }
+@keyframes mxMenuOut { to { opacity: 0; transform: scale(.99); } }
 @keyframes mxBounce { 0% { transform: scale(1); } 35% { transform: scale(.82); } 70% { transform: scale(1.12); } 100% { transform: scale(1); } }
 @keyframes mxIcon { from { opacity: 0; transform: scale(.6) rotate(-12deg); } }
-@keyframes mxFocus { from { outline-offset: 7px; outline-color: transparent; } }
 
 /* ---------- Sekme geçişi (home.js: .join.slide, animasyon adı pgIn kalmalı) ---------- */
 /* Kayma sırasında sayfa yana taşmasın (telefonda görünüm bir an küçülüp alt çubuk aşağı kayıyordu). */
@@ -47,9 +48,9 @@
 
 /* ---------- Pencereler ve menüler ---------- */
 .linkDlg { animation: mxFade var(--dur-2) ease backwards; }
-.linkDlgCard { animation: mxDlgIn var(--dur-3) var(--ease-out) backwards; }
-.voiceMenu:not(.subMenu) { animation: mxDrop var(--dur-2) var(--ease-out) backwards; transform-origin: top right; }
-.subMenu { animation: mxDrop var(--dur-2) var(--ease-out) backwards; transform-origin: bottom right; }
+.linkDlgCard { animation: mxDlgIn .25s cubic-bezier(.22, 1, .36, 1) backwards; }
+.voiceMenu:not(.subMenu) { animation: mxDrop .25s cubic-bezier(.22, 1, .36, 1) backwards; transform-origin: top right; }
+.subMenu { animation: mxDrop .25s cubic-bezier(.22, 1, .36, 1) backwards; transform-origin: bottom right; }
 .fileMenu { transform-origin: bottom left; }
 .reactPick { animation: mxFade var(--dur-1) ease backwards; }
 .reactPick button { animation: mxPop .3s var(--ease-spring) backwards; }
@@ -61,9 +62,9 @@
 
 /* Kapanış: motion.js kapanan pencerenin tıklanamayan bir kopyasını kısa süre söndürür. */
 .mxGhost, .mxGhost * { pointer-events: none !important; }
-.linkDlg.mxGhost { animation: mxOut .2s ease forwards !important; }
-.linkDlg.mxGhost .linkDlgCard { animation: mxDlgOut .2s var(--ease-in) forwards !important; }
-.voiceMenu.mxGhost { animation: mxMenuOut .15s var(--ease-in) forwards !important; }
+.linkDlg.mxGhost { animation: mxOut .15s ease forwards !important; }
+.linkDlg.mxGhost .linkDlgCard { animation: mxDlgOut .15s cubic-bezier(.22, 1, .36, 1) forwards !important; }
+.voiceMenu.mxGhost { animation: mxMenuOut .15s cubic-bezier(.22, 1, .36, 1) forwards !important; }
 
 /* Alttan açılan seçenekler */
 .sheetBackdrop { transition: opacity var(--dur-3) ease; }
@@ -106,11 +107,8 @@
 .vmRow:active .switch::after { width: 22px; }
 .vmRow[aria-checked="true"]:active .switch::after { transform: translateX(12px); }
 
-/* Klavye / kumanda odağı halkası yerine oturur */
-button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
-  animation: mxFocus .2s var(--ease-out);
-}
-.linkDlgCard:focus-visible, #readyBtn:focus-visible { animation: none; }
+/* Klavye odağı halkası hareketsizdir (transitions.dev "Focus ring", 41): hızlı Tab'da
+   halka geriden gelmesin; anında çıkar, anında gider. */
 
 
 /* ---------- Sohbet ---------- */
@@ -147,7 +145,6 @@ html.tv .linkDlgCard { animation-duration: .2s; }
 html.tv .mxRise { animation-name: mxFade; animation-duration: .24s; }
 html.tv .tile .poster { transition: none; }
 html.tv .tile, html.tv .cwTile { transition: transform .18s var(--ease-out); }
-html.tv :focus-visible { animation: none; }
 html.tv .mxNavInd, html.tv #readyBtn::after { display: none; }
 html.tv .cBottom, html.tv .cCenter { transition: opacity .2s ease; transform: none !important; }
 
@@ -157,7 +154,7 @@ html.tv .cBottom, html.tv .cCenter { transition: opacity .2s ease; transform: no
   .mxRise, .mxMsg, .linkDlg, .linkDlgCard, .voiceMenu, .subMenu, .reactPick, .reactPick button,
   .navDot, .chatEmpty, .homeRows > .homeRow > .roomRecsHead, .homeRows > .homeTip, .skelBox,
   #readyOverlay, #readyBtn, #readyBtn::after, .countdown, .driftBar, .ctrls .iPlay, .ctrls .iPause,
-  .navBtn > svg, .navPlay, :focus-visible { animation: none !important; }
+  .navBtn > svg, .navPlay { animation: none !important; }
   .mxNavInd, .cBottom, .cCenter, .switch::after, .poster img.mxImg { transition: none !important; }
   .videoWrap.cHidden .cBottom, .videoWrap.cHidden .cCenter { transform: none; }
   .mxRipple { display: none; }
@@ -186,8 +183,7 @@ html.calm .driftBar,
 html.calm .ctrls .iPlay,
 html.calm .ctrls .iPause,
 html.calm .navBtn > svg,
-html.calm .navPlay,
-html.calm :focus-visible { animation: none !important; }
+html.calm .navPlay { animation: none !important; }
 html.calm .mxNavInd,
 html.calm .cBottom,
 html.calm .cCenter,
@@ -213,8 +209,15 @@ html.calm .join.slide #pgHome, html.calm .join.slide .page, html.calm .join.slid
   animation: mxRise var(--dur-2) var(--ease-out) backwards;
 }
 /* Hata yazısı hafifçe sallanır; kullanıcı neyin ters gittiğini hemen görür */
-.joinErr:not([hidden]) { animation: mxShake .36s var(--ease-out); }
-@keyframes mxShake { 0%, 100% { transform: none; } 20% { transform: translateX(-6px); } 45% { transform: translateX(5px); } 70% { transform: translateX(-3px); } }
+.joinErr:not([hidden]) { animation: mxShake .28s linear; }
+/* transitions.dev "Error state shake" (12): her bölüm kendi eğrisiyle, 80/60/80/60 ms */
+@keyframes mxShake {
+  0% { transform: none; animation-timing-function: cubic-bezier(.22, 1, .36, 1); }
+  28.57% { transform: translateX(6px); animation-timing-function: cubic-bezier(.22, 1, .36, 1); }
+  57.14% { transform: translateX(-6px); animation-timing-function: cubic-bezier(.22, 1, .36, 1); }
+  78.57% { transform: translateX(4px); animation-timing-function: cubic-bezier(.22, 1, .36, 1); }
+  100% { transform: none; }
+}
 .passEye:active { transform: translateY(-50%) scale(.9); }
 
 
@@ -286,3 +289,51 @@ html.calm .mxT-ok .mxTIco path { stroke-dashoffset: 0; }
   .toast.mxT, .toast.mxT .mxTIco, .toast.mxT .mxTIco * { animation: mxFade .15s ease backwards !important; transition: opacity .15s ease; }
   .mxT-ok .mxTIco path { stroke-dashoffset: 0; }
 }
+
+/* ---------- Bekleyen düğme (motion.js .mxLoad) ----------
+   transitions.dev "Button loading" (40) tarifinden uyarlandı: yazı küçülüp söner, yerine
+   halka gelir; 300 ms gecikmeli, böylece hızlı işlerde hiçbir şey kıpırdamaz. */
+button.mxLoad:disabled { opacity: 1; cursor: progress; }
+button.mxLoad { color: transparent !important; transition: color .2s ease-in-out .3s; }
+button.mxLoad > :not(.mxSpin):not(.mxRippleBox) { opacity: 0; scale: .6; transition: opacity .2s ease-in-out .3s, scale .2s ease-in-out .3s; }
+.mxSpin {
+  position: absolute; inset: 0; margin: auto; width: 18px; height: 18px; pointer-events: none;
+  border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; border-bottom-color: transparent;
+  opacity: 0; animation: mxSpinIn .2s ease-in-out .3s forwards, plSpin .7s linear infinite;
+}
+@keyframes mxSpinFade { to { opacity: 1; } }
+@keyframes mxSpinIn { from { opacity: 0; scale: .6; } to { opacity: 1; scale: 1; } }
+html.tv .mxSpin { width: 24px; height: 24px; border-width: 3px; }
+/* Az hareket: ölçek yok, halka yine döner (beklemenin tek işareti o) */
+html.calm button.mxLoad > :not(.mxSpin) { scale: none; }
+html.calm .mxSpin { animation: mxSpinFade .15s ease .3s forwards, plSpin .7s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+  button.mxLoad > :not(.mxSpin) { scale: none; }
+  .mxSpin { animation: mxSpinFade .15s ease .3s forwards, plSpin 1.2s linear infinite; }
+}
+/* Giriş ve TV onayı düğmesinin kendi halkası (.busy, polish.css) da aynı gecikmeyle gelir */
+.primary.busy { transition: color .2s ease-in-out .3s; }
+.primary.busy:disabled { opacity: 1; }
+.primary.busy::after { opacity: 0; animation: mxSpinIn .2s ease-in-out .3s forwards, plSpin .7s linear infinite; }
+html.calm .primary.busy::after { animation: mxSpinFade .15s ease .3s forwards, plSpin .7s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .primary.busy::after { animation: mxSpinFade .15s ease .3s forwards, plSpin 1.2s linear infinite; } }
+
+/* ---------- Sekme grupları: kayan seçili zemin (motion.js .mxPill) ----------
+   transitions.dev "Tabs sliding" (16) tarifinden uyarlandı: 250 ms, ortak eğri. Renk aynı:
+   tür sırasında yeşil, .catTabs'ta koyu gri. */
+.mxPills { position: relative; isolation: isolate; }
+.mxPill {
+  position: absolute; left: 0; top: 0; z-index: -1; pointer-events: none; border-radius: 99px;
+  background: var(--surface-2); opacity: 0;
+  transition: transform .25s cubic-bezier(.22, 1, .36, 1), width .25s cubic-bezier(.22, 1, .36, 1), opacity .15s ease;
+}
+/* Tür düğmelerinin kendi zemini var: hap onların üstünden geçer, seçilinin yazısı hapın üstünde */
+.kindRow > .mxPill { background: var(--accent); z-index: 1; }
+.kindRow.mxPillsOn > .kindBtn { position: relative; z-index: 0; }
+.kindRow.mxPillsOn > .kindBtn.on { z-index: 2; }
+.mxPill.mxPillShow { opacity: 1; }
+.mxPill.still { transition: none; }
+.mxPillsOn > .catTab.on, .mxPillsOn > .kindBtn.on { background: transparent; }
+.mxPillsOn > .kindBtn { transition: color .25s cubic-bezier(.22, 1, .36, 1), transform .12s ease; }
+html.calm .mxPill { transition: none; }
+@media (prefers-reduced-motion: reduce) { .mxPill { transition: none; } }
