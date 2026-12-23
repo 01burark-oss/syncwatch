@@ -7,6 +7,8 @@
 "use strict";
 
 const TM_IMG = "https://image.tmdb.org/t/p/";
+// TMDB afiş boyları: w92 w154 w185 w342 w500 w780. 2x ekran için bir üst boy.
+const TM_IMG_2X = { w92: "w185", w154: "w342", w185: "w342", w342: "w780" };
 let myProfile = [];        // [{ id, type, title, year, poster, rating, liked?, seen? }]
 let profLoaded = false;
 let nowTm = null;          // şu an açık dosyanın eşleştiği film
@@ -89,7 +91,11 @@ function posterEl(item, cls, size) {
     img.decoding = "async";
     img.alt = "";
     img.referrerPolicy = "no-referrer";
-    img.src = TM_IMG + (size || "w185") + item.poster;
+    const w = size || "w185";
+    img.src = TM_IMG + w + item.poster;
+    // Telefon ve yüksek çözünürlüklü ekranlarda afiş bulanık görünmesin: iki kat boy.
+    // TV'de değil: az bellekli çubuklarda onlarca büyük afiş ana sayfayı ağırlaştırır.
+    if (TM_IMG_2X[w] && !document.documentElement.classList.contains("tv")) img.srcset = `${img.src} 1x, ${TM_IMG + TM_IMG_2X[w] + item.poster} 2x`;
     // Yalnızca resmin yerine baş harf (afişin üstündeki IMDb rozeti kalsın).
     img.addEventListener("error", () => { img.replaceWith((item.title || "?").slice(0, 1).toLocaleUpperCase("tr")); });
     box.appendChild(img);
