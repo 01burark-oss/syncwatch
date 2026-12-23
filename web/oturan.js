@@ -140,6 +140,9 @@ function sitBox() {
     box.setAttribute("aria-hidden", "true");
     const wrap = $("videoWrap");
     wrap.insertBefore(box, $("camLayer"));
+    // Hangi hareket başlarsa başlasın (tepki, yaslanma, kopma, yürüme) çift çizimi
+    // ekrana çizilmeden önce bırakılır; hepsi bitince geri gelir.
+    new MutationObserver(sitCiftBak).observe(box, { attributes: true, attributeFilter: ["class", "data-mood"], subtree: true });
   }
   return box;
 }
@@ -154,6 +157,9 @@ function sitBox() {
 // "cak": çak şeridi (resmin sağındaki kol kalkar, 4. karede vurur); yoksa "mutlu" oynar.
 // "yaslan": omzuna yaslanma; "giris" bir kez, sonra "order" bırakılana kadar döner,
 // bitince "cikis" (yoksa girişin tersi). Bkz. sitYaslan.
+// "boy": resmin boy çarpanı (ikisinin boy farkı çift çizimindekiyle aynı olsun);
+// "orta": normal karede ayakların ortası (soldan oran).
+// Ayrıca "ciftler": iki kişinin el ele çizildiği boşta şeritleri, bkz. sitCift.
 // Hesap adı küçük harfle anahtardır. Olmayan ifade için "normal" kullanılır.
 // Listede olmayan hesaplara yukarıdaki üretilmiş karakter çizilir.
 const SIT_FRAME = { giris: "mutlu", cak: "cak", shy: "utanma", love: "mutlu", comfort: "normal", laugh: "gulme", shock: "sasirma", sad: "uzgun", angry: "kizgin", nod: "mutlu", hype: "mutlu", catch: "mutlu", throw: "normal", startle: "sasirma", idle: "bos" };
@@ -184,6 +190,7 @@ function sitChar(box, id, name, self) {
     const fr = sitFrames(name);
     if (fr) {
       el.classList.add("img");
+      if (fr.boy) el.style.setProperty("--boy", fr.boy);
       const im = document.createElement("img");
       im.className = "sitImg";
       im.alt = "";
@@ -213,7 +220,7 @@ function sitChar(box, id, name, self) {
 function sitRender() {
   if (typeof members === "undefined" || !$("videoWrap")) return;
   const box = sitBox();
-  if (!sitOn) { box.classList.remove("on", "duo"); return; }
+  if (!sitOn) { box.classList.remove("on", "duo"); sitCiftBak(); return; }
   const me = members.find((m) => m.id === myId);
   const other = members.find((m) => m.id !== myId && !m.away) || members.find((m) => m.id !== myId);
   const want = [];
@@ -246,7 +253,7 @@ function sitRender() {
   if (sitKnown) for (const m of members) sitKnown.add(m.id);
   sitOtherId = other ? other.id : "";
   if (me || myId) want.push(sitChar(box, myId, (me && me.name) || myName, true));
-  for (const el of [...box.children]) if (!want.includes(el)) el.remove();
+  for (const el of [...box.children]) if (!want.includes(el) && !el.classList.contains("sitCift")) el.remove();
   want.forEach((el, i) => { if (box.children[i] !== el) box.insertBefore(el, box.children[i] || null); });
   // İkiniz aynı renge düşerseniz senin karakterin bir sonraki rengi alsın.
   if (want.length > 1 && other) {
@@ -290,8 +297,92 @@ function sitHands() {
   if (!fa || !fb || !ia || !ib || !ia.offsetWidth || !ib.offsetWidth) { b.style.removeProperty("--hold"); return; }
   const hold = -((1 - (fa.el || 0.85)) * ia.offsetWidth + (1 - (fb.el || 0.85)) * ib.offsetWidth) - 2;
   b.style.setProperty("--hold", Math.round(hold) + "px");
+  sitCiftYer(box, a, b, fa, fb, ia, ib);
+  sitCiftBak();
 }
 addEventListener("resize", () => sitHands());
+
+// ---------- El ele çift çizimi ----------
+// İkisinin elleri kenetli, tek resimde çizildiği boşta şeridi. liste.json:
+//   "ciftler": [{ "sol": "yamur", "sag": "buwwak", "src", "n", "fps", "order", "kisa",
+//                 "oran": kare eni / boyu, "orta": [soldakinin, sağdakinin ayak ortası (enin oranı)] }]
+// Yerler ters ise (ör. Yamur kendi ekranında sağda) aynı şerit aynalanır.
+// Boştayken kutu önce "yakin" olur (tek çizimler çiftteki yerlerine kayar), yerlerine
+// varınca "cift" (tek çizimler gizlenir, çift görünür). Bir hareket başlayınca ikisi de
+// kalkar: tek çizimler aynı yerde belirip oradan ayrılır, böylece geçişte sıçrama olmaz.
+const SIT_YAKIN_MS = 460; // oturan.css'teki margin/translate geçişinden uzun
+function sitCift(a, b) {
+  const liste = sitList && sitList.ciftler;
+  if (!Array.isArray(liste) || !a || !b) return null;
+  const x = (a.dataset.n || "").toLocaleLowerCase("tr"), y = (b.dataset.n || "").toLocaleLowerCase("tr");
+  for (const c of liste) {
+    if (c.sol === x && c.sag === y) return { c, ters: false };
+    if (c.sol === y && c.sag === x) return { c, ters: true };
+  }
+  return null;
+}
+// Çift resmini, soldaki tek çizimin ayağı çifttekiyle üst üste gelecek şekilde koyar;
+// sağdakinin çiftteki yerine kayması için --cift boşluğunu hesaplar.
+function sitCiftYer(box, a, b, fa, fb, ia, ib) {
+  const bul = sitCift(a, b);
+  let el = box.querySelector(".sitCift");
+  if (!bul) { if (el) el.remove(); return; }
+  const { c, ters } = bul;
+  if (!el) { el = document.createElement("div"); el.className = "sitCift"; box.appendChild(el); }
+  if (el._c !== c) {
+    el._c = c;
+    el.style.backgroundImage = `url("avatarlar/${c.src}")`;
+    el.style.backgroundSize = `${(c.n || 8) * 100}% 100%`;
+    const pic = sitStrip(c.src);
+    if (!pic.complete) pic.addEventListener("load", sitCiftBak, { once: true });
+  }
+  el.classList.toggle("ters", ters);
+  const H = ia.offsetHeight / (fa.boy || 1), W = H * c.oran;
+  const sol = ters ? 1 - c.orta[1] : c.orta[0], sag = ters ? 1 - c.orta[0] : c.orta[1];
+  const ayakA = (fa.orta || 0.5) * ia.offsetWidth, ayakB = (1 - (fb.orta || 0.5)) * ib.offsetWidth; // sağdaki aynalı
+  el.style.width = W + "px";
+  el.style.height = H + "px";
+  el.style.left = ayakA - sol * W + "px";
+  b.style.setProperty("--cift", ayakA + (sag - sol) * W - ayakB - ia.offsetWidth + "px");
+}
+function sitCiftUygun(box) {
+  if (!sitOn || !box.classList.contains("duo")) return false;
+  if (["apart", "kopuk", "lean", "sokul", "basbasa"].some((k) => box.classList.contains(k))) return false;
+  const el = box.querySelector(".sitCift"), els = [...box.querySelectorAll(".sitAv")];
+  if (!el || !el._c || els.length !== 2 || !sitCift(els[0], els[1])) return false;
+  const pic = sitStrip(el._c.src);
+  if (!pic.complete || !pic.naturalWidth) return false;
+  return els.every((x) => !x.dataset.mood && !["seq", "giris", "yasla"].some((k) => x.classList.contains(k)));
+}
+function sitCiftBak() {
+  const box = document.getElementById("sitBox");
+  if (!box) return;
+  const uygun = sitCiftUygun(box);
+  // Sınıflar yalnız değişince yazılır (gözlemci kendini tetiklemesin).
+  if (uygun === box.classList.contains("yakin")) return;
+  clearTimeout(box._ciftT);
+  if (uygun) {
+    box.classList.add("yakin");
+    box._ciftT = setTimeout(() => { if (sitCiftUygun(box)) box.classList.add("cift"); }, SIT_YAKIN_MS);
+  } else {
+    box.classList.remove("yakin", "cift");
+    sitCiftKare(box, []);
+  }
+}
+// Çift şeridinde verilen kareleri bir kez oynatır, sonra ilk karede durur.
+function sitCiftKare(box, order) {
+  const el = box.querySelector(".sitCift");
+  clearInterval(box._ciftI);
+  if (!el || !el._c) return;
+  const n = el._c.n || 8;
+  let k = 0;
+  const tick = () => {
+    if (k >= order.length) clearInterval(box._ciftI);
+    el.style.backgroundPosition = `${((order[k++] || 0) / (n - 1)) * 100}% 0`;
+  };
+  if (order.length) box._ciftI = setInterval(tick, 1000 / (el._c.fps || 5));
+  tick();
+}
 
 // Şeridi olmayan hareketin yerine geçen (ör. çak şeridi yoksa mutlu).
 const SIT_YEDEK = { cak: "mutlu" };
@@ -358,7 +449,12 @@ function sitIdleLoop() {
   setTimeout(() => {
     const box = document.getElementById("sitBox");
     if (box && box.classList.contains("on") && !document.hidden && !box.classList.contains("apart") && !sitHigher(0)) {
-      for (const el of box.querySelectorAll(".sitAv.img")) {
+      const cift = box.querySelector(".sitCift");
+      if (box.classList.contains("cift") && cift) {
+        // El ele çizim: bazen yalnız göz kırparlar, bazen birbirlerine bakıp gülümserler.
+        const c = cift._c;
+        sitCiftKare(box, (Math.random() < 0.4 && c.kisa) || c.order || [...Array(c.n || 8).keys()]);
+      } else if (!box.classList.contains("yakin")) for (const el of box.querySelectorAll(".sitAv.img")) {
         // Bağlantısı takılan karşı taraf soluk ve hareketsiz bekler.
         if (box.classList.contains("kopuk") && !el.classList.contains("self")) continue;
         const fr = sitFrames(el.dataset.n);

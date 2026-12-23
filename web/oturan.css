@@ -20,7 +20,7 @@ body.immersive .videoWrap.cHidden .sitBox { bottom: max(10px, env(safe-area-inse
 .sitBox.duo .sitAv + .sitAv { margin-left: calc(var(--sitW) * -.16); }
 /* Hazır çizimler (avatarlar/): boy ölçülü, genişlik resme göre; eller kenarda buluşur. */
 .sitAv.img { width: auto; }
-.sitAv.img .sitImg { height: calc(var(--sitW) * 2.3); width: auto; }
+.sitAv.img .sitImg { height: calc(var(--sitW) * 2.3 * var(--boy, 1)); width: auto; }
 .sitBox.duo .sitAv.img + .sitAv.img { margin-left: var(--hold, calc(var(--sitW) * -.3)); }
 .sitAv.img[data-mood="sad"] { animation: none; }
 /* Kare kare animasyon oynarken resmi zıplatan CSS hareketleri kapalı; hareketi kareler taşır. */
@@ -33,6 +33,16 @@ body.immersive .videoWrap.cHidden .sitBox { bottom: max(10px, env(safe-area-inse
 .sitAv.self .sitSeq { transform: scaleX(-1); }
 .sitBox.duo .sitAv + .sitAv { transition: margin-left .25s ease; }
 .sitBox.duo.apart .sitAv.img + .sitAv.img { margin-left: calc(var(--hold, 0px) + var(--sitW) * .35); }
+/* El ele çift çizimi (oturan.js sitCift): "yakin" tek çizimleri çiftteki yerlerine
+   kaydırır, "cift" onları gizleyip kenetli elli tek resmi gösterir. */
+.sitBox.duo.yakin .sitAv.img + .sitAv.img { margin-left: var(--cift, var(--hold, 0px)); }
+.sitCift {
+  position: absolute; bottom: 0; opacity: 0; background-repeat: no-repeat; background-position: 0 0;
+  image-rendering: pixelated; filter: drop-shadow(0 3px 5px rgba(0,0,0,.55));
+}
+.sitCift.ters { transform: scaleX(-1); }
+.sitBox.cift .sitCift { opacity: 1; transition: opacity .14s linear; }
+.sitBox.cift .sitAv > .sitImg { visibility: hidden; transition: visibility 0s .14s; }
 .sitBox.duo.apart .sitAv + .sitAv { margin-left: calc(var(--sitW) * .12); }
 .sitAv.img .sitBucket { left: 14%; top: 40%; animation: none; }
 .sitAv.img.self .sitBucket { left: auto; right: 14%; }
@@ -299,6 +309,9 @@ html.calm .sitAv.konus .sitTalk i:nth-child(2) { transform: scaleY(1); }
 
 @media (max-width: 820px) {
   body:not(.immersive) .sitBox { --sitW: 32px; left: 8px; }
+  /* El ele yakın dururken ad etiketleri birbirine değmesin. */
+  body:not(.immersive) .sitBox.yakin .sitTag { margin-left: 4px; }
+  body:not(.immersive) .sitBox.yakin .sitAv:not(.self) .sitTag { margin-left: -4px; }
 }
 html.tv .sitBox { --sitW: 52px; }
 @media (prefers-reduced-motion: reduce) {
