@@ -459,10 +459,11 @@ for (const b of document.querySelectorAll(".sfLangs button")) {
 
 // Klavye: g / h ile 0,5 sn kaydır (yaygın oynatıcı kısayolu), c ile aç/kapa.
 document.addEventListener("keydown", (e) => {
-  if (e.target.closest("input, textarea") || e.ctrlKey || e.metaKey || e.altKey || !subCues.length) return;
-  if (e.key === "g") setOffset(subOffset - 0.5);
-  else if (e.key === "h") setOffset(subOffset + 0.5);
-  else if (e.key === "c") { subOn = !subOn; renderSubMenu(); renderSubNow(true); }
+  if (e.target.closest("input, textarea, [contenteditable]") || e.ctrlKey || e.metaKey || e.altKey || !subCues.length || $("app").hidden) return;
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (k === "g") setOffset(subOffset - 0.5);
+  else if (k === "h") setOffset(subOffset + 0.5);
+  else if (k === "c") { subOn = !subOn; renderSubMenu(); renderSubNow(true); }
 });
 
 // ---------- Otomatik eşitleme ----------

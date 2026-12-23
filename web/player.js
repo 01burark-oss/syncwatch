@@ -507,7 +507,8 @@ video.addEventListener("timeupdate", () => {
 document.addEventListener("keydown", (e) => {
   if (e.target.closest("input, textarea, [contenteditable]") || e.ctrlKey || e.metaKey || e.altKey) return;
   if (!fileLoaded || !$("readyOverlay").hidden) return;
-  const k = e.key;
+  // Büyük harf kilidi açıkken de çalışsın (F, K, M ...).
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   if (k === " " || k === "k") { togglePlay(); e.preventDefault(); }
   else if (k === "ArrowLeft" || k === "j") { skip(-10); tapFx("left", "−10"); e.preventDefault(); }
   else if (k === "ArrowRight" || k === "l") { skip(10); tapFx("right", "+10"); e.preventDefault(); }
@@ -560,6 +561,8 @@ const KBD_ROWS = [
   [["↑", "↓"], "Ses aç / kıs"],
   [["M"], "Sesi kapat / aç"],
   [["F"], "Tam ekran"],
+  [["G", "H"], "Altyazı 0,5 sn geri / ileri"],
+  [["C"], "Altyazıyı göster / gizle"],
   [["Esc"], "Menüyü kapat"],
   [["?"], "Bu liste"],
 ];
