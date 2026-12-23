@@ -193,10 +193,20 @@ function keyBytes(b64) {
 async function pushSubscription(create) {
   const reg = await navigator.serviceWorker.ready;
   let sub = await reg.pushManager.getSubscription();
-  if (!sub && create) {
-    const { key } = await frApi("/api/push/key");
-    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
+  if (!create) return sub;
+  const { key } = await frApi("/api/push/key");
+  const want = keyBytes(key);
+  // Abonelik başka bir sunucu anahtarıyla alınmışsa (anahtar yenilendi) bildirimler
+  // sessizce reddedilir: eskisini bırakıp yenisini al.
+  const have = sub && sub.options && sub.options.applicationServerKey;
+  if (sub && have) {
+    const a = new Uint8Array(have);
+    if (a.length !== want.length || a.some((x, i) => x !== want[i])) {
+      try { await sub.unsubscribe(); } catch {}
+      sub = null;
+    }
   }
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: want });
   return sub;
 }
 
