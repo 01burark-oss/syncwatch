@@ -94,7 +94,7 @@ export class Social {
   async answer(id: string, fromName: string, accept: boolean, origin: string): Promise<Result> {
     const fid = idOf(fromName);
     const mine = await this.rel(id);
-    if (!mine.inc.includes(fid)) return fail("Bu istek artık yok", 404);
+    if (!mine.inc.includes(fid)) return fail("Bu istek geri alınmış ya da zaten yanıtlanmış", 404);
     const theirs = await this.rel(fid);
     mine.inc = mine.inc.filter((x) => x !== fid);
     theirs.out = theirs.out.filter((x) => x !== id);
@@ -120,15 +120,23 @@ export class Social {
     const mine = await this.rel(id);
     const theirs = await this.rel(oid);
     const drop = (r: Rel, x: string) => {
+      const n = r.friends.length + r.inc.length + r.out.length;
       r.friends = r.friends.filter((v) => v !== x);
       r.inc = r.inc.filter((v) => v !== x);
       r.out = r.out.filter((v) => v !== x);
+      return r.friends.length + r.inc.length + r.out.length !== n;
     };
-    drop(mine, oid);
-    drop(theirs, id);
+    // Hiç bağı olmayan (ya da olmayan) bir ad için boş kayıt yazılmasın; çift dokunuş da zararsız.
+    const a = drop(mine, oid), b = drop(theirs, id);
+    if (!a && !b) return { ok: true };
     await this.st.put({ ["fr:" + id]: mine, ["fr:" + oid]: theirs });
-    await this.st.put("inv:" + id, (await this.invites(id)).filter((i) => i.from !== oid));
-    await this.st.put("inv:" + oid, (await this.invites(oid)).filter((i) => i.from !== id));
+    const dropInv = async (who: string, from: string) => {
+      const all = (await this.st.get<Invite[]>("inv:" + who)) ?? [];
+      const rest = all.filter((i) => i.from !== from && Date.now() - i.t < INVITE_MS);
+      if (rest.length !== all.length) await this.st.put("inv:" + who, rest);
+    };
+    await dropInv(id, oid);
+    await dropInv(oid, id);
     return { ok: true };
   }
 

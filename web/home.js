@@ -285,11 +285,16 @@ function drawProfilePage() {
   av.textContent = initials(myName);
   const liked = myProfile.filter((x) => x.liked).length;
   const seen = myProfile.filter((x) => x.seen).length;
-  $("pgCount").textContent = `${liked} beğeni · ${seen} izlenen`;
+  $("pgCount").textContent = profLoaded ? `${liked} beğeni · ${seen} izlenen` : "";
   for (const b of $("pgTabs").children) b.classList.toggle("on", b.dataset.tab === pgTab);
   const body = $("pgBody");
   body.textContent = "";
   const items = myProfile.filter((x) => x[pgTab]).sort((a, b) => b[pgTab] - a[pgTab]);
+  if (!items.length && !profLoaded) {
+    // Henüz yüklenmedi: "beğendiğin film yok" demeden önce bekle; yüklenemediyse nedenini yaz.
+    body.appendChild(profErr ? catNote(profErr) : catSkelGrid(6));
+    return;
+  }
   if (!items.length) {
     body.appendChild(catNote(pgTab === "liked"
       ? "Henüz beğendiğin film yok. Ana sayfadan ya da aramadan bir filme dokunup Beğendim'e bas."
@@ -319,7 +324,12 @@ function showTab(tab) {
   const navTab = tab === "settings" ? "profile" : tab;
   for (const b of $("homeNav").children) b.classList.toggle("on", b.dataset.tab === navTab);
   window.scrollTo(0, 0);
-  if (tab === "home") { loadHome(); if (typeof cwLoad === "function") cwLoad(); }
+  if (tab === "home") {
+    loadHome();
+    if (typeof cwLoad === "function") cwLoad();
+    // Arkadaş daveti ana sayfada görünür: sekmeye dönünce beklemeden tazele.
+    if (typeof loadFriends === "function" && typeof frStarted !== "undefined" && frStarted) loadFriends();
+  }
   if (tab === "profile") { drawProfilePage(); loadProfile().then(drawProfilePage); }
   if (tab === "search") {
     if (!$("exIdle").children.length || exFailed) fillSearchIdle();
