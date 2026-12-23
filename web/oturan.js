@@ -149,6 +149,8 @@ function sitBox() {
 //   "seq": {"kizgin": {"src": "x-kizgin-anim.png", "n": 8, "fps": 10, "loop": 1}}}}
 // seq: o tepki için kare kare animasyon (kareler tek şeritte yan yana, normal kareyle aynı boyda).
 // "order": [0,1,2,3,4,3,4] gibi kare sırası (0 tabanlı); yoksa 0..n-1.
+// "yurume": sağa bakan yerinde yürüme şeridi; "loop": true (gelip giderken sürekli döner),
+// "hiz": saniyede karakter boyunun kaçı kadar kayar (ayaklar yerde kaymasın).
 // Hesap adı küçük harfle anahtardır. Olmayan ifade için "normal" kullanılır.
 // Listede olmayan hesaplara yukarıdaki üretilmiş karakter çizilir.
 const SIT_FRAME = { giris: "mutlu", cak: "mutlu", shy: "utanma", love: "mutlu", comfort: "normal", laugh: "gulme", shock: "sasirma", sad: "uzgun", angry: "kizgin", nod: "mutlu", hype: "mutlu", catch: "mutlu", throw: "normal", startle: "sasirma", idle: "bos" };
@@ -183,7 +185,13 @@ function sitChar(box, id, name, self) {
       im.className = "sitImg";
       im.alt = "";
       im.src = "avatarlar/" + fr.normal;
-      im.addEventListener("load", () => { sitHands(); if (el._giris) { el._giris = false; sitEnter(el); } }, { once: true });
+      im.addEventListener("load", () => {
+        // Yeni gelenin resmi inince kendi karakterin yana kayar (atlamasın).
+        const s = !self && box.querySelector(".sitAv.self"), x = s && box._selfX;
+        sitHands();
+        if (s && x != null) sitKay(s, x);
+        if (el._giris) { el._giris = false; sitEnter(el); }
+      }, { once: true });
       el.appendChild(im);
     } else el.innerHTML = sitSprite(name || "?");
     el._yeni = true;
@@ -206,26 +214,39 @@ function sitRender() {
   const me = members.find((m) => m.id === myId);
   const other = members.find((m) => m.id !== myId && !m.away) || members.find((m) => m.id !== myId);
   const want = [];
-  // Odaya yeni giren karşı taraf "mutlu" şeridiyle belirir (ilk açılışta odada olanlar değil).
+  // Biri gelip gidince kendi karakterin yer değiştirir: atlamasın, kaysın (aşağıda).
+  const selfOld = box.classList.contains("on") && box.querySelector(".sitAv.self");
+  const selfX = selfOld ? selfOld.getBoundingClientRect().left : null;
+  // Odaya yeni giren karşı taraf kendi tarafından yürüyerek gelir (olmazsa "mutlu"
+  // şeridiyle belirir); ilk açılışta odada olanlar ve kendi girişin değil.
   if (!members.length) sitKnown = null;
   else if (!sitKnown) sitKnown = new Set(members.map((m) => m.id));
+  if (sitKnown) for (const id of [...sitKnown]) if (!members.some((m) => m.id === id)) sitKnown.delete(id); // çıkan dönerse yine yürüsün
   if (other) {
     const el = sitChar(box, other.id, other.name, false);
+    if (el._cikis) sitYuruDur(el); // giderken geri döndü
     if (el._yeni && !sitKnown.has(other.id)) {
       el.classList.add("giris");
-      setTimeout(() => el.classList.remove("giris"), 3000); // resim hiç yüklenmezse de görünsün
+      setTimeout(() => { if (!el._girdi) { el._girdi = true; el.classList.remove("giris"); } }, 3000); // resim hiç yüklenmezse de görünsün
       if (el.classList.contains("img") && !el.querySelector(".sitImg").complete) el._giris = true;
       else requestAnimationFrame(() => sitEnter(el));
     }
     want.push(el);
   }
+  // Odadan çıkan karşı taraf yürüyerek kendi tarafından çıkar, sonra kaybolur.
+  let cikan = null;
+  if (!other && members.length) {
+    const eski = [...box.querySelectorAll(".sitAv:not(.self)")].find((x) => x._cikis || (x.dataset.id === sitOtherId && sitYuruHazir(x)));
+    if (eski) { cikan = eski._cikis ? null : eski; want.push(eski); }
+  }
+  for (const x of box.querySelectorAll(".sitAv")) if (x._cikis && !want.includes(x)) sitYuruDur(x);
   if (sitKnown) for (const m of members) sitKnown.add(m.id);
   sitOtherId = other ? other.id : "";
   if (me || myId) want.push(sitChar(box, myId, (me && me.name) || myName, true));
   for (const el of [...box.children]) if (!want.includes(el)) el.remove();
   want.forEach((el, i) => { if (box.children[i] !== el) box.insertBefore(el, box.children[i] || null); });
   // İkiniz aynı renge düşerseniz senin karakterin bir sonraki rengi alsın.
-  if (want.length > 1) {
+  if (want.length > 1 && other) {
     const oc = avatarColor(other.name || "?"), mc = avatarColor((me && me.name) || myName || "?");
     if (oc === mc) want[1].style.setProperty("--c", AVATAR_COLORS[(AVATAR_COLORS.indexOf(mc) + 1) % AVATAR_COLORS.length]);
   }
@@ -235,6 +256,18 @@ function sitRender() {
   if (want.length < 2) sitApartReset(box);
   sitLeanApply("");
   sitHands();
+  if (selfX != null) sitKay(selfOld, selfX);
+  const selfNow = box.querySelector(".sitAv.self");
+  box._selfX = selfNow && box.classList.contains("on") ? selfNow.getBoundingClientRect().left : null;
+  if (cikan) {
+    cikan._cikis = true;
+    const bitti = () => {
+      const s = box.querySelector(".sitAv.self"), x = s && s.getBoundingClientRect().left;
+      cikan._cikis = false; cikan.remove(); sitRender();
+      if (s) sitKay(s, x);
+    };
+    if (!sitYuru(cikan, false, bitti)) { bitti(); return; }
+  }
   // Odadakilerin animasyon şeritleri ilk tepkiden önce insin.
   for (const el of want) {
     const f = sitFrames(el.dataset.n);
@@ -258,7 +291,7 @@ function sitHands() {
 addEventListener("resize", () => sitHands());
 
 function sitAct(el, mood, ms) {
-  if (!el) return;
+  if (!el || el._yuru) return; // yürürken tepki vermez
   clearTimeout(el._sitT);
   el.dataset.mood = "";
   void el.offsetWidth; // aynı tepki arka arkaya gelirse animasyon baştan başlasın
@@ -546,11 +579,12 @@ function sitHeart(box, emoji) {
   setTimeout(() => k.remove(), 1600);
 }
 
-// Odaya giren: mutlu şeridiyle belirir.
+// Odaya giren: yürüyerek gelir (sitYuru); olmazsa mutlu şeridiyle belirir.
 function sitEnter(el) {
   if (!el.isConnected || el._girdi) return;
   // Şerit henüz inmediyse biraz bekle (en çok 1,5 sn), yoksa tek kareyle belirir.
-  const fr = sitFrames(el.dataset.n), sq = fr && fr.seq && fr.seq.mutlu;
+  const fr = sitFrames(el.dataset.n), yur = sitYuruKip(el) && fr.seq.yurume;
+  const sq = yur || (fr && fr.seq && fr.seq.mutlu);
   const pic = sq && sq.src && sitStrip(sq.src);
   if (pic && !pic.complete && !el._bekle) {
     el._bekle = true;
@@ -560,7 +594,103 @@ function sitEnter(el) {
   }
   el._girdi = true;
   el.classList.remove("giris");
+  if (yur && sitYuruHazir(el) && sitYuru(el, true, () => { const b = document.getElementById("sitBox"); if (b && sitShown() && !sitEl.on) sitHeart(b); })) return;
   if (!sitHigher(SIT_ONCELIK.elele)) sitAct(el, "giris", 1200);
+}
+
+// Kendi karakterin yeri değişince (biri geldi/gitti) eski yerinden kayarak gelir.
+function sitKay(el, x0) {
+  if (!el || !el.isConnected || !sitYuruKipGenel()) return;
+  const dx = x0 - el.getBoundingClientRect().left;
+  if (Math.abs(dx) > 2) el.animate([{ transform: `translateX(${Math.round(dx)}px)` }, { transform: "none" }], { duration: 450, easing: "cubic-bezier(.3,.7,.4,1)" });
+}
+
+// ---------- Yürüyerek gelme / gitme ----------
+// Hazır çiziminde "yurume" şeridi (sağa bakan, yerinde adım) olan karşı taraf
+// odaya girince köşenin dışından yürüyerek yerine gelir, çıkınca ters yöne
+// yürüyüp kaybolur. Soldaki soldan, sağdaki (aynalı) sağdan gelir. Yürüme
+// el ele önceliğindedir (sitClaim "elele"); az hareket, hafif kip, TV, şerit
+// inmemişse ve üretilmiş piksel karakterde yok, eskisi gibi belirir.
+// Kayma: CSS transform (WAAPI), adım hızı karakterin boyuna göre (ayak kaymasın).
+function sitYuruKipGenel() {
+  const h = document.documentElement.classList;
+  return !(!sitOn || h.contains("calm") || h.contains("lite") || h.contains("tv") || document.hidden ||
+    matchMedia("(prefers-reduced-motion: reduce)").matches);
+}
+function sitYuruKip(el) {
+  if (!sitYuruKipGenel() || !el.classList.contains("img")) return false;
+  const fr = sitFrames(el.dataset.n);
+  return !!(fr && fr.seq && fr.seq.yurume && fr.seq.yurume.src);
+}
+function sitYuruHazir(el) {
+  if (!sitYuruKip(el) || !sitShown() || sitHigher(SIT_ONCELIK.elele)) return false;
+  const box = document.getElementById("sitBox");
+  if (box && box.classList.contains("kopuk") && !el.classList.contains("self")) return false; // kopan sessizce gider
+  const pic = sitStrip(sitFrames(el.dataset.n).seq.yurume.src), im = el.querySelector(".sitImg");
+  return !!(pic.complete && pic.naturalWidth && im && im.offsetWidth);
+}
+function sitYuruDur(el) {
+  const y = el._yuru;
+  el._cikis = false;
+  if (!y) return;
+  el._yuru = null;
+  clearInterval(y.i);
+  y.a.onfinish = null;
+  y.a.cancel();
+  y.seq.remove();
+  el.classList.remove("seq");
+}
+function sitYuru(el, giris, done) {
+  const sq = sitFrames(el.dataset.n).seq.yurume;
+  const im = el.querySelector(".sitImg"), wrap = document.getElementById("videoWrap");
+  if (!im || !wrap) return false;
+  const W = im.offsetWidth, H = im.offsetHeight;
+  const right = el.classList.contains("self");     // sağdaki: sağdan gelir, sağa gider
+  const sgn = right ? 1 : -1;                        // dışarısı hangi yanda
+  const r = el.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
+  const edge = right ? wr.right - r.left : r.right - wr.left; // görünmez olacak kadar
+  const speed = H * (sq.hiz || 0.85);                // px/sn
+  const dur = Math.min(1600, Math.max(1200, (edge / speed) * 1000));
+  const dist = speed * dur / 1000;
+  if (!sitClaim("elele", dur + 400)) return false;
+  sitYuruDur(el);
+  clearTimeout(el._sitT); clearInterval(el._seqI);
+  el.dataset.mood = "";
+  el.querySelectorAll(".sitSeq").forEach((x) => x.remove());
+  const n = sq.n || 8, fps = sq.fps || 10;
+  const order = Array.isArray(sq.order) && sq.order.length ? sq.order : [...Array(n).keys()];
+  const [pt, ps] = Array.isArray(sq.pad) ? sq.pad : [0, 0];
+  const seq = document.createElement("div");
+  seq.className = "sitSeq";
+  seq.style.width = W * (1 + 2 * ps) + "px";
+  seq.style.height = H * (1 + pt) + "px";
+  seq.style.left = -W * ps + "px";
+  seq.style.top = -H * pt + "px";
+  seq.style.backgroundImage = `url("avatarlar/${sq.src}")`;
+  seq.style.backgroundSize = `${n * 100}% 100%`;
+  // Şerit sağa bakar: sağa yürüyen düz, sola yürüyen aynalı.
+  const toRight = giris ? !right : right;
+  seq.style.transform = toRight ? "none" : "scaleX(-1)";
+  let k = 0;
+  const show = () => { seq.style.backgroundPosition = `${n > 1 ? (order[k % order.length] / (n - 1)) * 100 : 0}% 0`; };
+  show();
+  el.classList.add("seq");
+  el.insertBefore(seq, im);
+  const off = `translateX(${Math.round(sgn * dist)}px)`;
+  const kf = giris
+    ? [{ transform: off, opacity: 0 }, { opacity: 1, offset: 0.12 }, { transform: "none", opacity: 1 }]
+    : [{ transform: "none", opacity: 1 }, { opacity: 1, offset: 0.88 }, { transform: off, opacity: 0 }];
+  const a = el.animate(kf, { duration: dur, easing: "linear", fill: giris ? "none" : "forwards" });
+  const y = { a, seq, i: setInterval(() => { k++; show(); }, 1000 / fps) };
+  el._yuru = y;
+  a.onfinish = () => {
+    if (el._yuru !== y) return;
+    el._yuru = null;
+    clearInterval(y.i);
+    if (giris) { seq.remove(); el.classList.remove("seq"); a.cancel(); }
+    done && done();
+  };
+  return true;
 }
 
 // ---------- El ele ----------

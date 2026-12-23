@@ -165,6 +165,26 @@
           6,
           7
         ]
+      },
+      "yurume": {
+        "src": "buwwak-yurume-anim.png",
+        "n": 8,
+        "fps": 10,
+        "loop": true,
+        "order": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "pad": [
+          0,
+          0.1
+        ],
+        "hiz": 0.85
       }
     }
   },
@@ -342,6 +362,26 @@
           6,
           7
         ]
+      },
+      "yurume": {
+        "src": "yamur-yurume-anim.png",
+        "n": 8,
+        "fps": 10,
+        "loop": true,
+        "order": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "pad": [
+          0,
+          0.1
+        ],
+        "hiz": 0.85
       }
     }
   }

@@ -1,6 +1,6 @@
 # Gemini avatar animasyon şeridini keser: magenta zemini siler, kareleri ayırır, normal kareyle aynı boy/ayak hizasına getirir.
 # Sonra çıktıyı 96 renge indir: Image.quantize(colors=96, method=FASTOCTREE, dither=NONE).
-# python3 kes_seq.py sheet.jpeg N ref-normal.png out.png
+# python3 kes_seq.py sheet.jpeg N ref-normal.png out.png [PT PS [govde]]
 import sys, numpy as np
 from collections import deque
 from PIL import Image
@@ -8,6 +8,9 @@ src, N, ref, out = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
 # isteğe bağlı boşluk: üstte PT, iki yanda PS (normal kare boyunun oranı); liste.json'da "pad": [PT, PS]
 PT = float(sys.argv[5]) if len(sys.argv) > 5 else 0.0
 PS = float(sys.argv[6]) if len(sys.argv) > 6 else 0.0
+# isteğe bağlı 7. değer "govde": kareler ayak yerine gövdenin ortasına (boyun %30-50'si) hizalanır;
+# yan dönmüş yürüme şeridinde adım açılıp kapanınca karakter yerinde titremesin diye.
+GOVDE = len(sys.argv) > 7 and sys.argv[7] == "govde"
 R = np.array(Image.open(ref)); ra = R[...,3] > 0
 rys, rxs = np.where(ra)
 RW0, RH0 = ra.shape[1], ra.shape[0]
@@ -57,6 +60,7 @@ for i in range(N):
     main = fg & up(lab == big[i])
     ys, xs = np.where(main)
     bot = ys.max(); sel = ys > bot - (bot - ys.min()) * .25
+    if GOVDE: sel = (ys > ys.min() + (bot - ys.min()) * .3) & (ys < ys.min() + (bot - ys.min()) * .5)
     frames.append((mask, (xs[sel].min()+xs[sel].max())/2, ys.min(), bot))
 f0 = frames[0]; sc = ref_h / (f0[3] - f0[2]); base = max(f[3] for f in frames if True)
 base = f0[3]  # ayak hizası: ilk kare
