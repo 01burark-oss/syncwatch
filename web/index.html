@@ -505,7 +505,7 @@
             <span id="readyText">Herkes hazır olunca biri oynatsın.</span>
           </div>
 
-          <div id="toast" class="toast" hidden></div>
+          <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
         </div>
 
         <!-- Oda boşken: ikinizin beğendiklerine göre öneriler (catalog.js) -->
@@ -558,11 +558,11 @@
 
       <aside class="chat">
         <div class="chatHead">Sohbet<button id="chatClose" class="chatClose" type="button" aria-label="Sohbeti kapat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
-        <div id="messages" class="messages">
+        <div id="messages" class="messages" aria-label="Sohbet mesajları">
           <p id="chatEmpty" class="chatEmpty">Henüz mesaj yok.</p>
         </div>
         <form id="chatForm" class="composer">
-          <input id="chatInput" maxlength="1000" autocomplete="off" placeholder="Bir şey yaz…" enterkeyhint="send">
+          <input id="chatInput" maxlength="1000" autocomplete="off" aria-label="Mesaj" placeholder="Bir şey yaz…" enterkeyhint="send">
           <button class="send" type="submit" aria-label="Gönder">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13m0 0-5-5m5 5-5 5"/></svg>
           </button>
