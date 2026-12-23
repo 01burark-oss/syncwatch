@@ -81,7 +81,9 @@ function showAuth(needCode) {
     ? "Odaya girmek için önce giriş yap." : "Uzaktayken de aynı anda izleyin.";
   const last = safeGet("sw-user") || safeGet("sw-name") || "";
   $("authName").value = last;
-  (last ? $("authPass") : $("authName")).focus();
+  // TV'de yazı kutusuna kendiliğinden odaklanılmaz: ekran klavyesi açılıp telefonla giriş
+  // kodunu (QR) örtüyordu. Odağı tv.js ana düğmeye koyar.
+  if (!document.documentElement.classList.contains("tv")) (last ? $("authPass") : $("authName")).focus();
   const err = (t) => { $("authErr").textContent = t; $("authErr").hidden = !t; };
   const setMode = (m) => {
     mode = m;

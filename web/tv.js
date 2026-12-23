@@ -48,7 +48,9 @@
   // Açık bir pencere ya da menü varsa gezinme onun içinde kalır.
   const POPUPS = "[role=dialog], .voiceMenu, #reactPick, #readyOverlay";
   // Kumandayla ulaşılmayan küçük, fareye göre düşünülmüş düğmeler.
-  const SKIP = ".cwDel, .rowArrow";
+  // Odada yalnızken boş kalan "Odadakiler" düğmesi birkaç piksellik bir nokta: odak oraya
+  // gidince ekranda görünmüyordu (davet "Davet et"te).
+  const SKIP = ".cwDel, .rowArrow, #people:empty";
   const CLOSERS = "[data-close], [id$=Close], [id$=Cancel], [aria-label=Kapat], .filmClose";
   const DIRS = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
   const $id = (id) => document.getElementById(id);
@@ -115,12 +117,16 @@
     const row = t.closest && t.closest(".recsRow");
     if (row) rowMem.set(row, t);
     if (t !== document.body && t !== root) lastAddr = addrOf(t);
+    const pop = t.closest && t.closest(POPUPS);
+    if (!pop && t !== document.body && t !== root) lastOutside = t;
     if (nav) nav.classList.toggle("tvOpen", inNav(t));
   });
   // Odaklı öğenin "adresi": liste yeniden çizilip öğe silinince (ör. ana sayfa önbellekten
   // sonra sunucudan tazelenince) odak başa atlamasın, aynı afişe ya da aynı yere dönsün.
-  let lastAddr = null;
+  let lastAddr = null, lastOutside = null;
   const labelOf = (el) => (el.getAttribute("aria-label") || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 80);
+  // Satırın başlığı (ör. Ayarlar satırında alt yazı değişse de "Bu cihazdakiler" aynı kalır).
+  const headOf = (el) => { const h = el.querySelector("strong, b, h3"); return h ? h.textContent.trim() : ""; };
   function groupOf(el) {
     const g = el.closest(".homeRow, .roomRecs, .tiles, .genreList, [role=dialog], .page, #homeNav");
     if (!g) return null;
@@ -130,14 +136,15 @@
   function addrOf(el) {
     const grp = groupOf(el);
     const sib = grp ? [...grp.g.querySelectorAll(FOCUSABLE)] : [];
-    return { el, label: labelOf(el), group: grp && grp.key, idx: sib.indexOf(el), tab: curTab(), cls: el.tagName + "." + (el.classList[0] || "") };
+    return { el, label: labelOf(el), head: headOf(el), group: grp && grp.key, idx: sib.indexOf(el), tab: curTab(), cls: el.tagName + "." + (el.classList[0] || "") };
   }
-  function recover(list) {
-    const a = lastAddr;
+  function recover(list, a = lastAddr) {
     if (!a || (a.el && a.el.isConnected && shown(a.el)) || a.tab !== curTab()) return null;
     const same = list.filter((el) => el.tagName + "." + (el.classList[0] || "") === a.cls);
     const byLabel = a.label && same.filter((el) => labelOf(el) === a.label);
     if (byLabel && byLabel.length === 1) return byLabel[0];
+    const byHead = a.head && same.filter((el) => headOf(el) === a.head);
+    if (byHead && byHead.length === 1) return byHead[0];
     if (!a.group) return null;
     const inGroup = same.filter((el) => { const g = groupOf(el); return g && g.key === a.group; });
     if (!inGroup.length) return null;
@@ -222,22 +229,32 @@
     }
     return false;
   }
+  // Sayfa büyütülünce (zoom, 1920 genişliğinde TV) kutunun ekrandaki ölçüsü ile kendi
+  // kaydırma birimi ayrışır: Chrome'un yeni zoom davranışında scrollLeft/scrollTop büyütülmemiş
+  // pikseldir, getBoundingClientRect büyütülmüş. Oran ölçülerek çevrilir (eski WebView'de 1 çıkar);
+  // yoksa sıralar iki kat kayıyor, odaktaki afiş ekranın solundan taşıyordu.
+  function unitOf(sc, rect) {
+    const w = rect.width;
+    return w > 0 && sc.offsetWidth ? sc.offsetWidth / w : 1;
+  }
   function comfortScroll(el) {
     const r = el.getBoundingClientRect();
     // Yatay sıra (afişler): odaktaki afişin iki yanında komşusundan bir parça görünsün.
     const hs = scrollerOf(el, "x");
     if (hs) {
       const cr = hs.getBoundingClientRect();
+      const k = unitOf(hs, cr);
       const cw = hs.clientWidth;
       const cur = planOf(hs, "x") ?? hs.scrollLeft;
-      const left = hs.scrollLeft + (r.left - cr.left);
+      const left = hs.scrollLeft + (r.left - cr.left) * k;
+      const rw = r.width * k;
       const st = getComputedStyle(hs);
-      const m = Math.min(r.width * 0.55 + 18, cw * 0.22);
+      const m = Math.min(rw * 0.55 + 18, cw * 0.22);
       // Sol pay en az sıranın iç boşluğu kadar (şeridin altında kalmasın), sağda komşu görünsün.
       const mL = Math.max(parseFloat(st.paddingLeft) || 0, m), mR = Math.max(parseFloat(st.paddingRight) || 0, m);
       let to = cur;
       if (left - mL < cur) to = left - mL;
-      else if (left + r.width + mR > cur + cw) to = left + r.width + mR - cw;
+      else if (left + rw + mR > cur + cw) to = left + rw + mR - cw;
       to = Math.max(0, Math.min(hs.scrollWidth - cw, Math.round(to)));
       if (to !== cur) { setPlan(hs, "x", to); hs.scrollTo({ left: to, behavior: scrollHow() }); }
     }
@@ -248,18 +265,23 @@
     const row = el.closest(".homeRow, .roomRecs, .recsRow, .tiles");
     const box = row && !el.closest(POPUPS) ? (el.closest(".homeRow, .roomRecs") || el) : el;
     const br = box.getBoundingClientRect();
-    const vTop = vs ? vs.getBoundingClientRect().top : 0;
+    const vr = vs ? vs.getBoundingClientRect() : null;
+    const k = vs ? unitOf(vs, vr) : 1;
+    const vTop = vs ? vr.top : 0;
     const vh = vs ? vs.clientHeight : innerHeight;
     const now = vs ? vs.scrollTop : scrollY;
     const cur = planOf(vs || window, "y") ?? now;
-    const top = now + (br.top - vTop);
-    const h = br.height;
+    const top = now + (br.top - vTop) * k;
+    const h = br.height * k;
     let to = cur;
     if (row && h < vh * 0.85 && !vs) to = top - (vh - h) / 2;
     else {
       const m = Math.min(vh * 0.16, 90);
       if (top - m < cur) to = top - m;
       else if (top + h + m > cur + vh) to = Math.min(top - m, top + h + m - vh);
+      // Sayfanın başına yakınken en üste kadar kayılır: başlık / tanıtımın adı yarım kalmasın
+      // (ör. sıralardan "İzle"ye çıkınca filmin adı ekranın üstünde kesik kalıyordu).
+      if (!vs && to < cur && to < vh * 0.5 && top + h + m <= vh) to = 0;
     }
     const max = vs ? vs.scrollHeight - vs.clientHeight : document.documentElement.scrollHeight - innerHeight;
     to = Math.max(0, Math.min(max, Math.round(to)));
@@ -282,12 +304,21 @@
       let main, side, overlap;
       if (dir === "right") { main = b.left - a.right; if (bx <= ax + 1) continue; side = Math.abs(by - ay); overlap = b.top < a.bottom && b.bottom > a.top; }
       else if (dir === "left") { main = a.left - b.right; if (bx >= ax - 1) continue; side = Math.abs(by - ay); overlap = b.top < a.bottom && b.bottom > a.top; }
-      else if (dir === "down") { main = b.top - a.bottom; if (by <= ay + 1) continue; side = Math.abs(bx - ax); overlap = b.left < a.right && b.right > a.left; }
-      else { main = a.top - b.bottom; if (by >= ay - 1) continue; side = Math.abs(bx - ax); overlap = b.left < a.right && b.right > a.left; }
+      // Yukarı/aşağı: hedef gerçekten bir alt/üst satırda olmalı. Aynı satırda birkaç piksel
+      // kaymış komşu (ör. odakta büyüyen "İzle"nin yanındaki "Beğendim") sayılmaz; yoksa
+      // en üstte yukarıya basınca odak yandaki düğmeye kayıyordu.
+      else if (dir === "down") { main = b.top - a.bottom; if (by <= ay + 1 || b.bottom - a.bottom < Math.min(a.height, b.height) / 2) continue; side = Math.abs(bx - ax); overlap = b.left < a.right && b.right > a.left; }
+      else { main = a.top - b.bottom; if (by >= ay - 1 || a.top - b.top < Math.min(a.height, b.height) / 2) continue; side = Math.abs(bx - ax); overlap = b.left < a.right && b.right > a.left; }
       const score = Math.max(0, main) + side * (overlap ? 0.5 : 2.5) + (overlap ? 0 : 40);
       if (score < bestScore) { bestScore = score; best = el; }
     }
     return best;
+  }
+  // Aynı satırda mı: dikeyde en az kısa olanın yarısı kadar örtüşmeli. Odakta büyüyen
+  // düğme (ör. 1920'de "Sesi kapat") üstteki ilerleme çubuğuna birkaç piksel değince
+  // sağa basmak çubuğa gidiyordu.
+  function sameRow(a, b) {
+    return Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) >= Math.min(a.height, b.height) / 2;
   }
   // Odak yokken: ekranda görünen ilk öğe (soldan yukarıdan).
   function first(list) {
@@ -488,6 +519,13 @@
       else if (!rail) focusEl(first(list));
       return;
     }
+    // Odak, nudge ile ekranın dışına kaymış öğede: ona doğru basınca önce geri kaydırılır.
+    if ((dir === "up" || dir === "down") && !inNav(act)) {
+      const r = act.getBoundingClientRect();
+      const vs = scrollerOf(act, "y");
+      const v = vs ? vs.getBoundingClientRect() : { top: 0, bottom: innerHeight };
+      if ((dir === "up" && r.bottom <= v.top) || (dir === "down" && r.top >= v.bottom)) { nudge(act, dir); return; }
+    }
     if (rail) {
       if (inNav(act)) {
         // Şeritte: yukarı/aşağı şeritte kalır, sağa basınca sayfaya (kaldığın yere) döner.
@@ -501,7 +539,7 @@
       // Sağ/sol yalnızca aynı sıradaki öğelere gider; başka sıranın kaymış afişine atlamaz.
       if (dir === "left" || dir === "right") {
         const a = act.getBoundingClientRect();
-        content = content.filter((el) => { const b = el.getBoundingClientRect(); return b.top < a.bottom - 4 && b.bottom > a.top + 4; });
+        content = content.filter((el) => sameRow(a, el.getBoundingClientRect()));
       }
       let to = cameFrom(act, dir, content) || next(act, dir, content);
       // Başka bir afiş sırasına geçerken o sırada en son kalınan afişe dönülür (görünüyorsa).
@@ -513,6 +551,7 @@
       if (to) { moveTo(act, to, dir); return; }
       // Sayfanın sol kenarından sola: şerit açılır (o an açık olan sekmede).
       if (dir === "left") focusEl(navActive());
+      else nudge(act, dir);
       return;
     }
     // Sağ/sol önce aynı satırdakilere bakar (ör. oynatıcıda düğmeler arasında kalır,
@@ -521,12 +560,31 @@
     if (back) { moveTo(act, back, dir); return; }
     if (dir === "left" || dir === "right") {
       const a = act.getBoundingClientRect();
-      const same = list.filter((el) => { const b = el.getBoundingClientRect(); return b.top < a.bottom - 4 && b.bottom > a.top + 4; });
+      const same = list.filter((el) => sameRow(a, el.getBoundingClientRect()));
       const to = next(act, dir, same);
       if (to) { moveTo(act, to, dir); return; }
     }
-    moveTo(act, next(act, dir, list), dir);
+    const to = next(act, dir, list);
+    if (to) moveTo(act, to, dir);
+    else nudge(act, dir);
   }, true);
+
+  // O yönde gidilecek öğe kalmadı ama içerik devam ediyor (ör. film kartının altındaki
+  // oyuncular ve "Nereden izlenir", sayfa sonundaki atıf yazısı): yalnızca kaydırılır,
+  // kumandayla okunamayan yer kalmasın. Odak yerinde durur.
+  function nudge(act, dir) {
+    if (dir !== "up" && dir !== "down") return;
+    const vs = scrollerOf(act, "y");
+    if (!vs && fixedAncestor(act)) return;
+    const el = vs || document.scrollingElement || root;
+    const vh = vs ? vs.clientHeight : innerHeight;
+    const now = vs ? vs.scrollTop : scrollY;
+    const max = el.scrollHeight - vh;
+    const to = Math.max(0, Math.min(max, Math.round(now + (dir === "down" ? 1 : -1) * vh * 0.4)));
+    if (Math.abs(to - now) < 2) return;
+    setPlan(vs || window, "y", to);
+    (vs || window).scrollTo({ top: to, behavior: scrollHow() });
+  }
 
   // Basılı tutulan sarma tuşu bırakılınca hemen uygula.
   window.addEventListener("keyup", (e) => {
@@ -586,7 +644,16 @@
     // Oynatıcıda: önce kontroller gizlenir, sonra tam ekrandan odaya dönülür, sonra odadan çıkılır.
     if (pWrap && pWrap.classList.contains("dockOpen") && typeof setDock === "function") { setDock(false); refocus(); return true; }
     if (inCtrls(document.activeElement)) { document.activeElement.blur(); if (typeof hideCtrls === "function") hideCtrls(); return true; }
-    if (fsOn()) { tvFull(false); refocus(); return true; }
+    if (fsOn()) {
+      tvFull(false);
+      // Odak tam ekran düğmesine döner (Tamam yeniden tam ekran yapar); sayfanın sol
+      // üstündeki "Ses" düğmesine atlamasın.
+      setTimeout(() => {
+        if (fsBtn && shown(fsBtn) && !pWrap.classList.contains("empty")) { if (typeof showCtrls === "function") showCtrls(); focusEl(fsBtn); }
+        else refocus();
+      }, 60);
+      return true;
+    }
     if (appEl && !appEl.hidden) {
       // Önce odağı bırak (video modu: oklar sarar); ikinci Geri odadan çıkar.
       if (playing() && !idle(document.activeElement)) { document.activeElement.blur(); return true; }
@@ -594,6 +661,25 @@
     }
     if (joinEl && !joinEl.hidden && joinEl.dataset.tab) {
       const tab = joinEl.dataset.tab;
+      // Kategori sayfası (ana sayfada ya da Ara'da açılan tür): Geri önce onu kapatır ve
+      // odağı açan düğmeye (tür hapı) döndürür; yoksa şeride gidip bir sonraki Geri
+      // uygulamayı arka plana atıyordu.
+      const gBack = [...joinEl.querySelectorAll(".genreBack")].find(shown);
+      if (gBack) {
+        const from = genreFrom;
+        genreFrom = null;
+        delete memory[tab]; lastAddr = null;
+        gBack.click();
+        setTimeout(() => {
+          if (from && from.isConnected && shown(from)) { focusEl(from); return; }
+          const l = candidates(document.body, true);
+          // Hap yeniden çizildiyse (sıralar tazelendi) aynı yazılı düğme aranır.
+          const twin = from && l.find((el) => el.className === from.className && labelOf(el) === labelOf(from));
+          if (twin) { focusEl(twin); return; }
+          if (!enterContent(l)) focusEl(navActive());
+        }, 120);
+        return true;
+      }
       // Ayarlar, Profil'in alt sayfasıdır: Geri, Profil'e döner.
       if (tab === "settings" && typeof window.settingsBack === "function") {
         window.settingsBack();
@@ -615,13 +701,24 @@
     }
     return false;
   };
-  let returnTo = null;
+  let returnTo = null, returnAddr = null;
+  // Kategori sayfasını açan düğme (tür hapı, "Tümü" bağlantısı): Geri'de odak oraya döner.
+  let genreFrom = null;
+  document.addEventListener("click", (e) => {
+    const t = e.target.closest && e.target.closest("button");
+    if (t && joinEl && joinEl.contains(t) && !inNav(t) && !t.matches(".genreBack") &&
+      ![...joinEl.querySelectorAll(".genreBack")].some(shown)) genreFrom = t;
+  }, true);
   // Pencere açılınca: varsa ana düğmeye, yoksa kapat düğmesi dışındaki ilk öğeye.
   function dialogStart(sc, list) {
     const auto = sc.querySelector("[autofocus]");
     if (auto && list.includes(auto)) return auto;
     const mark = list.find((el) => el.hasAttribute("data-tv-start"));
     if (mark) return mark;
+    // Geri alınamaz bir soru (ör. "Yeni kod al" eski kurtarma kodunu bozar): odak
+    // güvenli düğmede ("Vazgeç") başlar, yanlışlıkla Tamam'a basılınca bir şey olmasın.
+    const keep = list.find((el) => el.matches(".endAskKeep"));
+    if (keep && list.some((el) => el.matches(".endAskDel"))) return keep;
     const prim = list.find((el) => el.matches(".primary") && !el.matches(CLOSERS));
     if (prim) return prim;
     const rest = list.filter((el) => !el.matches(CLOSERS) && !el.matches("input, textarea"));
@@ -632,9 +729,16 @@
       const a = document.activeElement;
       if (a && a !== document.body && shown(a) && scope().contains(a)) return;
       const sc = scope();
-      if (sc === document.body && returnTo && returnTo.isConnected && shown(returnTo)) { focusEl(returnTo); returnTo = null; return; }
+      if (sc === document.body && returnTo && returnTo.isConnected && shown(returnTo)) { focusEl(returnTo); returnTo = null; returnAddr = null; return; }
       const list = candidates(sc, true);
       if (!list.length) return;
+      // Pencereyi açan öğe kapanınca yeniden çizildiyse (ör. "Neler yeni" Ayarlar'ı yeniden
+      // çizer) aynı satıra dönülür; yoksa odak listenin başına atlıyordu.
+      if (sc === document.body && returnAddr) {
+        const twin = recover(list, returnAddr);
+        returnTo = null; returnAddr = null;
+        if (twin) { focusEl(twin); return; }
+      }
       if (sc !== document.body) focusEl(dialogStart(sc, list));
       else if (railOn()) { if (!enterContent(list)) focusEl(navActive()); }
       else focusEl(first(list));
@@ -674,8 +778,11 @@
       // Video başlarken (Hazırım) ya da yazı kutusundan açılan pencereden sonra odak geri gelmez:
       // video modunda oklar sarar, yazı kutusu da klavyeyi yeniden açmaz.
       if (prev === document.body || !prev) {
-        const a = document.activeElement;
-        returnTo = sc.id === "readyOverlay" || !a || a.matches("input, textarea") ? null : a;
+        // Pencere kendi düğmesine hemen odaklandıysa (ör. "Kapat"), açan öğe ondan önceki odaktır.
+        let a = document.activeElement;
+        if (a && sc.contains(a)) a = lastOutside && lastOutside.isConnected ? lastOutside : null;
+        returnTo = sc.id === "readyOverlay" || !a || a === document.body || a.matches("input, textarea") ? null : a;
+        returnAddr = returnTo && addrOf(returnTo);
       }
       if (!sc.contains(document.activeElement)) refocus();
     } else if (returnTo) {
