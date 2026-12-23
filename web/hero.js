@@ -54,8 +54,11 @@ function heroIcon(path) {
 const HEART = '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"/>';
 
 // Arka plan iki katmanla yumuşakça değişir.
+// Hızlı geçişte görseller sırasız inebilir: yalnızca en son istenen gösterilir.
+let heroWant = "";
 function heroSetArt(item) {
   const url = heroImg(item);
+  heroWant = url;
   const cur = heroArt.querySelector(".heroImg.on");
   if (cur && cur.dataset.src === url) return;
   const img = new Image();
@@ -65,6 +68,7 @@ function heroSetArt(item) {
   img.dataset.src = url;
   img.src = url;
   const show = () => {
+    if (heroWant !== url) return; // bu arada başka bir yapıma geçildi
     heroArt.appendChild(img);
     requestAnimationFrame(() => requestAnimationFrame(() => {
       img.classList.add("on");
