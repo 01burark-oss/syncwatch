@@ -39,6 +39,7 @@ const stUI = (function () {
     rotate: '<rect x="3" y="8" width="13" height="9" rx="2"/><path d="M14 3.5h1.5A4.5 4.5 0 0 1 20 8v1.5M18 7.5l2 2 2-2"/>',
     calm: '<path d="M3.5 12c2-3 4-3 6 0s4 3 6 0 4-3 5 0"/>',
     plus: '<path d="M6 12h12M12 6v12"/>',
+    signal: '<path d="M5 19.5v-3M9.7 19.5v-6.5M14.3 19.5V9.5M19 19.5v-14"/>',
   };
   const svg = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[k]}</svg>`;
   const mk = (tag, cls, text) => {
@@ -239,6 +240,85 @@ const stUI = (function () {
     if (hint) notifWatch.observe(hint, { attributes: true, childList: true, characterData: true, subtree: true });
   }
 
+
+  // ---------- Bağlantı sayıları (olcum.js kayıtları, /api/olcum) ----------
+  // Kendinin ve her arkadaşının son kayıtları; hız işleri gerçek sayılara göre seçilsin diye.
+  const OLC_CIHAZ = { tv: ["tv", "TV"], telefon: ["phone", "Telefon"], pc: ["pc", "Bilgisayar"] };
+  const OLC_AN = { giris: "Girişte", son: "Film bitince", cikis: "Yarıda çıkınca" };
+  const OLC_ILK = 3; // kişi başı önce bu kadar kayıt, gerisi "Hepsini göster"le
+  const sn = (ms) => (ms / 1000).toLocaleString("tr-TR", { maximumFractionDigits: ms < 1000 ? 2 : 1 }) + " sn";
+  function olcTarih(t) {
+    const d = new Date(t), bugun = new Date();
+    const dun = new Date(bugun.getFullYear(), bugun.getMonth(), bugun.getDate() - 1);
+    const saat = d.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+    if (d.toDateString() === bugun.toDateString()) return "Bugün " + saat;
+    if (d.toDateString() === dun.toDateString()) return "Dün " + saat;
+    return d.toLocaleDateString("tr-TR", { day: "numeric", month: "short" }) + " " + saat;
+  }
+  function olcSatir(o) {
+    const [ic, cihaz] = OLC_CIHAZ[o.cihaz] || OLC_CIHAZ.pc;
+    const bas = [olcTarih(o.t), cihaz + (o.uyg ? " uygulaması" : " tarayıcısı")];
+    if (o.net) bas.push(o.net.toUpperCase());
+    const alt = [OLC_AN[o.an] || ""];
+    if (o.acilisMs != null) alt.push("Açılış " + sn(o.acilisMs));
+    if (o.odaMs != null) alt.push("Odaya giriş " + sn(o.odaMs));
+    if (o.an !== "giris") {
+      alt.push(o.takilma ? `${o.takilma} takılma, ${sn(o.beklemeMs || 0)} bekleme` : "Takılma yok");
+      if (o.izlenenSn != null) alt.push(Math.round(o.izlenenSn / 60) + " dk izlendi");
+    }
+    return { icon: ic, title: bas.join(" · "), desc: alt.filter(Boolean).join(" · ") };
+  }
+  function olcKart(sec, kim, list) {
+    sec.appendChild(mk("p", "stOlcKim", kim));
+    const card = mk("div", "stCard");
+    sec.appendChild(card);
+    if (!list.length) {
+      info(card, { icon: "signal", title: "Henüz kayıt yok", desc: "Odaya girince ve film bitince burada görünür" });
+      return;
+    }
+    const rows = list.map((o) => info(card, olcSatir(o)).el);
+    if (rows.length > OLC_ILK) {
+      rows.slice(OLC_ILK).forEach((r) => (r.hidden = true));
+      const more = action(card, {
+        icon: "next", title: `Hepsini göster (${rows.length})`, desc: "",
+        onClick: () => { rows.forEach((r) => (r.hidden = false)); more.el.remove(); },
+      });
+    }
+  }
+  function olcSection() {
+    const sec = mk("section", "stSec stOlc");
+    sec.appendChild(mk("h3", "stSecTitle", "Bağlantı sayıları"));
+    const wait = mk("div", "stCard");
+    info(wait, { icon: "signal", title: "Yükleniyor…", desc: "" });
+    sec.appendChild(wait);
+    sec.appendChild(mk("p", "stNote", "Odaya girişte ve film bitince açılış, bağlantı ve takılma süreleri kaydedilir. Film adı ya da konum kaydedilmez."));
+    const note = sec.lastChild;
+    const get = (u) => fetch("/api/olcum" + (u ? "?u=" + encodeURIComponent(u) : ""), { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    (async () => {
+      const [me, fr] = await Promise.all([
+        get(""),
+        fetch("/api/friends", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      ]);
+      const names = fr && Array.isArray(fr.friends) ? fr.friends.map((f) => f.name) : [];
+      const theirs = await Promise.all(names.map((n) => get(n)));
+      if (!sec.isConnected) return;
+      wait.remove();
+      if (!me) {
+        const c = mk("div", "stCard");
+        info(c, { icon: "signal", title: "Sayılar alınamadı", desc: "İnternetini kontrol edip Ayarlar'ı yeniden aç" });
+        sec.insertBefore(c, note);
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      // Önce arkadaşlar (asıl merak edilen onların cihazı), sonra sen.
+      theirs.forEach((r, i) => { if (r) olcKart(frag, r.name || names[i], r.list || []); });
+      olcKart(frag, "Sen", me.list || []);
+      sec.insertBefore(frag, note);
+    })();
+    return sec;
+  }
+
   function draw() {
     syncs.length = 0;
     body.textContent = "";
@@ -378,6 +458,9 @@ const stUI = (function () {
         if (!open && r.n) row.desc.textContent += " · film bitince silmeyi sorarız";
       });
     }
+
+    // ---- Bağlantı sayıları ----
+    body.appendChild(olcSection());
 
     // ---- Uygulama ----
     const a = section("Uygulama");

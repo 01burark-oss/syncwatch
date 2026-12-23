@@ -11,6 +11,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { Social } from "./friends";
 import { Profiles } from "./tmdb";
+import { Olcumler, type Olcum } from "./olcum";
 
 export const COOKIE = "sw_s";
 const SESSION_DAYS = 365;
@@ -123,6 +124,10 @@ export class Accounts extends DurableObject {
       url: `/?dizi=${show.id}`, tag: "bolum-" + show.id, kind: "episode",
     }, origin);
   }
+  // Bağlantı ölçümleri (bkz. olcum.ts): hesaba bağlı, kişi başı son 20 kayıt.
+  private olc = new Olcumler(this.ctx.storage);
+  olcumAdd(id: string, o: Olcum) { return this.olc.add(id, o); }
+  olcumRead(id: string, other: string) { return this.olc.read(id, other); }
   // Arkadaşsa görünen adını döndürür.
   async profileFriend(id: string, other: string) { return (await this.prof.isFriend(id, other)) ? this.prof.nameOf(other) : null; }
 

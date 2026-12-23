@@ -9,6 +9,7 @@
 //  /api/friends*, /api/push/* -> arkadaşlar, oda davetleri, bildirim abonelikleri
 //  /api/ai/recs              -> yazıyla tarif edilen isteğe göre film önerisi (bkz. ai.ts)
 //  /api/tmdb/*, /api/profile  -> film kataloğu, öneriler, beğenilenler (bkz. tmdb.ts)
+//  /api/olcum[?u=ad]         -> bağlantı ölçümü: kaydet / kendinin ya da arkadaşının son kayıtları (bkz. olcum.ts)
 //  /api/subsync?room=..       -> altyazı eşitleme: kısa ses parçasını Workers AI
 //                                (Whisper) ile çözümler, konuşma zamanlarını döndürür
 //  diğer her şey              -> web/ klasöründeki arayüz dosyaları
@@ -17,6 +18,7 @@ import { aiRecs } from "./ai";
 import { introApi } from "./intro";
 import { aniskipApi } from "./aniskip";
 import { catalogApi, cleanTm, type ProfileStore, type TmRef } from "./tmdb";
+import { olcumApi, type OlcumStore } from "./olcum";
 import { episodeCron, tvApi, type AiredStore, type FollowStore } from "./tvmaze";
 import { DurableObject } from "cloudflare:workers";
 import { Accounts, AuthUser, cleanPairCode, cleanRecoveryCode, cleanUsername, readToken, sessionCookie, sha256 } from "./auth";
@@ -147,6 +149,15 @@ export default {
         return await socialApi(req, url, env, who!);
       } catch (err) {
         console.error("friends", err);
+        return json({ error: "Sunucu hatası" }, 500);
+      }
+    }
+
+    if (url.pathname === "/api/olcum") {
+      try {
+        return await olcumApi(req, url, accounts(env) as unknown as OlcumStore, who!);
+      } catch (err) {
+        console.error("olcum", err);
         return json({ error: "Sunucu hatası" }, 500);
       }
     }

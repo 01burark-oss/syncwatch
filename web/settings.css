@@ -144,3 +144,9 @@ html.tv .stRow:focus-visible { border-radius: 16px; background: var(--surface-2)
 html.tv .stStepBtn:focus-visible, html.tv .stSeg button:focus-visible { outline-offset: 1px; }
 html.tv #pgSettings { max-width: 760px; }
 html.tv .stPreview { display: none; }
+
+/* Bağlantı sayıları: kişi başı bir kart, üstünde kişinin adı */
+.stOlc { gap: 8px; }
+.stOlcKim { margin: 6px 0 0; padding: 0 8px; font-size: 13px; font-weight: 500; color: var(--text); }
+.stOlc .stSecTitle + .stOlcKim { margin-top: 0; }
+.stOlc .stInfo .stText strong { font-size: 14px; }

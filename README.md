@@ -76,7 +76,7 @@ Sesi AC3, E-AC3 (Dolby Digital / DDP), DTS ya da TrueHD olan MKV ve MP4'lerde se
 
 Bağlantı: `/ws?room=<oda>&cid=<sekme kimliği>`
 
-ICE/TURN: `GET /api/ice`. Dosya uçları: `POST /api/upload/start`, `PUT /api/upload/part`, `POST /api/upload/complete`, `POST /api/upload/abort`, `GET /api/files/<key>` (Range destekli).
+ICE/TURN: `GET /api/ice`. Dosya uçları: `POST /api/upload/start`, `PUT /api/upload/part`, `POST /api/upload/complete`, `POST /api/upload/abort`, `GET /api/files/<key>` (Range destekli). Bağlantı ölçümü: `POST /api/olcum`, `GET /api/olcum?u=<ad>` (yalnızca kendin ve arkadaşların).
 
 | İstemci → sunucu | Açıklama |
 |---|---|
