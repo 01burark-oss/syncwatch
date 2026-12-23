@@ -431,6 +431,12 @@
     });
   }
 
+  // Tuvalden alınan akış bırakılınca durdurulur (yoksa tuval her karede boşuna kopyalanır).
+  function pipStream(ms) {
+    const old = pipVid && pipVid.srcObject;
+    if (old && old !== ms) for (const t of old.getTracks()) t.stop();
+    if (pipVid) pipVid.srcObject = ms;
+  }
   // Küçük pencere: görüntü tuvalinden bir akış, ses zaten sayfadan çalıyor.
   async function pip() {
     const c = box && box.querySelector("canvas");
@@ -444,10 +450,10 @@
       pipVid.addEventListener("enterpictureinpicture", () => video.dispatchEvent(new Event("enterpictureinpicture")));
       pipVid.addEventListener("leavepictureinpicture", () => {
         video.dispatchEvent(new Event("leavepictureinpicture"));
-        if (pipVid) { pipVid.srcObject = null; }
+        if (pipVid) pipStream(null);
       });
     }
-    pipVid.srcObject = c.captureStream(30);
+    pipStream(c.captureStream(30));
     await pipVid.play();
     return pipVid.requestPictureInPicture();
   }
