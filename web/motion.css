@@ -202,8 +202,8 @@ html.calm .join.slide #pgHome, html.calm .join.slide .page, html.calm .join.slid
 /* Oturum anlaşılınca form ya da sekmeler süzülerek gelir (önce boş kart, sonra ani değişim vardı). */
 .authForm:not([hidden]) { animation: mxRise var(--dur-3) var(--ease-out) backwards; }
 .joinCard:has(#authForm:not([hidden])) .hint { animation: mxFade var(--dur-3) ease .08s backwards; }
-/* Girişten sonra ilk açılan sayfa (sonraki geçişlerde .slide kayması var) */
-.join.tabs:not(.slide) > .page { animation: mxFade var(--dur-2) ease backwards; }
+/* Sekme sayfalarına ayrıca belirme animasyonu konmaz: .slide bitince bu kural yeniden oynuyor,
+   sayfa kayma bittikten sonra bir kez daha siyahtan geliyordu (çift kararma). */
 /* Giriş ↔ Kayıt ↔ Şifre yenile: yeni çıkan alanlar yumuşakça belirir */
 #authForgotHead:not([hidden]), #authRecField:not([hidden]), #authCodeField:not([hidden]), #authForgotHelp:not([hidden]) {
   animation: mxRise var(--dur-2) var(--ease-out) backwards;
@@ -235,7 +235,7 @@ html.calm .join.slide #pgHome, html.calm .join.slide .page, html.calm .join.slid
 @keyframes mxUpd { from { opacity: 0; transform: translate(-50%, 16px) scale(.98); } }
 
 /* Televizyon, az hareket ve sistem "hareketi azalt": yukarıdakiler kapalı */
-html.tv .join.tabs:not(.slide) > .page, html.tv .authForm:not([hidden]) { animation: none; }
+html.tv .authForm:not([hidden]) { animation: none; }
 html.calm .authForm, html.calm .joinCard .hint, html.calm .join.tabs > .page,
 html.calm #authForgotHead, html.calm #authRecField, html.calm #authCodeField, html.calm #authForgotHelp,
 html.calm .joinErr, html.calm .updCard { animation: none !important; }

@@ -117,24 +117,46 @@
   };
   const arm = () => { if (!isGuard(history.state)) history.pushState(GUARD, "", location.href); };
   arm(); // yenilenince zaten bekçideysek yenisi eklenmez
+  // Bekçiyi geri koyarken yeni kayıt eklenmez, ileri gidilir. Dokunuş olmadan eklenen kayıt
+  // tarayıcıda "atlanacak" sayılıyor, geride geri gidilecek kayıt kalmıyor ve ikinci Geri
+  // doğrudan uygulamadan çıkıyordu. İleri gitmek o işareti koymaz.
+  function rearm() {
+    if (isGuard(history.state)) return;
+    history.forward();
+    setTimeout(() => { if (!isGuard(history.state)) arm(); }, 250);
+  }
 
   let exitArmed = false, exitT = 0;
   window.addEventListener("popstate", () => {
     if (isGuard(history.state)) return; // ileri gidildi: yine bekçideyiz
-    if (isTv()) { arm(); return; }
+    if (isTv()) { rearm(); return; }
     if (exitArmed) return; // bekçisiz ikinci Geri uygulamayı kapatır; buraya gelinirse bir şey yapma
     let handled = false;
     try { handled = handle(); } catch { handled = true; }
-    if (handled) { arm(); return; }
+    if (handled) { rearm(); return; }
     // Ana sayfa: bekçiyi geri koymadan bekle; bu sürede gelen Geri uygulamadan çıkar.
     exitArmed = true;
     showHint("Çıkmak için tekrar geri");
     clearTimeout(exitT);
-    exitT = setTimeout(() => { exitArmed = false; arm(); }, WINDOW);
+    exitT = setTimeout(() => { exitArmed = false; rearm(); }, WINDOW);
   });
   // Dokunuşla başka bir şey yapılırsa çıkış beklemesi biter (bekçi yerine konur).
   document.addEventListener("pointerdown", () => {
     if (!exitArmed) return;
-    exitArmed = false; clearTimeout(exitT); hideHint(); arm();
+    exitArmed = false; clearTimeout(exitT); hideHint(); rearm();
   }, true);
+
+  // Yeni uygulama (MainActivity) Geri'yi geçmişe hiç bırakmadan doğrudan buraya sorar:
+  // 1 = sayfa karşıladı (ya da "Çıkmak için tekrar geri" yazdı), 0 = uygulama arka plana geçsin.
+  let nativeExitAt = 0;
+  window.swBack = function () {
+    let handled = false;
+    try { handled = handle(); } catch { handled = true; }
+    if (handled) { nativeExitAt = 0; return true; }
+    if (Date.now() - nativeExitAt < WINDOW) { nativeExitAt = 0; hideHint(); return false; }
+    nativeExitAt = Date.now();
+    showHint("Çıkmak için tekrar geri");
+    return true;
+  };
+  document.addEventListener("pointerdown", () => { if (nativeExitAt) { nativeExitAt = 0; hideHint(); } }, true);
 })();
