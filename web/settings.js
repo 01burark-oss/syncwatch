@@ -467,8 +467,7 @@ const stUI = (function () {
 
 function drawSettings() { stUI.draw(); }
 function openSettings() {
-  showTab("settings");
-  drawSettings();
+  showTab("settings"); // showTab çizer (home.js); ikinci kez çizmek indirilenleri iki kez sayıyordu
   if (document.documentElement.classList.contains("tv")) {
     const first = document.querySelector("#stBody button.stRow, #stBody .stStepBtn");
     if (first) setTimeout(() => first.focus(), 0);

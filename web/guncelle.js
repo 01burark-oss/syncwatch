@@ -321,7 +321,11 @@
   }
 
   // ---------- Başlat ----------
-  (async () => {
+  // Açılışta sorulur; uygulama günlerce açık kalabildiği için (TV, arka plandaki telefon)
+  // öne gelince de, son sorudan 6 saat geçtiyse yeniden sorulur.
+  let lastCheck = 0;
+  async function autoCheck() {
+    lastCheck = Date.now();
     const [cur, latest] = await Promise.all([currentBuild(), latestBuild()]);
     if (cur === null || !latest || cur >= latest) return;
     // Yerel (CI dışı) derlemede numara 0'dır ama köprü vardır: uyarma.
@@ -333,7 +337,12 @@
     }
     try { if (sessionStorage.getItem(KEY) === String(latest)) return; } catch {}
     if (!card || !card.isConnected) build(latest);
-  })();
+  }
+  autoCheck();
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible" || busy || (card && card.isConnected) || winState === "ready") return;
+    if (Date.now() - lastCheck > 6 * 3600e3) autoCheck().catch(() => {});
+  });
 
   // Ayarlar > "Güncellemeleri denetle": şimdi sorar; yeni sürüm varsa kartı ("Sonra" denmiş
   // olsa bile) yeniden gösterir. { state: "current" | "update" | "error", cur, latest }

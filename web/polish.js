@@ -59,6 +59,69 @@
   }
   scan(document);
 
+  // ---- Açılan pencerelerde klavye odağı (aria-modal) ----
+  // Kurtarma kodu, TV'ye giriş, indirilenler, sürüm notları gibi pencereler açılınca odak
+  // arkadaki sayfada kalıyordu: Tab arkadaki düğmelere gidiyor, ekran okuyucu pencereyi
+  // duymuyordu. Açılınca odak pencereye geçer, Tab içinde döner, kapanınca açan düğmeye
+  // döner. TV'de bunu tv.js yapar; pencerenin kendi odak kodu varsa (yazı kutusu) ona dokunulmaz.
+  const MODAL = "[role=dialog][aria-modal=true]";
+  const FOCUSABLE = "button:not([disabled]), a[href], input:not([type=hidden]):not([disabled]), select, textarea, [tabindex]:not([tabindex='-1'])";
+  const isTvNow = () => document.documentElement.classList.contains("tv");
+  const visible = (x) => !!x && x.isConnected && !x.hidden && !x.closest("[hidden]") && x.getClientRects().length > 0;
+  const openModals = () => [...document.querySelectorAll(MODAL)].filter(visible);
+  const focusables = (box) => [...box.querySelectorAll(FOCUSABLE)].filter(visible);
+  let modalTop = null, modalReturn = null, modalTimer = 0;
+  function modalCheck() {
+    clearTimeout(modalTimer);
+    // Pencerenin kendi kodu (ör. kod kutusuna odak) önce çalışsın.
+    modalTimer = setTimeout(() => {
+      if (isTvNow()) return;
+      const list = openModals();
+      const top = list[list.length - 1] || null;
+      if (top === modalTop) return;
+      const prev = modalTop;
+      modalTop = top;
+      const act = document.activeElement;
+      if (top) {
+        if (!prev) modalReturn = act && act !== document.body ? act : null;
+        if (top.contains(act)) return;
+        const items = focusables(top).filter((x) => !x.matches("input, textarea, select"));
+        const to = items.find((x) => x.matches(".primary")) || items[0];
+        if (to) to.focus({ preventScroll: true });
+        else { top.tabIndex = -1; top.focus({ preventScroll: true }); }
+        return;
+      }
+      // Kapandı: odak boşa düştüyse pencereyi açan öğeye dön.
+      const back = modalReturn;
+      modalReturn = null;
+      if ((!act || act === document.body || !act.isConnected) && back && visible(back)) back.focus({ preventScroll: true });
+    }, 90);
+  }
+  new MutationObserver(modalCheck).observe(document.body, { childList: true, subtree: false, attributes: true, attributeFilter: ["class", "hidden"] });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Tab" || isTvNow()) return;
+    const top = openModals().pop();
+    if (!top) return;
+    const items = focusables(top);
+    if (!items.length) { e.preventDefault(); return; }
+    const i = items.indexOf(document.activeElement);
+    if (e.shiftKey && (i <= 0)) { e.preventDefault(); items[items.length - 1].focus(); }
+    else if (!e.shiftKey && (i === -1 || i === items.length - 1)) { e.preventDefault(); items[0].focus(); }
+  });
+
+  // ---- Alt çubukta açık sekme ekran okuyucuya da söylensin ----
+  const navBar = document.getElementById("homeNav");
+  if (navBar) {
+    const markNav = () => {
+      for (const b of navBar.querySelectorAll(".navBtn")) {
+        if (b.classList.contains("on")) b.setAttribute("aria-current", "page");
+        else b.removeAttribute("aria-current");
+      }
+    };
+    new MutationObserver(markNav).observe(navBar, { subtree: true, attributes: true, attributeFilter: ["class"] });
+    markNav();
+  }
+
   // ---- Telefonda link kutusunun ipucu sığsın ----
   const link = document.getElementById("linkInput");
   if (link) {
