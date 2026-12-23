@@ -191,6 +191,7 @@ function sitChar(box, id, name, self) {
     tag.className = "sitTag";
     el.appendChild(tag);
   }
+  if (el._yeni && sitTalk.get(id) && sitTalk.get(id).shown) requestAnimationFrame(() => sitTalkShow(id, true));
   el.style.setProperty("--c", avatarColor(name || "?"));
   el.querySelector(".sitTag").textContent = self ? "Sen" : initials(name || "?");
   el.title = self ? "Sen" : name;
@@ -661,6 +662,43 @@ let sitPress = null, sitEatClick = 0;
   }, true);
   wrap.addEventListener("contextmenu", (e) => { if (sitHit(e)) e.preventDefault(); }, true);
 })();
+
+// ---------- Konuşan köşe ----------
+// Sesli sohbette konuşanın başının üstünde üç çubuklu yeşil dalga (yalnız CSS).
+// voice.js her 120 ms'de sitSpeak(id, konuşuyor mu) çağırır (karşı taraf için
+// uzak sesin düzeyi, kendin için mikrofon). 300 ms'den kısa ses dalga çıkarmaz,
+// susunca 400 ms'de söner. Ağ mesajı yok, karakter zıplamaz; az hareket kipinde de görünür.
+const SIT_KONUS_MS = 300, SIT_SUS_MS = 400;
+const sitTalk = new Map(); // id -> { start, shown, off, stale }
+function sitSpeak(id, on) {
+  if (!id) return;
+  let st = sitTalk.get(id);
+  if (!st) { st = { start: 0, shown: false, off: 0, stale: 0 }; sitTalk.set(id, st); }
+  const now = Date.now();
+  clearTimeout(st.stale);
+  if (on) {
+    if (!st.start) st.start = now;
+    clearTimeout(st.off); st.off = 0;
+    if (!st.shown && now - st.start >= SIT_KONUS_MS) { st.shown = true; sitTalkShow(id, true); }
+    // Çağrılar kesilirse (sesli sohbetten çıktı) kendiliğinden sussun.
+    st.stale = setTimeout(() => sitSpeak(id, false), 600);
+  } else {
+    st.start = 0;
+    if (st.shown && !st.off) st.off = setTimeout(() => { st.off = 0; st.shown = false; sitTalkShow(id, false); }, SIT_SUS_MS);
+  }
+}
+function sitTalkShow(id, on) {
+  const el = document.querySelector(`#sitBox .sitAv[data-id="${CSS.escape(id)}"]`);
+  if (!el) return;
+  let w = el.querySelector(".sitTalk");
+  if (on && !w) {
+    w = document.createElement("span");
+    w.className = "sitTalk";
+    w.innerHTML = "<i></i><i></i><i></i>";
+    el.appendChild(w);
+  }
+  el.classList.toggle("konus", on);
+}
 
 // Aç/kapat: oynatıcının Görüntü menüsünde ve Ayarlar > Görüntü'de. Yalnız bu
 // cihazda geçerli (karşı taraf kendi ekranında ayrı seçer), varsayılan açık.

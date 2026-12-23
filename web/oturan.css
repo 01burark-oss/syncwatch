@@ -230,6 +230,27 @@ body.immersive .videoWrap.cHidden .sitBox { bottom: max(10px, env(safe-area-inse
   100% { transform: translate(-50%, -24px) scale(.9); opacity: 0; }
 }
 
+/* Konuşan köşe: başın üstünde üç çubuklu yeşil dalga */
+.sitTalk {
+  position: absolute; left: 50%; bottom: 100%; margin-bottom: 4px;
+  display: flex; align-items: center; gap: 2px; height: 12px;
+  padding: 2px 4px; border-radius: 99px; background: rgba(0,0,0,.5);
+  transform: translateX(-50%) scale(.6); opacity: 0;
+  transition: opacity .15s ease, transform .15s ease;
+}
+.sitAv.konus .sitTalk { opacity: 1; transform: translateX(-50%); }
+.sitTalk i {
+  display: block; width: 3px; height: 10px; border-radius: 2px; background: var(--accent, #4fcf7f);
+  transform: scaleY(.35); transform-origin: 50% 50%;
+}
+.sitAv.konus .sitTalk i { animation: sitTalk .5s ease-in-out infinite alternate; }
+.sitAv.konus .sitTalk i:nth-child(2) { animation-delay: -.18s; animation-duration: .42s; }
+.sitAv.konus .sitTalk i:nth-child(3) { animation-delay: -.33s; animation-duration: .56s; }
+@keyframes sitTalk { 0% { transform: scaleY(.3); } 100% { transform: scaleY(1); } }
+/* Az hareket: dalga durur ama görünür (çubuklar farklı boyda). */
+html.calm .sitAv.konus .sitTalk i { animation: none; transform: scaleY(.6); }
+html.calm .sitAv.konus .sitTalk i:nth-child(2) { transform: scaleY(1); }
+
 /* Kamera da sol alttaysa avatarların üstünde dursun; sohbet balonları da. */
 .videoWrap:has(.sitBox.on) #camLayer.posL.posB { bottom: calc(var(--ctrlH, 76px) + 16px + clamp(40px, 4.6vw, 60px) * 2.4); }
 .videoWrap.cHidden:has(.sitBox.on) #camLayer.posL.posB { bottom: calc(20px + clamp(40px, 4.6vw, 60px) * 2.4); }
