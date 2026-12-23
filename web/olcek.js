@@ -73,6 +73,11 @@
   if (window.ResizeObserver) new ResizeObserver(apply).observe(video);
   window.addEventListener("resize", apply);
   // Yedek oynatıcının tuvali sonradan eklenir.
-  new MutationObserver(apply).observe(pWrap, { childList: true, subtree: true });
+  // Yalnızca tuval eklenince (altyazı, süre yazısı, tepkiler de bu ağaçta değişiyor;
+  // her birinde ölçüm yapmak boşuna sayfa düzeni hesaplatıyordu).
+  const hasCanvas = (n) => n.nodeType === 1 && (n.tagName === "CANVAS" || !!n.querySelector("canvas"));
+  new MutationObserver((recs) => {
+    for (const r of recs) for (const n of r.addedNodes) if (hasCanvas(n)) { apply(); return; }
+  }).observe(pWrap, { childList: true, subtree: true });
   render(); apply();
 })();

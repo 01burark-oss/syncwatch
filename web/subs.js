@@ -44,9 +44,7 @@ async function loadSubtitle(f) {
 
 // Altyazı içeriğini (dosyadan ya da internetten) çözüp odaya paylaşır.
 function shareSubtitle(name, buf, opts) {
-  let text;
-  try { text = new TextDecoder("utf-8", { fatal: true }).decode(buf); }
-  catch { text = new TextDecoder("windows-1254").decode(buf); }
+  const text = subDecode(buf);
   if (assIs(name, text)) return shareAss(name, text, opts);
   const cues = parseSubs(text);
   if (!cues.length) { toast("Bu dosyada altyazı satırı bulunamadı"); return false; }
@@ -63,6 +61,29 @@ function shareSubtitle(name, buf, opts) {
 }
 
 const round2 = (x) => Math.round(x * 100) / 100;
+
+// Altyazı dosyasının kodlaması: UTF-16 (BOM ile), UTF-8, değilse Windows-1254.
+// Neredeyse tamamı UTF-8 olup birkaç bozuk bayt taşıyan dosya da UTF-8 sayılır
+// (yoksa bütün Türkçe harfler "Ã¼" gibi bozuk çıkıyordu).
+function subDecode(buf) {
+  const b = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  if (b[0] === 0xFF && b[1] === 0xFE) return new TextDecoder("utf-16le").decode(b);
+  if (b[0] === 0xFE && b[1] === 0xFF) return new TextDecoder("utf-16be").decode(b);
+  // BOM'suz UTF-16: ilk baytlarda sıfırlar çoğunlukta tek ya da çift sırada durur.
+  if (b.length >= 8) {
+    let ev = 0, od = 0;
+    const n = Math.min(b.length, 400) & ~1;
+    for (let i = 0; i < n; i += 2) { if (!b[i]) ev++; if (!b[i + 1]) od++; }
+    if (od > n / 4 && ev < n / 40) return new TextDecoder("utf-16le").decode(b);
+    if (ev > n / 4 && od < n / 40) return new TextDecoder("utf-16be").decode(b);
+  }
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(b); } catch {}
+  const loose = new TextDecoder("utf-8").decode(b);
+  const bad = (loose.match(/\uFFFD/g) || []).length;
+  const good = (loose.match(/[^\x00-\x7F\uFFFD]/g) || []).length;
+  if (bad <= 8 && good >= bad * 20) return loose.replace(/\uFFFD/g, "");
+  return new TextDecoder("windows-1254").decode(b);
+}
 
 // .ass/.ssa: odaya sıkıştırılmış ham metin (assz) gider, herkes gerçek haliyle görür.
 // Eski sayfalar için sığarsa düz satırlar (data) da eklenir.
@@ -109,10 +130,12 @@ function parseSubs(text) {
   return out;
 }
 
+const SUB_ENT = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", "#39": "'", nbsp: "\u00a0", lrm: "", rlm: "" };
 function cleanCueText(t) {
   return String(t)
     .replace(/\{\\[^}]*\}/g, "")           // {\an8} gibi SSA etiketleri
     .replace(/<(?!\/?(i|b|u)>)[^>]*>/gi, "")  // i/b/u dışındaki etiketler
+    .replace(/&(amp|lt|gt|quot|apos|#39|nbsp|lrm|rlm);/g, (_, k) => SUB_ENT[k]) // .vtt'deki karakter adları
     .trim();
 }
 
@@ -436,10 +459,11 @@ for (const b of document.querySelectorAll(".sfLangs button")) {
 
 // Klavye: g / h ile 0,5 sn kaydır (yaygın oynatıcı kısayolu), c ile aç/kapa.
 document.addEventListener("keydown", (e) => {
-  if (e.target.closest("input, textarea") || e.ctrlKey || e.metaKey || e.altKey || !subCues.length) return;
-  if (e.key === "g") setOffset(subOffset - 0.5);
-  else if (e.key === "h") setOffset(subOffset + 0.5);
-  else if (e.key === "c") { subOn = !subOn; renderSubMenu(); renderSubNow(true); }
+  if (e.target.closest("input, textarea, [contenteditable]") || e.ctrlKey || e.metaKey || e.altKey || !subCues.length || $("app").hidden) return;
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (k === "g") setOffset(subOffset - 0.5);
+  else if (k === "h") setOffset(subOffset + 0.5);
+  else if (k === "c") { subOn = !subOn; renderSubMenu(); renderSubNow(true); }
 });
 
 // ---------- Otomatik eşitleme ----------
@@ -1178,7 +1202,7 @@ function looksForced(buf) {
   const dur = isFinite(video.duration) ? video.duration : 0;
   if (dur < 20 * 60) return false;
   let text = "";
-  try { text = new TextDecoder("utf-8").decode(buf.slice(0, 2_000_000)); } catch { return false; }
+  try { text = subDecode(buf.slice(0, 2_000_000)); } catch { return false; }
   const lines = (text.match(/-->|^Dialogue:/gm) || []).length;
   return lines > 0 && lines < (dur / 60) * 1.5;
 }

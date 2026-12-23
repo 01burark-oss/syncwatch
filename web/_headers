@@ -17,6 +17,6 @@
 /badge.png
   Cache-Control: public, max-age=86400
 
-# Yedek oynatıcı kitaplığı: klasör adında sürüm var, içerik değişmez.
-/vendor/libmedia/1.4.0/*
+# Yedek oynatıcı kitaplığı: klasör adında sürüm var, içerik değişmez (yama yapılınca klasör adı değişir: 1.4.0-2).
+/vendor/libmedia/1.4.0-2/*
   Cache-Control: public, max-age=31536000, immutable
