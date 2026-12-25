@@ -20,6 +20,7 @@ function othersWithFile() { return members.filter((m) => m.id !== myId && m.file
 const BREAK_MS = 60000; // bu kadar durduysa mola sayılır: önce "hazır mısın" sorulur
 function requestPlay() {
   if (!fileLoaded) return;
+  if (ilkPlay()) return; // film ilk kez başlıyor: herkes "Hazırım" deyince (birlikte.js)
   const others = othersWithFile().filter((m) => !m.away);
   // Uzun mola: karşı taraf ekran başında mı bilinmez; hazır deyince birlikte başla.
   if (others.length && connected && state && !state.playing && serverNow() - state.serverTime > BREAK_MS) {
@@ -450,7 +451,12 @@ function renderRoomBar() {
   roomBarFn = null;
   const others = members.filter((m) => m.id !== myId);
   const away = others.find((m) => m.away);
-  if (ask && fileLoaded) {
+  const ilk = typeof ilkBar === "function" ? ilkBar() : null; // birlikte.js: ilk başlangıç
+  if (ilk) {
+    text = ilk.text;
+    btn = ilk.btn || "";
+    roomBarFn = ilk.fn || null;
+  } else if (ask && fileLoaded) {
     if (ask.id === myId) {
       const wait = others.filter((m) => m.file && !ask.ok.includes(m.id)).map((m) => m.name);
       text = `${wait.join(", ") || "Karşı taraf"} bekleniyor…`;

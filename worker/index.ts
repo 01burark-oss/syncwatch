@@ -75,6 +75,7 @@ const LEAN_MS = 20_000; // omzuna yaslanma en çok bu kadar sürer
 const MAX_FILE = 5 * 1024 ** 3; // 5 GB
 const PART_SIZE = 5 * 1024 * 1024; // 5 MB (R2 alt sınırı); son parça hariç hepsi bu boyutta
 const GRACE_MS = 15_000;     // bağlantısı kopan bu kadar beklenir; dönerse film hiç durmaz
+const FIRST_MS = 180_000; // ilk başlangıçta "Hazırım" bu kadar sonra eskir (web/birlikte.js ILK_MS ile aynı)
 const RESUME_LEAD_MS = 1500; // takılma bitince herkes aynı anda başlasın diye kısa pay
 const MAX_HISTORY = 200;     // saklanan son sohbet mesajı sayısı
 const MAX_HISTORY_CHARS = 60_000;
@@ -715,7 +716,10 @@ export class Room extends DurableObject<Env> {
   private list: ListItem[] = [];
   // Geçici durumlar (kalıcı değil): biri takıldığı için bekleme, "hazır mısın" sorusu.
   private hold: { id: string; name: string; buf?: boolean; eta?: number } | null = null;
-  private ask: { id: string; name: string; ok: string[] } | null = null;
+  // first: film bu odada ilk kez başlayacak; at: kimin ne zaman hazır dediği (eskiyen düşer).
+  private ask: { id: string; name: string; ok: string[]; first?: boolean; at?: Record<string, number> } | null = null;
+  // Bu odada oynamış dosyalar ("boyut|ad"); açık olanların hiçbiri yoksa film ilk kez başlayacak demektir.
+  private played: string[] = [];
   private roomName = "";
   // Odaya en son ne zaman girdikleri: kimlik -> zaman. Odada olmayan arkadaşa
   // sohbet bildirimi göndermek için.
@@ -735,6 +739,7 @@ export class Room extends DurableObject<Env> {
       this.play = (await ctx.storage.get<PlayState>("play")) ?? this.play;
       this.hold = (await ctx.storage.get<Room["hold"]>("hold")) ?? null;
       this.ask = (await ctx.storage.get<Room["ask"]>("ask")) ?? null;
+      this.played = (await ctx.storage.get<string[]>("played")) ?? [];
       this.shared = (await ctx.storage.get<Shared>("shared")) ?? null;
       this.sub = (await ctx.storage.get<SubState>("sub")) ?? null;
       this.link = (await ctx.storage.get<LinkState>("link")) ?? null;
@@ -935,18 +940,23 @@ export class Room extends DurableObject<Env> {
       // Uzun moladan sonra: "hazır mısın?" Herkes hazır deyince 3-2-1 başlar.
       case "readyAsk": {
         if (this.play.playing) return;
+        if (m.first || this.ask?.first) { await this.firstReady(me, Number(m.age)); break; }
         this.ask = { id: me.id, name: me.name, ok: [] };
         if (!(await this.maybeStart())) { this.saveAsk(); this.broadcast({ type: "ready", ask: this.ask }); }
         break;
       }
       case "readyOk": {
+        if (this.ask?.first) { await this.firstReady(me, 0); break; }
         if (!this.ask || this.ask.id === me.id) return;
         if (!this.ask.ok.includes(me.id)) this.ask.ok.push(me.id);
         if (!(await this.maybeStart())) { this.saveAsk(); this.broadcast({ type: "ready", ask: this.ask }); }
         break;
       }
       case "readyCancel":
-        if (this.ask && this.ask.id === me.id) this.clearAsk();
+        if (this.ask?.first) {
+          if (this.ask.at) delete this.ask.at[me.id];
+          await this.firstStart();
+        } else if (this.ask && this.ask.id === me.id) this.clearAsk();
         break;
 
       case "countdown": {
@@ -1223,9 +1233,16 @@ export class Room extends DurableObject<Env> {
         // null = dosyayı kapattı (ör. açılamayan link); odadakiler eski dosyayı görmesin.
         const f = m.file;
         if (f !== null && (!f || typeof f !== "object")) return;
+        const was = me.file && fileId(me.file);
         me.file = f ? { name: cleanText(f.name, 200), size: Number(f.size) || 0, duration: Number(f.duration) || 0 } : null;
         ws.serializeAttachment(me);
+        if (this.play.playing) await this.markPlayed();
         this.broadcast(this.presence());
+        if (this.ask?.first) {
+          // Başka dosyaya geçen yeniden "Hazırım" demeli.
+          if (this.ask.at && (!me.file || fileId(me.file) !== was)) delete this.ask.at[me.id];
+          await this.firstStart();
+        }
         break;
       }
 
@@ -1290,6 +1307,7 @@ export class Room extends DurableObject<Env> {
       await this.saveGhosts();
       await this.armAlarm();
       this.broadcast(this.presence(rest), rest);
+      await this.firstStart(rest);
       return;
     }
     await this.finalLeave(me, rest, null);
@@ -1326,7 +1344,7 @@ export class Room extends DurableObject<Env> {
       await this.savePlay();
       this.broadcast({ ...this.stateMsg(me.name), byId: me.id, text: keep ? "unstall" : "left" }, rest);
     }
-    if (this.ask) {
+    if (this.ask && !this.ask.first) {
       const ask = this.ask;
       if (ask.id === me.id) this.clearAsk(rest);
       // Bağlantısı kopmuş ama dönmesi beklenen biri daha hazır demediyse onsuz başlama.
@@ -1354,6 +1372,7 @@ export class Room extends DurableObject<Env> {
       this.ctx.waitUntil(this.accounts().setWhere(me.uid, "", this.roomName).catch(() => {}));
     }
     this.broadcast(this.presence(rest), rest);
+    await this.firstStart(rest);
   }
 
   private currentPos(now: number): number {
@@ -1367,6 +1386,19 @@ export class Room extends DurableObject<Env> {
     await this.ctx.storage.put("play", this.play);
     if (this.hold) await this.ctx.storage.put("hold", this.hold);
     else await this.ctx.storage.delete("hold");
+    if (this.play.playing) await this.markPlayed();
+  }
+
+  // Film oynuyor: açık dosyalar artık "hiç oynamadı" sayılmaz.
+  private async markPlayed() {
+    const fresh = this.openFiles().filter((k) => !this.played.includes(k));
+    if (!fresh.length) return;
+    this.played = [...this.played, ...new Set(fresh)].slice(-30);
+    await this.ctx.storage.put("played", this.played);
+  }
+  private openFiles(sockets = this.openSockets()): string[] {
+    return [...sockets.map((w) => w.deserializeAttachment() as Attachment), ...Object.values(this.ghosts).map((g) => g.att)]
+      .flatMap((a) => (a.file ? [fileId(a.file)] : []));
   }
 
   // "Hazır mısın?" sorusu da uykuda kaybolmasın (yoksa "Hazırım" boşa gider).
@@ -1412,14 +1444,49 @@ export class Room extends DurableObject<Env> {
       .map((w) => w.deserializeAttachment() as Attachment)
       .filter((a) => a.id !== ask.id && a.file);
     if (need.some((a) => !ask.ok.includes(a.id))) return false;
+    await this.startAll(ask.name, sockets);
+    return true;
+  }
+
+  // Film ilk kez başlayacak ve bu kişi "Hazırım" dedi (age: kaç ms önce).
+  private async firstReady(me: Attachment, age: number) {
+    if (this.play.playing || !me.file) return;
+    if (!this.ask?.first) this.ask = { id: me.id, name: me.name, ok: [], first: true, at: {} };
+    (this.ask.at ??= {})[me.id] = Date.now() - (age > 0 ? Math.min(age, FIRST_MS) : 0);
+    await this.firstStart();
+  }
+
+  // Dosyası açık olan herkes son 3 dakikada hazır dediyse 3-2-1. Bağlantısı kopan ya da
+  // basışı eskiyen hazır sayılmaz; aynı hesabın öbür cihazı beklenmez. Karşıda dosyası
+  // açık kimse kalmadıysa başlatmaz, soru kalkar.
+  private async firstStart(sockets = this.openSockets()): Promise<void> {
+    const ask = this.ask;
+    if (!ask?.first) return;
+    const now = Date.now();
+    const at = ask.at ?? {};
+    const who = (a: Attachment) => a.uid || a.id;
+    const here = sockets.map((w) => w.deserializeAttachment() as Attachment);
+    const ready = here.filter((a) => a.file && now - (at[a.id] ?? 0) <= FIRST_MS).sort((a, b) => at[a.id] - at[b.id]);
+    const ok = new Set(ready.map(who));
+    const files = [...here, ...Object.values(this.ghosts).map((g) => g.att)].filter((a) => a.file);
+    if (!ready.length || new Set(files.map(who)).size < 2) { this.clearAsk(sockets); return; }
+    if (files.every((a) => ok.has(who(a)))) { await this.startAll(ready[ready.length - 1].name, sockets); return; }
+    this.ask = {
+      id: ready[0].id, name: ready[0].name, ok: ready.slice(1).map((a) => a.id),
+      first: true, at: Object.fromEntries(ready.map((a) => [a.id, at[a.id]])),
+    };
+    this.saveAsk();
+    this.broadcast({ type: "ready", ask: this.ask }, sockets);
+  }
+
+  private async startAll(by: string, sockets: WebSocket[]) {
     this.ask = null;
     this.saveAsk();
     this.hold = null;
     this.play = { playing: true, position: this.play.position, serverTime: Date.now() + 3000, touched: true };
     await this.savePlay();
     this.broadcast({ type: "ready", ask: null }, sockets);
-    this.broadcast({ ...this.stateMsg(ask.name), text: "countdown" }, sockets);
-    return true;
+    this.broadcast({ ...this.stateMsg(by), text: "countdown" }, sockets);
   }
 
   private stateMsg(by: string) {
@@ -1428,8 +1495,11 @@ export class Room extends DurableObject<Env> {
   }
 
   private presence(sockets = this.openSockets()) {
+    const files = this.openFiles(sockets);
     return {
       type: "presence",
+      // Açık dosyaların hiçbiri bu odada oynamadı: film ilk kez başlayacak.
+      first: files.length > 0 && !files.some((k) => this.played.includes(k)),
       members: [
         ...sockets.map((w) => {
           const a = w.deserializeAttachment() as Attachment;
@@ -1459,6 +1529,7 @@ export class Room extends DurableObject<Env> {
   }
 }
 
+const fileId = (f: FileInfo) => `${f.size}|${f.name}`;
 function sameFilm(a: TmRef | null | undefined, b: TmRef | null | undefined): boolean {
   return !!a && !!b && a.id === b.id && a.type === b.type;
 }

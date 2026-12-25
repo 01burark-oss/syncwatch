@@ -23,6 +23,7 @@ Her şey Cloudflare'de çalışır, ayrı bir sunucu yoktur.
 - Biri odadan çıkarsa video herkeste durur. Filmi açmamış ikinci bir cihazın çıkması ya da aynı hesabın filmi başka cihazda izlemeyi sürdürmesi durdurmaz.
 - **Kısa kopmalar:** Bağlantısı kendiliğinden kopan kişi 15 saniye beklenir. O sürede dönerse film hiç durmaz, sesli sohbet ve kamera da kopmaz. Dönmezse film onun kaldığı yere alınıp durur.
 - **Takılma:** Birinin videosu 2,5 saniyeden uzun ilerlemezse film herkeste onun olduğu yerde bekler, toparlanınca birlikte devam eder.
+- **İlk başlangıç:** Film henüz oynamadıysa ikiniz de "Hazırım" deyince 3-2-1 kendiliğinden başlar. Basış 3 dakikada eskir; biri "Hazırım" demeden film başlamaz (bekleyen isterse "Hemen başlat" der).
 - **Mola:** Film 1 dakikadan uzun durduysa oynat'a basan "hazır mısın" diye sorar; karşı taraf "Hazırım" deyince 3-2-1 ile başlar.
 - **Sohbet geçmişi:** Son 200 mesaj odada saklanır; sayfa yenilenince ya da bağlantı kopunca kaybolmaz.
 - **İzleme listesi:** Üstteki liste butonu. Sıradakiler elle eklenir, sonuna kadar izlenen film kendiliğinden "İzlediklerimiz"e geçer.
@@ -89,6 +90,7 @@ ICE/TURN: `GET /api/ice`. Dosya uçları: `POST /api/upload/start`, `PUT /api/up
 | `{type:"cam", on}` | Kamerayı aç / kapat (`c-` ile başlayan `signal`ler kamera) |
 | `{type:"stall", on, position, buf?, eta?}` | Videom takıldı / toparlandı. `buf`: film inerken izleniyor ve inen kısım sonuna kadar yetmiyor; `eta` tahmini bekleme (sn). Bekleme sürerken aynı mesaj `eta`'yı günceller, sunucu odaya `{type:"holdEta", id, eta}` yollar |
 | `{type:"readyAsk"\|"readyOk"}` | Mola sonrası hazır mısın sorusu / cevabı |
+| `{type:"readyAsk", first:true, age}` | Film bu odada ilk kez başlayacak ve ben "Hazırım" dedim (`age`: kaç ms önce). Dosyası açık herkes son 3 dakikada deyince sunucu 3-2-1 başlatır; `readyCancel` geri çeker |
 | `{type:"listAdd"\|"listDone"\|"listDel"\|"watched", ...}` | İzleme listesi |
 | `{type:"intro", name, size, op?, ed?}` | Bu dosyada bulunan intro / bitiş jeneriği (`{start,end}` sn). Sunucu odaya `fromId` ekleyip yayar; aynı ad + boyuttaki dosyayı izleyen herkes kullanır (TV sesi kendisi incelemez) |
 | `{type:"react", emoji, t?}` | Emoji tepkisi. `t`: tepkinin filmdeki anı (sn, kendi `video.currentTime`); eski istemciler göndermez. Sunucu odaya `{type:"react", emoji, from, fromId}` yayar ve kişi başı son tepkiyi bellekte tutar (çak için) |
@@ -100,9 +102,9 @@ ICE/TURN: `GET /api/ice`. Dosya uçları: `POST /api/upload/start`, `PUT /api/up
 | `{type:"chat", from, fromId, text, time, k?}` | Sohbet (`k` gönderenin kimliği, `history` içinde de gelir) |
 | `{type:"history", items}` | Bağlanınca: saklanan sohbet mesajları |
 | `{type:"list", items}` | İzleme listesi |
-| `{type:"ready", ask}` | Hazır mısın sorusunun durumu |
+| `{type:"ready", ask}` | Hazır mısın sorusunun durumu (`ask.first`: filmin ilk başlangıcı) |
 | `{type:"system", text}` | Katıldı / ayrıldı bildirimi |
-| `{type:"presence", members:[{name,file}]}` | Odadakiler ve dosyaları |
+| `{type:"presence", members:[{name,file}], first}` | Odadakiler ve dosyaları; `first`: açık dosyaların hiçbiri bu odada henüz oynamadı |
 | `{type:"pong", t, serverTime}` | Ping cevabı |
 | `{type:"welcome", id, storage, shared, resumed, alone}` | Bağlanınca: kimliğin, depolama açık mı, odadaki dosya; `resumed`: kısa kopmadan sonra aynı kimlikle dönüldü, `alone`: odada başka kimse yok |
 | `{type:"shared", shared:{key,name,size,by}}` | Odaya yeni dosya yüklendi |
