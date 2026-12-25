@@ -426,12 +426,6 @@ function cwCloseCard() {
   clearInterval(c.timer);
   c.el.remove();
 }
-// endask.js sorar: sıradaki bölüme geçiliyorsa "silinsin mi" sorusu araya girmesin.
-function cwAdvancing() {
-  if (cwCard) return cwCard.mode !== "manual";
-  const n = cwNext;
-  return !!n && !n.none && !n.air && n.key === cwFileKey() && !!nowTm && nowTm.type === "tv" && (!!cwLocalNext(n) || cwTorrentCan());
-}
 
 function cwCardDraw() {
   const c = cwCard;
@@ -511,7 +505,7 @@ async function cwOnEnd() {
   if (cwLocalNext(next) || cwTorrentCan()) cwShowCard(next, "count");
   else cwShowCard(next, "manual");
 }
-// Sıradaki bölüm elde varsa geri sayım hemen başlar (endask.js bu sırada sormaz);
+// Sıradaki bölüm elde varsa geri sayım hemen başlar (endask.js kartı bekler);
 // sıradaki bölüm bilgisi henüz gelmediyse gelince gösterilir.
 function cwEndSync() {
   const dur = video.duration;
