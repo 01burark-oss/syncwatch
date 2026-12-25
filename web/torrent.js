@@ -251,7 +251,10 @@ function openStream(job) {
     $("readyOverlay").hidden = false;
     checkFiles();
     // Takılmadan izleme eşiği: inen toplam bayt ve dosya boyutu.
-    s.buf = { size: info.size, sequential: false, have: () => (job.st && job.st.done_bytes) || 0, done: () => !!job.finished || job.phase === "done" };
+    s.buf = { size: info.size, sequential: false, have: () => (job.st && job.st.done_bytes) || 0, done: () => !!job.finished || job.phase === "done",
+      // done_bytes yalnızca biten parçaları sayar, sıçrar; hız ağdan gelenden ölçülür.
+      progress: () => job.flow || 0,
+      gate: (dur, pos, speed) => tGate(job, info.size, dur, pos, speed) };
     // Önbellekte ileriye en çok önbellek kadar birikir: eşik ona göre.
     if (tCached(job)) {
       s.buf.gate = (dur, pos, speed) => tCacheGate(job, info.size, dur, pos, speed);
@@ -352,6 +355,28 @@ function tCacheGate(job, size, dur, pos, speed) {
   const remain = remainSec * rate;
   let need = Math.max(Math.min(BUF_MIN_SEC, remainSec) * rate, remain - speed * BUF_SAFETY * remainSec);
   need = Math.min(need, remain, cap * 0.9);
+  if (have >= need) return { ok: true, eta: 0, need, have, speed };
+  return { ok: false, eta: speed > 0 ? Math.ceil((need - have) / speed) : null, need, have, speed };
+}
+
+// Dosyanın tamamı inerken izleme eşiği. İleri sarınca atlanan kısmın inmesi
+// beklenmez: yalnızca izlenen yerden sonrası filme yetişmeli.
+function tGate(job, size, dur, pos, speed) {
+  const st = job.st || {};
+  const done = st.done_bytes || 0;
+  if (speed < 0) return { ok: false, eta: null, need: size, have: done, speed: 0 };
+  const rate = size / dur;
+  const remainSec = Math.max(0, dur - pos);
+  const remain = remainSec * rate;
+  // Eski uygulama sürümü later_bytes bildirmez: inenlerin hepsi izlenen yerden
+  // önce olabilir, en azı hesaplanır.
+  const known = st.later_bytes != null;
+  const have = Math.min(remain, known ? st.later_bytes : Math.max(0, done - pos * rate));
+  // Hat filmin iki katından hızlıysa birkaç saniyelik pay yeter.
+  const pay = speed * BUF_SAFETY >= rate * 2 ? 2 : BUF_MIN_SEC;
+  let need = Math.max(0, remain - speed * BUF_SAFETY * remainSec);
+  if (known) need = Math.max(need, Math.min(pay, remainSec) * rate);
+  need = Math.min(need, remain);
   if (have >= need) return { ok: true, eta: 0, need, have, speed };
   return { ok: false, eta: speed > 0 ? Math.ceil((need - have) / speed) : null, need, have, speed };
 }
@@ -538,18 +563,27 @@ async function pollTorrent() {
 // Hız ve kalan süre: uygulamanın bildirdiği anlık hız saniyeden saniyeye çok
 // oynuyor; inen toplamdan birkaç saniyelik ortalama alınır (transfer.js hizOlcer).
 function tMeasure(job, st) {
-  if (st.phase !== "downloading") { job.meter = null; job.eta = null; return; }
+  if (st.phase !== "downloading") { job.meter = job.etaMeter = null; job.eta = null; return; }
   if (tCached(job) || !st.total_bytes) {
     // Önbellekle izlemede inen toplam anlamlı değil: bildirilen hız yumuşatılır.
     job.spd = job.spd > 0 ? job.spd * 0.75 + (st.speed || 0) * 0.25 : (st.speed || 0);
     job.eta = null;
     return;
   }
+  // Büyük parçalı torrentte done_bytes dakikada birkaç kez sıçrar (parça bitince);
+  // ölçüm ağdan gelen bayttan yapılır. Eski uygulama onu bildirmez, anlık hız toplanır.
+  const now = performance.now();
+  if (st.fetched_bytes > 0) job.flow = st.fetched_bytes;
+  else job.flow = (job.flow || 0) + (st.speed || 0) * Math.min(5, (now - (job.flowT || now)) / 1000);
+  job.flowT = now;
   const meter = job.meter || (job.meter = hizOlcer());
-  meter.add(st.done_bytes);
+  // Kalan süre uzun ortalamadan: sarınca hız birkaç saniye düşer, süre zıplamasın.
+  const uzun = job.etaMeter || (job.etaMeter = hizOlcer(45000));
+  meter.add(job.flow);
+  uzun.add(job.flow);
   job.spd = meter.speed() || st.speed || 0;
-  job.eta = meter.speed() > 0 ? meter.eta(st.total_bytes - st.done_bytes)
-    : st.speed > 0 ? (st.total_bytes - st.done_bytes) / st.speed : null;
+  const left = st.total_bytes - st.done_bytes;
+  job.eta = uzun.speed() > 0 ? uzun.eta(left) : st.speed > 0 ? left / st.speed : null;
 }
 
 // İstenen dosya torrentte yok: işi bırak, soranı haberdar et.

@@ -115,6 +115,12 @@ pub struct Status {
     pub total_bytes: u64,
     /// bayt/sn
     pub speed: u64,
+    /// Bu indirmede ağdan gelen toplam bayt, yarım parçalar dahil. `done_bytes`
+    /// yalnızca biten parçaları saydığı için büyük parçalı torrentte sıçrayarak
+    /// ilerler; hız ve kalan süre bundan ölçülür.
+    pub fetched_bytes: u64,
+    /// Oynatılan yerden dosyanın sonuna kadar inmiş bayt (önbelleksiz izlemede).
+    pub later_bytes: Option<u64>,
     pub peers: usize,
     /// Hata kodu: meta_timeout | no_video | bad_link | failed
     pub error: Option<String>,
@@ -257,7 +263,34 @@ pub struct Engine {
 /// Dosyanın baş ve son kısmı dizin okumalarıdır (MP4 moov, MKV Cues); oynatıcı
 /// açılırken oralardan aynı anda okuyabilir. Sarma yalnızca ortada sayılır.
 fn mid_file(offset: u64, size: u64) -> bool {
-    offset >= 4 << 20 && offset.saturating_add((16u64 << 20).max(size / 20)) < size
+    offset >= 4 << 20 && !near_end(offset, size)
+}
+
+/// Dosyanın son kısmı: oynatıcı dizini buradan okur, oynatılan yer sayılmaz.
+fn near_end(offset: u64, size: u64) -> bool {
+    offset.saturating_add((16u64 << 20).max(size / 20)) >= size
+}
+
+/// Dosyada `play`den sonrasında inmiş bayt.
+fn later_bytes(h: &ManagedTorrentHandle, index: usize, play: u64) -> Option<u64> {
+    let have = h.live()?.syncwatch_have()?;
+    h.with_metadata(|m| {
+        let f = m.file_infos.get(index)?;
+        let len = m.lengths().default_piece_length() as u64;
+        let (from, to) = (f.offset_in_torrent + play, f.offset_in_torrent + f.len);
+        let first = from / len;
+        Some(
+            have.iter()
+                .enumerate()
+                .skip(first as usize)
+                .take_while(|(i, _)| (*i as u64) * len < to)
+                .filter(|(_, v)| **v)
+                .map(|(i, _)| ((i as u64 + 1) * len).min(to) - ((i as u64) * len).max(from))
+                .sum(),
+        )
+    })
+    .ok()
+    .flatten()
 }
 
 /// İki okuma birbirinden bu kadar uzaksa yenisi sarmadır, eskisi bırakılır.
@@ -406,6 +439,8 @@ impl Engine {
             ahead_bytes: 0,
             ahead_cap: 0,
             cache_used: 0,
+            fetched_bytes: 0,
+            later_bytes: None,
         };
         if g.cache.is_some() {
             st.ahead_bytes = g.plan.ahead;
@@ -431,6 +466,10 @@ impl Engine {
                     if let Some(live) = s.live {
                         st.speed = (live.download_speed.mbps * 1024.0 * 1024.0) as u64;
                         st.peers = live.snapshot.peer_stats.live as usize;
+                        st.fetched_bytes = live.snapshot.fetched_bytes;
+                    }
+                    if g.cache.is_none() && !checking {
+                        st.later_bytes = g.file.as_ref().and_then(|f| later_bytes(h, f.index, g.play));
                     }
                     if let Some(e) = s.error {
                         st.detail = Some(e);
@@ -917,7 +956,8 @@ impl Engine {
         let store = {
             let mut g = self.inner.lock().unwrap();
             let tail = g.cache.as_ref().and_then(|c| c.tail_start()).unwrap_or(file.size);
-            if !aux && g.gen == gen && g.cache.is_some() && (offset < tail || offset == 0) {
+            let playing = if g.cache.is_some() { offset < tail || offset == 0 } else { !near_end(offset, file.size) };
+            if !aux && g.gen == gen && playing {
                 g.play = offset;
             }
             g.cache.clone()
