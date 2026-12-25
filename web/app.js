@@ -686,6 +686,9 @@ function onMessage(m) {
       }
       resendChats();
       break;
+    case "gelecek":
+      if (typeof onGelecek === "function") onGelecek(m);
+      break;
     case "film":
       if (typeof onFilmShown === "function") onFilmShown(m);
       break;
@@ -1419,7 +1422,7 @@ function renderPeople() {
   const others = members.filter((m) => m.id !== myId);
   const sub = $("roomSub");
   if (!connected) sub.textContent = "Bağlanıyor…";
-  else if (!others.length) sub.textContent = "Karşı taraf bekleniyor";
+  else if (!others.length) sub.textContent = (typeof gelecekYazi === "function" && gelecekYazi()) || "Karşı taraf bekleniyor";
   else if (others.length === 1) sub.textContent = others[0].away ? `${others[0].name}: bağlantı koptu…` : `${others[0].name} burada`;
   else sub.textContent = `${others.length + 1} kişi burada`;
 

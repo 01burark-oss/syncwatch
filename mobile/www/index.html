@@ -23,10 +23,20 @@
 <script>
   // Arayüz sitede duruyor. İnternet varsa siteye geç, yoksa "Tekrar dene" göster.
   const SITE = "https://syncwatch.01burark.workers.dev/";
+  // Site bu cihazda daha önce açıldıysa service worker'ı (web/sw.js) kuruludur ve ağ yoksa
+  // aynı "Bağlanılamadı" ekranını o gösterir; ayrıca sormadan geçilir (her açılışta bir
+  // gidiş geliş kazanç). İki başarılı açılış aranır: ilki yarıda kapandıysa kurulmamış olabilir.
+  // Eski Android WebView'da sw.js sayfaya karışmaz (aynı eşik orada), orada hep sorulur.
+  const KEY = "sw-acildi", GEREKEN = 2;
+  const opened = () => { try { return Number(localStorage.getItem(KEY)) || 0; } catch { return 0; } };
+  const m = /Android.*Chrome\/(\d+)/.exec(navigator.userAgent);
+  const direct = "serviceWorker" in navigator && !(m && Number(m[1]) < 110);
   async function go() {
     document.getElementById("off").hidden = true;
+    if (direct && navigator.onLine && opened() >= GEREKEN) { location.replace(SITE); return; }
     try {
       await fetch(SITE + "healthz", { mode: "no-cors", cache: "no-store" });
+      try { localStorage.setItem(KEY, String(Math.min(opened() + 1, GEREKEN))); } catch {}
       location.replace(SITE);
     } catch {
       document.getElementById("off").hidden = false;

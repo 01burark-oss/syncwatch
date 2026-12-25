@@ -13,6 +13,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- Güncelleme mobil veride kendiliğinden inmesin -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Uygulama içinden güncelleme: yeni APK'yı kurulum ekranına verebilmek için -->
@@ -58,6 +60,11 @@
             <action android:name="com.google.firebase.MESSAGING_EVENT" />
           </intent-filter>
         </service>
+
+        <!-- Davet bildirimindeki "10 dakikaya" düğmesi (InviteReply.kt) -->
+        <receiver
+          android:name=".InviteReplyReceiver"
+          android:exported="false" />
 
         <provider
           android:name="androidx.core.content.FileProvider"

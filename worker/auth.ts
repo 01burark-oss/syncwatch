@@ -100,6 +100,8 @@ export class Accounts extends DurableObject {
   friendRemove(id: string, name: string) { return this.soc.remove(id, name); }
   friendInvite(id: string, name: string, room: string, origin: string) { return this.soc.invite(id, name, room, origin); }
   inviteDismiss(id: string, room: string) { return this.soc.dismiss(id, room); }
+  inviteReply(k: string) { return this.soc.inviteReply(k); }
+  replyNotify(fromId: string, id: string, name: string, room: string, origin: string) { return this.soc.replyNotify(fromId, id, name, room, origin); }
   setWhere(id: string, room: string, onlyIf = "") { return this.soc.setWhere(id, room, onlyIf); }
   chatNotify(fromId: string, room: string, text: string, absent: string[], origin: string) { return this.soc.chatNotify(fromId, room, text, absent, origin); }
   pushKey() { return this.soc.pushKey(); }

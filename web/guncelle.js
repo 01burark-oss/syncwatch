@@ -64,6 +64,7 @@
 
   // ---------- Kart ----------
   let card, msg, btn, later, bar;
+  let cardBuild = 0;
   function build(latest) {
     card = document.createElement("div");
     card.id = "updCard";
@@ -86,6 +87,8 @@
     bar = card.querySelector(".updBar");
     msg.textContent = "Eskisini silmene gerek yok, üstüne kurulur. Hesabın ve indirdiklerin yerinde kalır.";
     if (desktopApp && winMode === "fetch" && canSelfUpdate) winReadyText();
+    if (apkHazir(latest)) apkReadyText();
+    cardBuild = latest;
     later.addEventListener("click", () => {
       try { sessionStorage.setItem(KEY, String(latest)); } catch {}
       card.remove();
@@ -173,14 +176,50 @@
   }
 
   // ---------- Android ----------
+  // Yeni APK'larda köprü inmiş dosyayı sürümüyle tanır (readyBuild): güncelleme ana
+  // sayfadayken arkada iner, kart "Kur" ile hazır çıkar. Eski APK'larda (readyBuild yok)
+  // indirme eskisi gibi düğmeye basınca başlar.
+  const apkBg = () => nativeApp && !!UP && typeof UP.readyBuild === "function";
+  function apkHazir(latest) {
+    try { return apkBg() && UP.readyBuild() >= latest; } catch { return false; }
+  }
+  // Arkada inebilir mi? Odada (film varken hattı paylaşmasın) ve ölçülü ağda hayır.
+  function apkUygun() {
+    if (roomId || new URLSearchParams(location.search).get("oda")) return false;
+    if (navigator.connection && navigator.connection.saveData) return false;
+    try { return !UP.metered(); } catch { return false; }
+  }
+  // "ready" | "sonra" (yarıda bırakıldı, ana sayfada yeniden denenir) | "error"
+  async function apkIndir(latest) {
+    if (apkHazir(latest)) return "ready";
+    await sleep(4000); // önce ana sayfa yüklensin
+    if (busy || !apkUygun()) return "sonra";
+    if (!UP.start(location.origin + FILE)) return "error";
+    for (;;) {
+      await sleep(700);
+      if (busy) return "sonra"; // kullanıcı düğmeye bastı, o akış sürdürüyor
+      if (!apkUygun()) { UP.stop(); return "sonra"; }
+      const p = JSON.parse(UP.progress());
+      if (p.state === "ready") return apkHazir(latest) ? "ready" : "error";
+      if (p.state !== "downloading") return "error";
+    }
+  }
+  function apkReadyText() {
+    msg.textContent = "İndi, kurulmaya hazır. Eskisini silmene gerek yok; hesabın ve indirdiklerin yerinde kalır.";
+    btn.textContent = "Kur";
+  }
+
   let waitPerm = false;
   async function androidUpdate() {
+    if (apkHazir(cardBuild)) { later.hidden = false; return androidInstall(); }
     if (!UP.start(location.origin + FILE)) return fail();
     for (;;) {
       let p;
       try { p = JSON.parse(UP.progress()); } catch { return fail(); }
       if (p.state === "error") return fail();
       if (p.state === "ready") break;
+      // Arkadaki indirme tam bırakılırken basıldıysa baştan başlat.
+      if (p.state === "idle" && !UP.start(location.origin + FILE)) return fail();
       setProgress(p.done, p.total);
       await sleep(400);
     }
@@ -334,6 +373,17 @@
       // Önce sessizce indir; kart hazır olunca çıksın. "Sonra" denmiş olsa da
       // indirilir: uygulama kapanırken kurulur.
       try { await winFetch(); } catch { winState = "error"; }
+    }
+    if (apkBg() && !apkHazir(latest)) {
+      // Önceki sayfadan süren indirme odaya girilince dursun.
+      if (roomId) { try { UP.stop(); } catch {} }
+      if (apkUygun()) {
+        let r = "error";
+        try { r = await apkIndir(latest); } catch {}
+        if (r === "sonra") { lastCheck = 0; return; } // kart çıkmaz; ana sayfaya dönünce yine denenir
+      }
+      // Ölçülü ağ, oda ya da hata: kart bugünkü gibi "Güncelle" ile çıkar, basınca iner.
+      if (card && card.isConnected && !busy && apkHazir(latest)) apkReadyText(); // Ayarlar'dan açılmıştı
     }
     try { if (sessionStorage.getItem(KEY) === String(latest)) return; } catch {}
     if (!card || !card.isConnected) build(latest);

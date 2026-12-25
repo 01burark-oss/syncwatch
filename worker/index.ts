@@ -21,6 +21,7 @@ import { catalogApi, cleanTm, type ProfileStore, type TmRef } from "./tmdb";
 import { olcumApi, type OlcumStore } from "./olcum";
 import { episodeCron, tvApi, type AiredStore, type FollowStore } from "./tvmaze";
 import { DurableObject } from "cloudflare:workers";
+import { SOON_MS } from "./friends";
 import { Accounts, AuthUser, COOKIE, cleanPairCode, cleanRecoveryCode, cleanUsername, readToken, sessionCookie, sha256 } from "./auth";
 export { Accounts };
 
@@ -96,7 +97,7 @@ export default {
     ctx.waitUntil(episodeCron(env, accounts(env) as unknown as AiredStore).catch((err) => console.error("bolum", err)));
   },
 
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
 
     if (url.pathname === "/healthz") return new Response("ok");
@@ -113,6 +114,17 @@ export default {
       res.headers.set("cache-control", "no-store");
       res.headers.set("x-content-type-options", "nosniff");
       return res;
+    }
+
+    // Davet bildirimindeki "10 dakikaya": uygulama kapalıyken gelir, oturum yerine davete
+    // özel tek kullanımlık anahtar taşır (friends.ts inviteReply).
+    if (url.pathname === "/api/davet/cevap" && req.method === "POST") {
+      try {
+        return await davetCevap(req, url, env, ctx);
+      } catch (err) {
+        console.error("davet", err);
+        return json({ error: "Sunucu hatası" }, 500);
+      }
     }
 
     // Bundan sonrası (oda bağlantısı, dosyalar, ses, altyazı) giriş ister.
@@ -416,6 +428,23 @@ async function torrentFile(url: URL): Promise<Response> {
 }
 
 // ---------- Arkadaşlar ve bildirimler ----------
+async function davetCevap(req: Request, url: URL, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const body = (await req.json().catch(() => null)) as { k?: unknown } | null;
+  const k = typeof body?.k === "string" ? body.k : "";
+  if (!/^[a-f0-9]{48}$/.test(k)) return json({ error: "Eksik bilgi" }, 400);
+  const acc = accounts(env);
+  const r = (await acc.inviteReply(k)) as { ok: boolean; error?: string; status?: number; again?: boolean; id: string; name: string; from: string; room: string };
+  if (!r.ok) return json({ error: r.error }, r.status || 400);
+  if (!r.again) {
+    // Bildirim düğmesinin yanıtı bekletilmesin: haber arkada gider.
+    ctx.waitUntil(Promise.allSettled([
+      env.ROOMS.get(env.ROOMS.idFromName(r.room)).comingSoon(r.id, r.name),
+      acc.replyNotify(r.from, r.id, r.name, r.room, url.origin),
+    ]));
+  }
+  return json({ ok: true });
+}
+
 async function socialApi(req: Request, url: URL, env: Env, who: AuthUser): Promise<Response> {
   const p = url.pathname;
   const acc = accounts(env);
@@ -730,6 +759,8 @@ export class Room extends DurableObject<Env> {
   private cakAt = new Map<string, number>(); // emoji -> son çak (aynı emoji için 30 sn bekleme)
   // Omzuna yaslan: 20 sn sonra kendiliğinden kapatma zamanlayıcıları (kişi başı).
   private leanT = new Map<string, ReturnType<typeof setTimeout>>();
+  // Davete "10 dakikaya" diyenler: kimlik -> ad ve beklenen varış (bkz. comingSoon).
+  private soon: Record<string, { name: string; at: number }> = {};
   private accounts() { return this.env.ACCOUNTS.get(this.env.ACCOUNTS.idFromName("all")); }
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -749,6 +780,7 @@ export class Room extends DurableObject<Env> {
       this.chat = (await ctx.storage.get<ChatMsg[]>("chat")) ?? [];
       this.list = (await ctx.storage.get<ListItem[]>("list")) ?? [];
       this.roomName = (await ctx.storage.get<string>("roomName")) ?? "";
+      this.soon = (await ctx.storage.get<Room["soon"]>("soon")) ?? {};
       this.seen = (await ctx.storage.get<Record<string, number>>("seen")) ?? {};
     });
   }
@@ -805,6 +837,11 @@ export class Room extends DurableObject<Env> {
       this.seen[uid] = Date.now();
       await this.ctx.storage.put("seen", this.seen);
       this.ctx.waitUntil(this.accounts().setWhere(uid, roomName).catch(() => {}));
+      if (this.soon[uid]) {
+        delete this.soon[uid];
+        await this.ctx.storage.put("soon", this.soon);
+        this.broadcast(this.soonMsg());
+      }
     }
 
     this.sendTo(server, { type: "welcome", id: me.id, storage: !!this.env.FILES, shared: this.shared, ai: !!this.env.AI, resumed: !!old,
@@ -818,6 +855,7 @@ export class Room extends DurableObject<Env> {
     this.sendTo(server, { type: "list", items: this.list });
     this.sendTo(server, this.stateMsg(""));
     if (this.ask) this.sendTo(server, { type: "ready", ask: this.ask });
+    this.sendTo(server, this.soonMsg()); // boş da gider: kopukken gelip çıkmış olabilir
     if (!old) this.broadcast({ type: "system", text: `${name} odaya katıldı`, time: Date.now() });
     this.broadcast(this.presence());
     return new Response(null, { status: 101, webSocket: client });
@@ -832,6 +870,19 @@ export class Room extends DurableObject<Env> {
     this.broadcast({ type: "shared", shared: s });
     this.broadcast({ type: "system", text: `${s.by} “${s.name}” dosyasını odaya yükledi`, time: Date.now() });
     return old;
+  }
+
+  // Davet bildiriminde "10 dakikaya" diyen kişi. Odadakiler görsün, sonra bağlanana da söylensin.
+  async comingSoon(uid: string, name: string): Promise<void> {
+    if (await this.hasUser(uid)) return;
+    this.soon[uid] = { name, at: Date.now() + SOON_MS };
+    await this.ctx.storage.put("soon", this.soon);
+    this.broadcast(this.soonMsg(name));
+  }
+  // yeni: az önce haber veren (yalnızca o an yollanır). Vakti 5 dakikadan çok geçen yazılmaz.
+  private soonMsg(yeni?: string) {
+    const items = Object.values(this.soon).filter((s) => s.at > Date.now() - 5 * 60_000);
+    return { type: "gelecek", items, ...(yeni ? { yeni } : {}) };
   }
 
   // Oda daha önce oluşturulmuş mu (ya da eski bir odada iz var mı)?
