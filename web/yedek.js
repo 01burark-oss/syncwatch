@@ -2,8 +2,9 @@
 // Tarayıcının kendi oynatıcısı bir videoyu açamazsa (HEVC/H.265 görüntüsü
 // çözülemiyor, AVI, MPEG-TS, MPEG-2, eski DivX/Xvid, WMV kodekli MKV ...) aynı
 // kaynak libmedia ile açılır: donanım çözücüsü varsa o (WebCodecs), yoksa
-// FFmpeg'in WASM çözücüleri. Görüntü <video>'nun üstündeki bir tuvale çizilir,
-// ses Web Audio'dan çalar.
+// FFmpeg'in WASM çözücüleri. libmedia'nın açamadığı türlerde (WMV/ASF, RealMedia,
+// VOB/MPG, DV, MXF, Theora ...) FFmpeg'in kendi okuyucusu devreye girer (ffoynat.js).
+// Görüntü <video>'nun üstündeki bir tuvale çizilir, ses Web Audio'dan çalar.
 //
 // Uygulamanın geri kalanı bunu fark etmez: <video> öğesinin currentTime, paused,
 // duration, play(), pause() ... alanları yedek oynatıcıya bağlanır, olaylar
@@ -12,7 +13,7 @@
 // yakalanır; yedek de açamazsa aynı olay bu kez uygulamaya iletilir ve eski
 // uyarı çıkar. Yeni bir kaynak verilince (video.src = ...) yedek kendiliğinden
 // kapanır.
-// Kütüphane: web/vendor/libmedia (LGPL-3.0), yalnızca gerektiğinde yüklenir.
+// Kütüphaneler: web/vendor/libmedia ve web/vendor/ffmpeg (LGPL), yalnızca gerektiğinde yüklenir.
 (() => {
   const LM_BASE = "/vendor/libmedia/1.4.0-2";
   const video = document.getElementById("video");
@@ -36,7 +37,7 @@
   const origRevoke = URL.revokeObjectURL.bind(URL);
   URL.createObjectURL = function (o) {
     const u = origCreate(o);
-    if (o instanceof Blob && o.size > 1048576) {
+    if (o instanceof File || (o instanceof Blob && o.size > 1048576)) {
       blobs.set(u, o);
       if (blobs.size > 30) blobs.delete(blobs.keys().next().value);
     }
@@ -47,7 +48,7 @@
   let mode = 0;      // 0: kapalı, 1: yedek deneniyor, 2: yedek oynatıyor
   let trySrc = "";   // denenen kaynağın adresi (deneme sürerken kaynak değişti mi?)
   let run = 0;       // her denemede artar (eski denemenin işleri bırakılır)
-  let P = null;      // libmedia AVPlayer
+  let P = null;      // açık oynatıcı (libmedia AVPlayer ya da FfOynat)
   let AV = null;     // AVPlayer sınıfı
   let modP = null;
   let box = null;    // görüntünün çizildiği katman
@@ -68,7 +69,14 @@
       return b ? { src: b, url: s, name: b.name || "" } : null; // MediaSource (hls.js) değil
     }
     if (!/^https?:/.test(s)) return null;
-    return { src: s, url: s, name: decodeURIComponent((s.split("?")[0].split("/").pop()) || "") };
+    let name = "";
+    try { name = decodeURIComponent((s.split("?")[0].split("/").pop()) || ""); } catch {}
+    // İnerken izlemede (torrent, odadan indirme) adres dosya adını taşımaz; uygulamanın
+    // akış sunucusu da toplam boyutu sayfaya okutmaz (eski sürümler). İkisini de
+    // uygulamanın bildiği akıştan al.
+    const a = (typeof linkMode !== "undefined" && linkMode === "stream"
+      && ((typeof tStream !== "undefined" && tStream) || (typeof dls !== "undefined" && dls))) || null;
+    return { src: s, url: s, name: (a && a.name) || name, size: (a && a.size) || 0 };
   }
   const extOf = (name) => ((String(name).match(/\.([a-z0-9]{2,5})$/i) || [, ""])[1]).toLowerCase();
 
@@ -102,41 +110,85 @@
 
   const msOf = (sec, bas) => BigInt(Math.round(sec * 1000 + bas));
 
-  async function takeOver(s, why) {
-    const my = ++run;
-    mode = 1;
-    trySrc = srcDesc.get.call(video);
-    try { P_MEDIA.pause.call(video); } catch {}
-    const t0 = performance.now();
-    let p = null;
-    let layer = null;
+  // Hangi oynatıcı önce denensin? libmedia yaygın dosyalarda donanım çözücüsünü
+  // kullanır; aşağıdaki türleri ise açamaz ya da açıp yanlış oynatır (MPG/VOB'da sarma
+  // çalışmaz), onlar doğrudan FFmpeg'in kendi okuyucusuna (ffoynat.js) gider.
+  const FF_FIRST = /^(wmv|asf|wm|rm|rmvb|ram|mpg|mpeg|mpe|m1v|m2v|vob|vro|dat|dv|dif|mxf|gxf|nut|wtv|dvr|ogv|ogm|ogg|nsv|nuv|amv|roq|bik|smk|y4m|ivf|viv|swf|avi-ff|264|265|h264|h265|hevc|mjpg|mjpeg|mpv)$/;
+  // libmedia'nın denenip doğru oynattığı görülen kodekleri (FFmpeg numaraları).
+  const LM_VIDEO = new Set([2, 12, 16, 27, 139, 167, 173, 196, 225]);   // MPEG-2, MPEG-4, DivX3, H.264, VP8, VP9, HEVC, VVC, AV1
+  const LM_AUDIO = new Set([86016, 86017, 86018, 86019, 86020, 86021, 86028, 86056, 86060, 86076]); // MP2, MP3, AAC, AC3, DTS, Vorbis, FLAC, E-AC3, TrueHD, Opus
+
+  // AVI: libmedia yalnızca bu görüntü ve ses türlerini doğru oynatıyor (PCM sesli
+  // AVI'de sarma kilitleniyor, DV'de açılış hiç bitmiyor).
+  function aviFor(b) {
+    const s = String.fromCharCode.apply(null, b);
+    const v = s.indexOf("strh"), a = s.indexOf("auds");
+    if (v < 0 || !/^(h264|x264|avc1|hevc|h265|xvid|divx|dx50|fmp4|mp4v|div[3-6]|mp43)$/i.test(s.substr(s.indexOf("vids", v) + 4, 4))) return false;
+    if (a < 0) return true;
+    const f = s.indexOf("strf", a);
+    return f > 0 && [0x50, 0x55, 0xff, 0x2000, 0x2001].includes(b[f + 8] | (b[f + 9] << 8));
+  }
+
+  // Dosya adı bir şey söylemiyorsa (akış adresi) başındaki imzaya bakılır.
+  async function headKind(s) {
     try {
-      await loadLib();
-      dropIfChanged();
-      if (my !== run) return;
-      layer = document.createElement("div");
-      layer.className = "yedekKatman";
-      video.after(layer);
-      box = layer;
-      p = new AV({
-        container: layer,
-        wasmBaseUrl: location.origin + LM_BASE,
-        enableHardware: true,
-        enableWebGPU: false,
-      });
-      const ext = extOf(s.name);
+      let b;
+      if (typeof s.src === "string") {
+        const r = await fetch(s.src, { headers: { Range: "bytes=0-16383" }, cache: "no-store" });
+        if (r.status !== 206) { if (r.body) r.body.cancel(); return ""; }
+        b = new Uint8Array(await r.arrayBuffer());
+      } else b = new Uint8Array(await s.src.slice(0, 16384).arrayBuffer());
+      const at = (...x) => x.every((v, i) => b[i] === v);
+      if (at(0x30, 0x26, 0xb2, 0x75)) return "asf";
+      if (at(0x2e, 0x52, 0x4d, 0x46)) return "rm";
+      if (at(0, 0, 1, 0xba) || at(0, 0, 1, 0xb3)) return "mpg";
+      if (at(0x4f, 0x67, 0x67, 0x53)) return "ogv";
+      if (at(0x06, 0x0e, 0x2b, 0x34)) return "mxf";
+      if (at(0x1a, 0x45, 0xdf, 0xa3)) return "mkv";
+      if (at(0x46, 0x4c, 0x56)) return "flv";
+      if (at(0x52, 0x49, 0x46, 0x46) && b[8] === 0x41) return aviFor(b) ? "avi" : "avi-ff";
+      if (b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) return "mp4";
+      if ((b[0] === 0x47 && b[188] === 0x47) || (b[4] === 0x47 && b[196] === 0x47)) return "ts";
+    } catch {}
+    return "";
+  }
+
+  // Açılan oynatıcı: { p, w, h, dur, bas }. bas: zamanın başladığı yer (ms).
+  async function openLm(s, layer, alive) {
+    await loadLib();
+    if (!alive()) throw new Error("vazgeçildi");
+    const p = new AV({
+      container: layer,
+      wasmBaseUrl: location.origin + LM_BASE,
+      enableHardware: true,
+      enableWebGPU: false,
+    });
+    try {
+      const ext = s.ext;
       // Adresler kendi okuyucumuzla okunur: akış sunucuları (inerken izleme,
       // torrent) her istekte en fazla 1 MB verir, takılınca 503 döner.
-      const src = typeof s.src === "string" ? urlLoader(s.src, ext) : s.src;
-      await p.load(src, ext ? { ext } : {});
-      dropIfChanged();
-      if (my !== run) throw new Error("vazgeçildi");
+      const url = typeof s.src === "string";
+      const src = url ? urlLoader(s.src, ext, s.size) : s.src;
+      // Bazı bozuk dosyalarda load() hiç dönmüyor.
+      let timer = 0;
+      await Promise.race([p.load(src, ext ? { ext } : {}),
+        new Promise((_, no) => { timer = setTimeout(() => no(new Error("açılış uzun sürdü")), url ? 100000 : 12000); })])
+        .finally(() => clearTimeout(timer));
+      if (!alive()) throw new Error("vazgeçildi");
       const vs = p.getStreams().find((x) => x.mediaType === "Video" && !(x.disposition & 0x400)); // kapak resmi değil
       if (!vs) throw new Error("görüntü izi yok");
-      const cp = vs && vs.codecparProxy;
+      const cp = vs.codecparProxy;
       const w = (cp && cp.width) || 0, h = (cp && cp.height) || 0;
       const dur = Number(p.getDuration()) / 1000;
       if (!w || !h || !(dur > 0)) throw new Error(`boyut/süre yok ${w}x${h} ${dur}`);
+      if (!s.lmAny) {
+        if (!LM_VIDEO.has(Number(cp.codecId))) throw new Error("görüntü kodeği " + cp.codecId);
+        const as = p.getStreams().filter((x) => x.mediaType === "Audio");
+        if (as.length && !LM_AUDIO.has(Number(as[0].codecparProxy.codecId))) throw new Error("ses kodeği " + as[0].codecparProxy.codecId);
+        // libmedia m2ts içindeki AAC sesini görmüyor, görüntü sessiz kalıyor: ses izi
+        // bulunamayan yayın kayıtlarına FFmpeg baksın.
+        if (!as.length && /^(ts|m2ts|mts|m2t|tp|trp)$/.test(ext)) throw new Error("ses izi görünmüyor");
+      }
       // MPEG-TS'de zaman 0'dan başlamaz (Blu-ray'de 10 dk, yayın kaydında saatler
       // olabilir): libmedia'nın saatinden bu başlangıç düşülür. 1 sn'nin altını
       // libmedia da 0 sayar.
@@ -155,47 +207,92 @@
         await Promise.race([p.play().then(() => p.pause()).then(() => p.seek(msOf(0, bas))).then(() => { warm = true; }),
           new Promise((r) => setTimeout(r, 8000))]);
       } catch (err) { log("ısınma " + (err && err.message || err)); }
-      dropIfChanged();
-      if (my !== run) throw new Error("vazgeçildi");
-      // Tarayıcının açamadığı kaynağı bırak (olayları zaten gizli).
-      const srcStr = srcDesc.get.call(video);
-      const vol = video.volume, muted = video.muted, rate = video.playbackRate || 1;
-      mode = 2;
-      P = p;
-      st = { srcStr, w, h, dur, bas, paused: true, ended: false, seeking: false, seekTo: 0, pos: 0, started: warm,
-        vol, muted, rate, seekGen: 0, q: Promise.resolve(), frame: 0, dirty: true, raf: 0 };
-      P_EL.removeAttribute.call(video, "src");
-      P_MEDIA.load.call(video);
-      install();
-      p.setVolume(muted ? 0 : vol);
-      if (rate !== 1) p.setPlaybackRate(rate);
-      p.on("ended", onEnded);
-      p.on("error", (err) => log("hata " + (err && err.message || err)));
-      p.on("firstVideoRendered", () => { if (P === p) { st.dirty = true; kickRvfc(); } });
-      place();
-      ro = new ResizeObserver(place);
-      ro.observe(video);
-      log(`açıldı (${why}) ${s.name.slice(-40)} ${w}x${h} ${Math.round(dur)}sn ${Math.round(performance.now() - t0)}ms${warm ? "" : " (ısınmadı)"}`);
-      for (const t of ["loadstart", "durationchange", "loadedmetadata", "loadeddata", "canplay", "canplaythrough"]) fire(t);
-    } catch (err) {
-      if (p) p.destroy().catch(() => {});
-      if (layer) layer.remove();
-      dropIfChanged();
-      if (my !== run) return;
-      mode = 0;
+      return { p, w, h, dur, bas, warm, info: "libmedia" };
+    } catch (err) { p.destroy().catch(() => {}); throw err; }
+  }
+
+  async function openFf(s, layer, alive) {
+    if (!window.FfOynat) throw new Error("FFmpeg oynatıcısı yok");
+    const p = new window.FfOynat({ container: layer });
+    // Kaynak değişirse yarım kalan açılışı bırak.
+    const watch = setInterval(() => { if (!alive()) p.destroy(); }, 500);
+    try {
+      const i = await p.load(s.src, { name: s.name, size: s.size || 0 });
+      if (!p.w || !p.h || !(i.dur > 0)) throw new Error(`boyut/süre yok ${p.w}x${p.h} ${i.dur}`);
+      await p.seek(0); // ilk kare
+      if (!p.first) throw new Error("görüntü çözülemedi " + i.bilgi);
+      return { p, w: p.w, h: p.h, dur: i.dur, bas: 0, warm: true, info: i.bilgi };
+    } catch (err) { p.destroy(); throw err; }
+    finally { clearInterval(watch); }
+  }
+
+  async function takeOver(s, why) {
+    const my = ++run;
+    mode = 1;
+    trySrc = srcDesc.get.call(video);
+    try { P_MEDIA.pause.call(video); } catch {}
+    const t0 = performance.now();
+    const alive = () => { dropIfChanged(); return my === run; };
+    s.ext = extOf(s.name);
+    const kind = await headKind(s);
+    if (!alive()) return;
+    // Uzantısı yanlış ya da olmayan dosyada imzaya güven.
+    if (kind && (kind !== "mkv" || !s.ext)) s.ext = kind === "mp4" && s.ext ? s.ext : kind;
+    const order = FF_FIRST.test(s.ext) ? [openFf, openLm] : [openLm, openFf];
+    let layer = null, o = null;
+    const errs = [];
+    for (const open of order) {
+      if (open === openLm && errs.length) s.lmAny = true;
+      layer = document.createElement("div");
+      layer.className = "yedekKatman";
+      video.after(layer);
+      box = layer;
+      try {
+        o = await open(s, layer, alive);
+        if (alive()) break;
+        o.p.destroy();
+      } catch (err) { errs.push(err && err.message || err); }
+      o = null;
+      layer.remove();
+      if (!alive()) return;
       box = null;
-      log(`açamadı (${why}) ${s.name.slice(-40)}: ${err && err.message || err}`);
+    }
+    if (!o) {
+      mode = 0;
+      log(`açamadı (${why}) ${s.name.slice(-40)}: ${errs.join(" / ")}`);
       // Tarayıcının asıl olayı şimdi uygulamaya gitsin (eski uyarı çıkar).
       fire(why);
+      return;
     }
+    const { p, w, h, dur, bas, warm } = o;
+    // Tarayıcının açamadığı kaynağı bırak (olayları zaten gizli).
+    const srcStr = srcDesc.get.call(video);
+    const vol = video.volume, muted = video.muted, rate = video.playbackRate || 1;
+    mode = 2;
+    P = p;
+    st = { srcStr, w, h, dur, bas, paused: true, ended: false, seeking: false, seekTo: 0, pos: 0, started: warm,
+      vol, muted, rate, seekGen: 0, q: Promise.resolve(), frame: 0, dirty: true, raf: 0 };
+    P_EL.removeAttribute.call(video, "src");
+    P_MEDIA.load.call(video);
+    install();
+    p.setVolume(muted ? 0 : vol);
+    if (rate !== 1) p.setPlaybackRate(rate);
+    p.on("ended", onEnded);
+    p.on("error", (err) => log("hata " + (err && err.message || err)));
+    p.on("firstVideoRendered", () => { if (P === p) { st.dirty = true; kickRvfc(); } });
+    place();
+    ro = new ResizeObserver(place);
+    ro.observe(video);
+    log(`açıldı (${why}, ${o.info}) ${s.name.slice(-40)} ${w}x${h} ${Math.round(dur)}sn ${Math.round(performance.now() - t0)}ms${warm ? "" : " (ısınmadı)"}`);
+    for (const t of ["loadstart", "durationchange", "loadedmetadata", "loadeddata", "canplay", "canplaythrough"]) fire(t);
   }
 
   // Adresten parça parça okuyan kaynak (libmedia CustomIOLoader).
   const IO_END = -1048576, IO_ERR = -2;
   const CH = 1048576;
-  function urlLoader(url, ext) {
+  function urlLoader(url, ext, size) {
     const L = class extends AV.IOLoader.CustomIOLoader {
-      constructor() { super(); this.pos = 0; this.total = 0; this.chunks = []; this.pending = new Map(); this.ctrl = new AbortController(); this.dead = false; }
+      constructor() { super(); this.pos = 0; this.total = size || 0; this.chunks = []; this.pending = new Map(); this.ctrl = new AbortController(); this.dead = false; }
       get ext() { return ext || ""; }
       get name() { return "yedek-url"; }
       async get(start, end) {
@@ -377,7 +474,10 @@
     const g = ++st.seekGen;
     fire("seeking");
     const p = P;
-    op(async () => {
+    // FfOynat yarım kalan sarmayı kendisi keser: henüz inmemiş yerde takılan sarma
+    // sıradakini bekletmesin. libmedia'da işler sırayla yapılmak zorunda.
+    const go = p.hemenSar ? (fn) => fn() : op;
+    go(async () => {
       if (P !== p || g !== st.seekGen) return; // daha yeni bir sarma var
       await p.seek(msOf(v, st.bas));
       st.pos = v;

@@ -59,7 +59,7 @@ Not: R2 açmak istemezsen `wrangler.jsonc` içindeki `r2_buckets` bölümünü s
 
 ## Dosya formatı
 
-Tarayıcının kendi oynatıcısı açamadığı videoları (HEVC/H.265 görüntüsü, AVI, MPEG-TS/M2TS, MPG/VOB, FLV, DivX/Xvid, MPEG-2, VC-1/WMV kodekli MKV ...) uygulama yedek oynatıcıyla açar (`web/yedek.js`, libmedia: varsa donanım çözücüsü, yoksa FFmpeg çözücülerinin WASM derlemesi). Senkron, altyazı ve kontroller aynı çalışır. Yazılımla çözme işlemciyi yorar: eski telefonlarda 4K HEVC takılabilir. WMV/ASF ve RealMedia kapsayıcıları desteklenmez. Videoya doğrudan link verildiğinde yedek, sunucu CORS izni veriyorsa çalışır.
+Tarayıcının kendi oynatıcısının açamadığı videoları uygulama yedek oynatıcılarla açar. HEVC/H.265, AVI, MPEG-TS/M2TS, FLV ve DivX/Xvid libmedia ile (`web/yedek.js`: varsa donanım çözücüsü, yoksa FFmpeg çözücüleri); WMV/ASF, RealMedia (RM/RMVB), MPG/VOB, DV, MXF, WTV, OGM/Theora, ProRes, MJPEG gibi kalanlar FFmpeg'in WASM derlemesiyle (`web/ffoynat.js`) açılır. Tarayıcının çalamadığı sesleri (AC3, DTS, TrueHD, MP2, ALAC, WMA ...) `web/sescoz.js` çözer. Senkron, altyazı ve kontroller aynı çalışır. Yazılımla çözme işlemciyi yorar: eski telefonlarda 4K HEVC ya da 1080p WMV takılabilir. DRM'li (kopya korumalı) dosyalar açılmaz. Videoya doğrudan link verildiğinde yedek, sunucu CORS izni veriyorsa çalışır.
 
 Takılmadan izlemek için en sorunsuz format yine MP4 (H.264 + AAC). Dönüştürmek istersen:
 

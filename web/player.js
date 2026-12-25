@@ -508,7 +508,7 @@ video.addEventListener("timeupdate", () => {
   const key = myFile.name + "|" + Math.round(dur);
   if (key === watchedKey) return;
   watchedKey = key;
-  const title = myFile.name.replace(/\.(mp4|mkv|webm|mov|m4v|avi|ts|m2ts|mpg|mpeg|flv|ogv)$/i, "");
+  const title = myFile.name.replace(VIDEO_EXT, "");
   // Dosya katalogdaki bir filmle eşleştiyse afişiyle birlikte kaydedilir.
   const tm = typeof catalogWatched === "function" ? catalogWatched() : null;
   send(tm ? { type: "watched", title: nowTm.title, tm } : { type: "watched", title });

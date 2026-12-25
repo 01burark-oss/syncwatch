@@ -29,7 +29,7 @@ export type Guess = { title: string; year: number | null; season: number | null;
 // "The.Matrix.1999.1080p.BluRay.x264-GRP.mkv" -> { title: "The Matrix", year: 1999 }
 // "Dark.S01E03.720p.WEB.mkv"                  -> { title: "Dark", season: 1, episode: 3 }
 export function guessFromName(name: string): Guess {
-  let s = String(name || "").replace(/\.(mp4|mkv|webm|mov|m4v|avi|ts|srt|vtt)$/i, "");
+  let s = String(name || "").replace(/\.(mp4|mkv|webm|avi|mov|m4v|ts|m2ts|mts|wmv|flv|mpg|mpeg|vob|3gp|ogv|asf|rm|rmvb|divx|m2t|tp|trp|mpe|m1v|m2v|3g2|3gpp|f4v|ogm|dv|mxf|wtv|nut|nsv|qt|mk3d|amv|y4m|vro|srt|vtt)$/i, "");
   s = s.replace(/\[[^\]]*\]|\([^)]*(?:rip|1080|720|2160|x26[45]|web|blu)[^)]*\)/gi, " ");
   s = s.replace(/[._]+/g, " ").replace(/\s+/g, " ").trim();
   let season: number | null = null, episode: number | null = null, year: number | null = null;
