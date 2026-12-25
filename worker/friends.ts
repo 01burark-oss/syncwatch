@@ -2,6 +2,7 @@
 // Veriler hesap nesnesinin (Accounts) deposunda durur:
 //   fr:<kimlik>    -> { friends, inc, out }   (kimlik = küçük harfli kullanıcı adı)
 //   inv:<kimlik>   -> bekleyen oda davetleri
+//   dv:<özet>      -> davet bildiriminin cevap anahtarı (tek kullanımlık, 2 saat)
 //   ps:<kimlik>    -> bildirim abonelikleri (cihaz başına bir tane)
 //   pe:<özet>      -> abonelik adresi hangi hesapta
 //   where:<kimlik> -> şu an hangi odada
@@ -16,12 +17,15 @@ const MAX_FRIENDS = 30;
 const MAX_PENDING = 20;
 const MAX_SUBS = 8;
 const INVITE_MS = 6 * 3600 * 1000;
+const REPLY_MS = 2 * 3600 * 1000;
+export const SOON_MS = 10 * 60 * 1000; // "10 dakikaya"
 
 type Rel = { friends: string[]; inc: string[]; out: string[] };
 type Invite = { from: string; room: string; t: number };
+type Reply = { to: string; from: string; room: string; exp: number; used?: boolean };
 type FcmTok = { token: string; t: number };
 type Where = { room: string; t: number };
-export type Note = { title: string; body: string; url: string; tag: string; kind: string };
+export type Note = { title: string; body: string; url: string; tag: string; kind: string; k?: string };
 export type Result = { ok: true; [k: string]: unknown } | { ok: false; error: string; status: number };
 
 const idOf = (name: string) => name.toLocaleLowerCase("tr");
@@ -137,6 +141,7 @@ export class Social {
     };
     await dropInv(id, oid);
     await dropInv(oid, id);
+    await this.dropReplies((v) => (v.to === id && v.from === oid) || (v.to === oid && v.from === id));
     return { ok: true };
   }
 
@@ -148,11 +153,40 @@ export class Social {
     const list = (await this.invites(tid)).filter((i) => i.from !== id);
     list.push({ from: id, room, t: Date.now() });
     await this.st.put("inv:" + tid, list.slice(-10));
+    // Bildirimdeki "10 dakikaya" düğmesi uygulama kapalıyken de çalışsın: oturum yerine yalnızca
+    // bu davete cevap vermeye yarayan bir anahtar gider (burada özeti durur). Yeni davet eskisini düşürür.
+    await this.dropReplies((v) => v.to === tid && v.from === id);
+    const k = [...crypto.getRandomValues(new Uint8Array(24))].map((x) => x.toString(16).padStart(2, "0")).join("");
+    await this.st.put("dv:" + (await sha256(k)), { to: tid, from: id, room, exp: Date.now() + REPLY_MS } satisfies Reply);
     const sent = await this.notify([tid], {
       title: `${myName} seni çağırıyor`, body: "Birlikte izlemek için dokun",
-      url: "/?oda=" + encodeURIComponent(room), tag: "davet-" + id, kind: "invite",
+      url: "/?oda=" + encodeURIComponent(room), tag: "davet-" + id, kind: "invite", k,
     }, origin);
     return { ok: true, pushed: sent > 0 };
+  }
+
+  // Seçilen ve süresi geçmiş cevap anahtarlarını siler.
+  private async dropReplies(pick: (v: Reply) => boolean): Promise<void> {
+    const now = Date.now();
+    for (const [key, v] of await this.st.list<Reply>({ prefix: "dv:" })) if (v.exp < now || pick(v)) await this.st.delete(key);
+  }
+
+  // Davet bildiriminden "10 dakikaya". Kimlik anahtarın kendisidir. Aynı anahtar ikinci kez
+  // gelirse (ağ koptu, ikinci cihaz) yine "tamam" denir ama çağırana yeniden haber gitmez.
+  async inviteReply(k: string): Promise<Result> {
+    const key = "dv:" + (await sha256(k));
+    const v = await this.st.get<Reply>(key);
+    if (!v || v.exp < Date.now()) return fail("Bu davetin süresi geçmiş", 410);
+    if (!(await this.rel(v.to)).friends.includes(v.from)) return fail("Önce arkadaş olmanız gerekiyor", 403);
+    if (v.used) return { ok: true, again: true };
+    await this.st.put(key, { ...v, used: true } satisfies Reply);
+    return { ok: true, again: false, id: v.to, name: (await this.nameOf(v.to)) ?? v.to, from: v.from, room: v.room };
+  }
+  async replyNotify(fromId: string, id: string, name: string, room: string, origin: string): Promise<void> {
+    await this.notify([fromId], {
+      title: `${name} 10 dakikaya geliyor`, body: "Çağrını gördü, haber verdi",
+      url: "/?oda=" + encodeURIComponent(room), tag: "cevap-" + id, kind: "reply",
+    }, origin);
   }
 
   async dismiss(id: string, room: string): Promise<Result> {
@@ -167,6 +201,7 @@ export class Social {
       // Odaya girdiyse o odanın daveti artık gereksiz.
       const inv = await this.invites(id);
       if (inv.some((i) => i.room === room)) await this.st.put("inv:" + id, inv.filter((i) => i.room !== room));
+      await this.dropReplies((v) => v.to === id && v.room === room);
       return;
     }
     const w = await this.st.get<Where>("where:" + id);

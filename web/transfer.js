@@ -34,6 +34,15 @@ const IS_ANDROID = /Android/i.test(navigator.userAgent);
 const LANES = IS_ANDROID ? 3 : 4;
 const P2P_SEG = 4 * 1024 * 1024;
 const CLOUD_SEG = 4 * 1024 * 1024;
+// Film baştan kesintisiz kısımla açılır: ilk 8 MB küçük parçalarla istenir ki
+// bütün şeritler önce filmin başını getirsin. Aradaki 1 MB'lık basamak şart:
+// doğrudan 4 MB'a geçince hat filme ancak yeterken kesintisiz kısım yerinde
+// sayıyor, erken başlayan film ~30. saniyede takılıyordu (benzetim).
+const segLen = (at, segSize) => {
+  if (at < 8 * 1024 * 1024) return Math.min(256 * 1024, 8 * 1024 * 1024 - at, segSize);
+  if (at < 64 * 1024 * 1024) return Math.min(1024 * 1024, 64 * 1024 * 1024 - at, segSize);
+  return segSize;
+};
 const UP_LANES = 4;
 const SIDE_LANE = 9; // inerken izlemede sıra dışı aralıklar için ayrı şerit
 
@@ -93,7 +102,7 @@ function peerLanes(peerId, role) {
 
 // Dosyayı [offset, size) aralığında parçalara böler. Şeritler take() ile parça
 // alır, gelen veriyi push() ile verir. Veri sink'e hep sırayla yazılır; sırası
-// gelmemiş parçalar bellekte bekler (en fazla ahead × segSize).
+// gelmemiş parçalar bellekte bekler (en fazla ahead × segSize bayt).
 function segPlan(dl, offset, segSize, ahead) {
   const size = dl.file.size;
   const segs = new Map(); // başlangıç -> { a, b, got, parts }
@@ -121,7 +130,7 @@ function segPlan(dl, offset, segSize, ahead) {
     take() {
       if (queue.length) return queue.shift();
       if (next >= size || next - head >= ahead * segSize) return null;
-      const seg = { a: next, b: Math.min(next + segSize, size), got: 0, parts: [] };
+      const seg = { a: next, b: Math.min(next + segLen(next, segSize), size), got: 0, parts: [] };
       next = seg.b;
       segs.set(seg.a, seg);
       return seg;
@@ -143,8 +152,12 @@ function segPlan(dl, offset, segSize, ahead) {
       seg.parts.push(buf);
       seg.got += buf.byteLength;
       dl.received += buf.byteLength;
+      if (!dl.ilkT) { dl.ilkT = performance.now(); dl.ilkB = dl.received; }
       pump();
-      if (head !== before) wake();
+      if (head === before) return;
+      wake();
+      // Açılacak kadar indiyse film beklemeden açılır (dlstream.js).
+      if (!dl.streaming && !dl.noStream && typeof dlsAcilabilir === "function") queueMicrotask(dlsAcilabilir);
     },
     // Parça yarım kaldı: gelen kısmı korunur, kalanını başka şerit ister.
     requeue(seg) {
@@ -255,8 +268,15 @@ async function onOffer(peerId, peerName, d) {
   const key = laneKey(peerId, lane);
   if (lane) closeLane(key); else closePeer(peerId);
   const pc = newPc(peerId, lane, d.sid);
-  const p = { pc, role: "send", sid: d.sid };
+  // warm: karşı taraf kartı görünce bağlantıyı önden kurdu, henüz bir şey
+  // istemedi (hazirlik.js). İlk istekte "indiriyor" sayılır.
+  const p = { pc, role: "send", sid: d.sid, warm: v2 && !!lane && !!d.warm };
   peers.set(key, p);
+  if (p.warm) {
+    // Yeni oturum: aynı kişinin yarım kalmış eski şeritleri kapanır (şerit 0 yolundaki closePeer gibi).
+    for (const [k, x] of [...peers]) if (x.role === "send" && x.sid !== p.sid && (k === peerId || k.startsWith(peerId + "#"))) closeLane(k);
+    uploadIdle(peerId);
+  }
   if (v2 && !lane) {
     uploads.set(peerId, { name: peerName, sent: Math.max(0, Math.min(d.offset || 0, f.size)), size: f.size, at: Date.now() });
     renderUploads();
@@ -268,11 +288,11 @@ async function onOffer(peerId, peerName, d) {
     ch.binaryType = "arraybuffer";
     ch.bufferedAmountLowThreshold = LOW_WATER;
     if (v2) {
-      serveLane(peerId, peerName, ch, f);
+      serveLane(peerId, peerName, ch, f, p);
       ch.onclose = () => {
         if (peers.get(key) !== p) return;
         closeLane(key);
-        if (!peerLanes(peerId, "send").length) { uploads.delete(peerId); renderUploads(); }
+        uploadIdle(peerId);
       };
       return;
     }
@@ -291,12 +311,18 @@ async function onOffer(peerId, peerName, d) {
   const answer = await pc.createAnswer();
   await pc.setLocalDescription(answer);
   const reply = { kind: "answer", sdp: answer.sdp };
-  if (v2) { reply.v = 2; reply.lane = lane; reply.sid = d.sid; }
+  if (v2) { reply.v = 2; reply.lane = lane; reply.sid = d.sid; if (p.warm) reply.warm = 1; }
   sendSignal(peerId, reply);
 }
 
+// Veri isteyen şerit kalmadıysa gönderim göstergesi kalkar.
+function uploadIdle(peerId) {
+  if (peerLanes(peerId, "send").some((x) => !x.warm)) return;
+  if (uploads.delete(peerId)) renderUploads();
+}
+
 // v2 şeridi: indiren taraf {get:[a,b]} ile aralık ister, o aralık gönderilir.
-function serveLane(peerId, peerName, ch, file) {
+function serveLane(peerId, peerName, ch, file, p) {
   const ref = { file };
   let busy = Promise.resolve();
   ch.onmessage = (e) => {
@@ -305,6 +331,11 @@ function serveLane(peerId, peerName, ch, file) {
     if (!msg || !Array.isArray(msg.get)) return;
     const a = Number(msg.get[0]), b = Number(msg.get[1]);
     if (!(a >= 0 && b > a && b <= ref.file.size)) return;
+    if (p.warm) {
+      p.warm = false;
+      if (!uploads.has(peerId)) uploads.set(peerId, { name: peerName, sent: a, size: ref.file.size, at: Date.now() });
+      renderUploads();
+    }
     busy = busy.then(() => sendRange(peerId, peerName, ch, ref, a, b));
   };
 }
@@ -451,6 +482,14 @@ function renderUploads() {
 }
 
 // ---------- İndiren taraf ----------
+// Burada aynı anda TEK indirme vardır. Arkada inen sıradaki bölüm bu yüzden
+// tamamen ayrı durur (siradaki.js; yalnızca opfsSink ortak). Tekil olanlar: `download` (wireLane, laneNext, bulut şeridi ve saniyelik
+// ölçüm "download === dl" diye bakar), `peers` anahtarları (kişi#şerit: aynı
+// kişiden 1..LANES ve SIDE_LANE dolu, closePeer hepsini kapatır), autoTries /
+// autoTimer, ekrandaki kart ve mini çubuk. Gönderende onOffer yalnızca açık
+// dosyayı (myFileObj) verir, `uploads` kişi başına tektir ve warm teklif aynı
+// kişinin başka sid'li şeritlerini kapatır. Paylaşılabilenler: segPlan, sink'ler
+// (her birinin kendi işçisi var; masaüstündeki "akis" klasörü hariç, tek kopya tutar).
 let download = null;
 // { peerId, peerName, file:{name,size}, received, sink, startedAt, lastBytes, lastT, speed, state }
 
@@ -462,21 +501,34 @@ function offerFor() {
 
 function renderOffer() {
   const box = $("offer");
-  if (download && download.state !== "idle") { box.hidden = true; return; }
+  const art = (name) => { if (typeof acWaitArt === "function") acWaitArt(name, box); };
+  const prep = (m) => { if (typeof onHatIste === "function") onHatIste(m); };
+  const hide = () => { box.hidden = true; art(""); prep(null); };
+  // Ne zaman başlayacağı yalnızca önceki indirmelerden güvenle biliniyorsa yazar.
+  const sure = (t) => { $("offerSure").textContent = t; $("offerSure").hidden = !t; };
+  if (download && download.state !== "idle") { hide(); return; }
   if (!myFile && storageAvailable && shared) {
     box.hidden = false;
-    $("offerText").textContent = `${shared.by} “${shared.name}” dosyasını odaya yükledi (${fmtSize(shared.size)}).`;
+    offerLine(shared.by, shared.name, `odaya yükledi (${fmtSize(shared.size)}).`);
+    art(shared.name);
+    prep(null);
+    const same = members.find((x) => x.file && x.file.size === shared.size && x.file.duration > 0);
+    sure(typeof offerSure === "function" ? offerSure("cloud", "", shared.size, same ? same.file.duration : 0) : "");
+    $("offerBtn").textContent = "İndir ve izle";
     $("offerNote").textContent = "İnternetin koparsa indirme kaldığı yerden devam eder.";
     $("offerBtn").onclick = () => startCloudDownload(shared);
     return;
   }
   const m = offerFor();
-  if (!m) { box.hidden = true; return; }
+  if (!m) { hide(); return; }
   autoOpenCopy(m.file);
   box.hidden = false;
   const local = localCopies.get(m.file.size);
+  art(baseName(m.file));
   if (local) {
     // Film bu bilgisayarda var: indirmek yerine tek dokunuşla aç.
+    prep(null);
+    sure("");
     $("offerText").textContent = `${m.name} “${baseName(m.file)}” dosyasını açtı. Bu film bilgisayarında var: “${local.name}”.`;
     $("offerNote").textContent = "Dosya erişimi için tarayıcı bir kez izin isteyebilir.";
     $("offerBtn").textContent = "Bilgisayarımdakini aç";
@@ -484,9 +536,22 @@ function renderOffer() {
     return;
   }
   $("offerBtn").textContent = "İndir ve izle";
-  $("offerText").textContent = `${m.name} “${baseName(m.file)}” dosyasını açtı (${fmtSize(m.file.size)}).`;
+  offerLine(m.name, baseName(m.file), `açtı (${fmtSize(m.file.size)}).`);
+  prep(m);
+  sure(typeof offerSure === "function" ? offerSure("peer", m.name, m.file.size, m.file.duration) : "");
   $("offerNote").textContent = "Dosya doğrudan onun cihazından gelir, indirme bitene kadar onun sayfası açık kalmalı.";
   $("offerBtn").onclick = () => startDownload(m);
+}
+
+// Kartın yazısı. Film tanındıysa üstünde afişi ve adı durur (acWaitArt), dosya
+// adı yerine kısa hali yazar (acilis.css); asıl ad ipucunda kalır.
+function offerLine(who, name, rest) {
+  const el = $("offerText");
+  const full = document.createElement("span"), short = document.createElement("span");
+  full.className = "ofLong"; full.textContent = `“${name}” dosyasını`;
+  short.className = "ofShort"; short.textContent = "bunu";
+  el.replaceChildren(`${who} `, full, short, ` ${rest}`);
+  el.title = name;
 }
 
 // Eski sürümler indirilen dosyayı "boyut-ad" adıyla açıyordu: öneki gösterme.
@@ -581,11 +646,34 @@ async function startDownload(m, resume) {
     lastBytes: offset, lastT: performance.now(), speed: 0, state: "connecting",
   };
   if (typeof dlStreamAdopt === "function") dlStreamAdopt(download);
+  // Kart görünürken kurulmuş bağlantı varsa ilk parça hemen ondan istenir.
+  const hat = !resume && typeof onHatAl === "function" ? onHatAl(m) : null;
   renderDownload();
 
   closePeer(m.id);
+  if (hat) { startOnReady(download, hat); return; }
   download.sid = Math.random().toString(36).slice(2, 10);
   await openLane(download, 0, offset);
+}
+
+// Önden kurulmuş bağlantıyla başla: karşı tarafın v2 olduğu biliniyor, şerit 0
+// hiç açılmaz; hazır şerit + kalanları birlikte çalışır.
+function startOnReady(dl, hat) {
+  const key = laneKey(dl.peerId, hat.lane);
+  peers.set(key, hat);
+  dl.sid = hat.sid;
+  dl.warm = true;
+  dl.plan = planFor(dl, dl.received, P2P_SEG);
+  if (dl.plan.finished()) { finishDownload(dl); return; }
+  diag("önden kurulan bağlantı kullanıldı");
+  wireLane(dl, hat, key);
+  if (hat.channel.readyState === "open") hat.channel.onopen();
+  for (let i = 1; i <= LANES; i++) if (i !== hat.lane) openLane(dl, i, 0).catch(() => {});
+  // Hazır bağlantı bu arada sessizce ölmüşse filmin başı onu beklemesin.
+  setTimeout(() => {
+    const others = [...peers].some(([k, x]) => k !== key && x.role === "recv" && !x.sideOnly && x.channel.readyState === "open");
+    if (hat.seg && others && performance.now() - hat.lastData > 2800) laneLost(dl, hat, key, "Bağlantı koptu.");
+  }, 3000);
 }
 
 // Bir şerit aç. Şerit 0 her zaman açılır; karşı taraf v2 yanıtı verirse
@@ -599,6 +687,19 @@ async function openLane(dl, lane, offset) {
   ch.binaryType = "arraybuffer";
   const p = { pc, channel: ch, role: "recv", sid: dl.sid, lane, seg: null, lastData: performance.now(), sideOnly: lane === SIDE_LANE };
   peers.set(key, p);
+  wireLane(dl, p, key);
+
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  if (download !== dl || peers.get(key) !== p) return;
+  const d = { kind: "offer", sdp: offer.sdp, file: dl.file, v: 2, lane, sid: dl.sid };
+  if (!lane) d.offset = offset;
+  if (dl.warm) d.warm = 1;
+  sendSignal(peerId, d);
+}
+
+function wireLane(dl, p, key) {
+  const { pc, channel: ch, lane } = p;
   const live = () => download === dl && peers.get(key) === p;
   const noLink = "Doğrudan bağlantı kurulamadı. İkinizden biri başka bir ağa (ör. telefonun interneti) geçip tekrar deneyebilir.";
 
@@ -641,13 +742,6 @@ async function openLane(dl, lane, offset) {
   };
   // Bağlantı 25 saniyede kurulamazsa vazgeç.
   setTimeout(() => { if (ch.readyState !== "open") laneLost(dl, p, key, noLink); }, 25000);
-
-  const offer = await pc.createOffer();
-  await pc.setLocalDescription(offer);
-  if (!live()) return;
-  const d = { kind: "offer", sdp: offer.sdp, file: dl.file, v: 2, lane, sid: dl.sid };
-  if (!lane) d.offset = offset;
-  sendSignal(peerId, d);
 }
 
 // Boştaki şeride sıradaki parçayı iste.
@@ -781,6 +875,7 @@ async function makeSink(fileInfo) {
 
 async function opfsSink(fileInfo) {
   if (!navigator.storage || !navigator.storage.getDirectory) return null;
+  if (typeof siraDevret === "function") await siraDevret(fileInfo); // arkada iniyorsa buraya devredilir
   const root = await navigator.storage.getDirectory();
   const dir = await root.getDirectoryHandle("indirilenler", { create: true });
   const fname = `${fileInfo.size}-${fileInfo.name.replace(/[\\/:*?"<>|]/g, "_")}`;
@@ -1150,7 +1245,7 @@ function renderDownload() {
   if (typeof acWaitArt === "function") acWaitArt(dl ? dl.file.name : "", box);
   if (!dl) { box.hidden = true; renderOffer(); return; }
   box.hidden = false;
-  $("offer").hidden = true;
+  renderOffer(); // kart ve hazırlığı kalkar
   box.classList.toggle("failed", dl.state === "failed");
   const pct = dl.file.size ? Math.min(100, (dl.received / dl.file.size) * 100) : 0;
   setBar($("dlBar"), pct);
@@ -1188,6 +1283,7 @@ setInterval(() => {
   dl.eta = meter.eta(dl.file.size - dl.received);
   dl.lastBytes = dl.received;
   dl.lastT = now;
+  if (typeof hizTut === "function") hizTut(dl, now);
   renderDownload();
 }, 1000);
 

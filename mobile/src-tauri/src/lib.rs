@@ -11,8 +11,10 @@ use tauri_plugin_deep_link::DeepLinkExt;
 
 const SITE_HOST: &str = "syncwatch.01burark.workers.dev";
 
-/// Davet linki (…/?oda=KOD) geldiyse ana pencereyi o adrese götür.
-fn open_invite(app: &AppHandle, urls: &[Url]) {
+/// Davet linki (…/?oda=KOD) ya da yeni bölüm bildirimi (…/?dizi=KİMLİK) geldiyse ana
+/// pencereyi o adrese götür. `running`: uygulama zaten açıktı; dizi kartını sayfa
+/// kendisi açar (web/bolum.js swDizi), yoksa yeniden yüklenip odadaki film kapanırdı.
+fn open_invite(app: &AppHandle, urls: &[Url], running: bool) {
     let Some(url) = urls
         .iter()
         .find(|u| u.scheme() == "https" && u.host_str() == Some(SITE_HOST))
@@ -20,6 +22,13 @@ fn open_invite(app: &AppHandle, urls: &[Url]) {
         return;
     };
     if let Some(win) = app.get_webview_window("main") {
+        let show = url.query_pairs().find(|(k, _)| k == "dizi").and_then(|(_, v)| v.parse::<u64>().ok());
+        if let (true, Some(id)) = (running, show) {
+            let _ = win.eval(format!(
+                "window.swDizi?swDizi({id}):location.assign(\"https://{SITE_HOST}/?dizi={id}\")"
+            ));
+            return;
+        }
         let _ = win.navigate(url.clone());
     }
 }
@@ -433,11 +442,11 @@ pub fn run() {
             app.manage(Update(std::sync::Mutex::new(UpdateState::default())));
             // Uygulama bir davet linkiyle açıldıysa
             if let Ok(Some(urls)) = app.deep_link().get_current() {
-                open_invite(&handle, &urls);
+                open_invite(&handle, &urls, false);
             }
             // Uygulama açıkken yeni bir davet linkine dokunulursa
             let h = handle.clone();
-            app.deep_link().on_open_url(move |event| open_invite(&h, &event.urls()));
+            app.deep_link().on_open_url(move |event| open_invite(&h, &event.urls(), true));
             Ok(())
         })
         .build(tauri::generate_context!())

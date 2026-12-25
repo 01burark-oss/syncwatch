@@ -15,6 +15,7 @@
 // kartından bırakılabilir). Saatlik zamanlanmış görev takip edilen dizilere
 // bakar; son 2 gün içinde yeni bölüm yayınlandıysa takip edenlere bir kez
 // bildirim gider ve "İzlemeye devam et"te o bölüm bekler.
+import { Budget } from "./budget";
 import { NoKey, tm, type TmEnv } from "./tmdb";
 
 export type AirEp = { s: number; e: number; name: string; at: number };
@@ -35,10 +36,7 @@ const CRON_MAX = 150;        // saatlik görevde bakılan en fazla dizi (R2/Acco
 const AIR_BUDGET = 40;
 const mem = new Map<number, Saved>();
 
-// Bu istekte kalan dış istek hakkı. TVmaze 429 verirse hak sıfırlanır (bu istekte yeniden sorulmaz).
-export class Budget {
-  constructor(public left: number) {}
-}
+// Kalan hak Budget'ta. TVmaze 429 verirse sıfırlanır (bu istekte yeniden sorulmaz).
 // Hak yetmedi: dizi bu istekte sorulmadı (hata değil, sonra sorulur).
 export class Skip extends Error {}
 

@@ -5,6 +5,8 @@
 // (omdb/<movie|tv>-<TMDB kimliği>.json) birkaç gün saklanır. workers.dev'de Cache API
 // çalışmadığı için önbellek R2'dedir. Sorgu hakkı dolarsa bir saat hiç sorulmaz.
 
+import type { Budget } from "./budget";
+
 export type Scores = { imdb?: number; votes?: number; rt?: number; mc?: number };
 export type OmdbEnv = { OMDB_API_KEY?: string; OMDB_BASE?: string; FILES?: R2Bucket };
 type Ref = { type: "movie" | "tv"; id: number; year?: number | null };
@@ -102,26 +104,33 @@ async function save(env: OmdbEnv, r: Ref, s: Saved) {
 
 // Birçok yapımın puanı. imdbOf: TMDB kimliğinden IMDb kimliğini bulur (yalnızca önbellekte yoksa çağrılır).
 // Anahtar yoksa ya da hak dolmuşsa yalnızca önbellektekiler döner.
+// b verilirse dış istekler listedeki sırayla o haktan düşülür (IMDb kimliği biliniyorsa 1,
+// bilinmiyorsa 2), `keep` kadarına dokunulmaz; yetmeyenler sonraki isteğe kalır (b.short).
 export async function scoresFor(
   env: OmdbEnv, refs: Ref[], imdbOf: (r: Ref) => Promise<string>, known: Map<string, string> = new Map(),
+  b?: Budget, keep = 0,
 ): Promise<Map<string, Scores>> {
   const out = new Map<string, Scores>();
   if (!hasKey(env) || !refs.length) return out;
   const tag = (r: Ref) => r.type + ":" + r.id;
   const saved = await Promise.all(refs.map((r) => load(env, r)));
   const miss: Ref[] = [];
+  let over = false;
   refs.forEach((r, i) => {
     const s = saved[i];
-    if (s) { if (s.s) out.set(tag(r), s.s); } else if (miss.length < PER_CALL) miss.push(r);
+    if (s) { if (s.s) out.set(tag(r), s.s); } else if (miss.length < PER_CALL) miss.push(r); else over = true;
   });
   if (!miss.length || await limited(env)) return out;
+  if (b && over) b.short = true;
   let stop = false;
   // Aynı anda en fazla 8 sorgu.
   const queue = [...miss];
   const worker = async () => {
     for (let r = queue.shift(); r && !stop; r = queue.shift()) {
+      if (b && !b.take(known.get(tag(r)) ? 1 : 2, keep)) { stop = true; break; }
       try {
         const imdb = known.get(tag(r)) || await imdbOf(r);
+        if (b && !imdb) b.left++;   // OMDb'ye sorulmadı
         const s = imdb ? await ask(env, imdb) : null;
         await save(env, r, { imdb, s, t: Date.now() });
         if (s) out.set(tag(r), s);

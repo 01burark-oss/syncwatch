@@ -6,6 +6,7 @@
 // bulunmayan (uydurma) ya da zaten izlenmiş olanlar atılır. Yalnızca öneri yapar,
 // dosya ya da link aramaz.
 import type { ProfItem, ProfileStore, TmItem, TmType } from "./tmdb";
+import { Budget, RECS_BUDGET } from "./budget";
 import { scoresFor, sureImdb, type OmdbEnv } from "./omdb";
 import { related as traktRelated, traktOn, type TraktEnv } from "./trakt";
 
@@ -51,14 +52,14 @@ const imdbFor = async (env: AiEnv, r: { type: TmType; id: number }): Promise<str
 
 // Trakt'ta beğendikleri filmleri sevenlerin sevdikleri (anahtar yoksa boş).
 // Kişi başına sırayla en yeni 4 beğeni; modele ipucu olarak en fazla 24 ad gider.
-async function fanPicks(env: AiEnv, profiles: ProfItem[][], knownNames: Set<string>): Promise<string[]> {
+async function fanPicks(env: AiEnv, profiles: ProfItem[][], knownNames: Set<string>, b: Budget): Promise<string[]> {
   if (!traktOn(env)) return [];
   const byWho = profiles.map((items) => items.filter((x) => x.liked).sort((a, b) => b.liked! - a.liked!));
   const seeds: ProfItem[] = [];
   for (let i = 0; seeds.length < 4 && byWho.some((l) => i < l.length); i++) {
     for (const l of byWho) if (l[i] && seeds.length < 4 && !seeds.some((s) => tmKeyOf(s) === tmKeyOf(l[i]))) seeds.push(l[i]);
   }
-  const lists = await Promise.all(seeds.map((s) => traktRelated(env, s, () => imdbFor(env, s)).catch(() => [])));
+  const lists = await Promise.all(seeds.map((s) => traktRelated(env, s, () => imdbFor(env, s), b).catch(() => [])));
   const out: string[] = [];
   const used = new Set<string>();
   for (let i = 0; i < 10; i++) {
@@ -183,13 +184,13 @@ async function askModel(env: AiEnv, messages: { role: string; content: string }[
 }
 
 // Modelin verdiği adı TMDB'de bul. Ad ya da yıl tutmuyorsa film sayılmaz.
-async function resolve(env: AiEnv, p: Pick): Promise<TmItem | null> {
+async function resolve(env: AiEnv, p: Pick, b: Budget): Promise<TmItem | null> {
   const path = p.type === "tv" ? "/search/tv" : "/search/movie";
   const base = { query: p.title, language: TM_LANG, include_adult: "false" };
   const yearKey = p.type === "tv" ? "first_air_date_year" : "primary_release_year";
   let rows: any[] = [];
-  if (p.year) rows = (await tmFetch(env, path, { ...base, [yearKey]: p.year }, 24 * 3600).catch(() => null))?.results || [];
-  if (!rows.length) rows = (await tmFetch(env, path, base, 24 * 3600).catch(() => null))?.results || [];
+  if (p.year && b.take()) rows = (await tmFetch(env, path, { ...base, [yearKey]: p.year }, 24 * 3600).catch(() => null))?.results || [];
+  if (!rows.length && b.take()) rows = (await tmFetch(env, path, base, 24 * 3600).catch(() => null))?.results || [];
   const want = tmFold(p.title);
   let best: TmItem | null = null, bestScore = 0;
   rows.slice(0, 6).forEach((r, i) => {
@@ -254,7 +255,9 @@ export async function aiRecs(req: Request, env: AiEnv, acc: ProfileStore, me: st
     const knownNames = new Set<string>(not.map((t: string) => tmFold(t)));
     for (const items of profiles) for (const x of items) { known.add(tmKeyOf(x)); knownNames.add(tmFold(x.title)); }
 
-    const fans = await fanPicks(env, profiles, knownNames).catch(() => []);
+    // Dış istek hakkı: Trakt (en çok 8), denetim 1, adların aranması (en çok 32); kalan puanlara.
+    const budget = new Budget(RECS_BUDGET);
+    const fans = await fanPicks(env, profiles, knownNames, budget).catch(() => []);
     let picks: Pick[];
     try {
       picks = await askModel(env, [
@@ -269,8 +272,9 @@ export async function aiRecs(req: Request, env: AiEnv, acc: ProfileStore, me: st
     if (!picks.length) return json({ items: [] });
 
     // Anahtar yoksa ilk arama NoKey atar; onu yakalayıp anlaşılır hata verelim.
+    budget.take();
     await tmFetch(env, "/configuration", {}, 24 * 3600);
-    const found = await Promise.all(picks.map((p) => resolve(env, p).catch(() => null)));
+    const found = await Promise.all(picks.map((p) => resolve(env, p, budget).catch(() => null)));
     const all: (TmItem & { why: string; imdb?: number })[] = [];
     const used = new Set<string>();
     found.forEach((item, i) => {
@@ -281,7 +285,7 @@ export async function aiRecs(req: Request, env: AiEnv, acc: ProfileStore, me: st
       all.push({ ...item, why: picks[i].why });
     });
     // IMDb puanı (OMDb anahtarı varsa): çok oy almış ve puanı 5,5'in altında olanlar önerilmez.
-    const sc = await scoresFor(env, all.slice(0, SHOW + 4), (r) => imdbFor(env, r as { type: TmType; id: number })).catch(() => new Map());
+    const sc = await scoresFor(env, all.slice(0, SHOW + 4), (r) => imdbFor(env, r as { type: TmType; id: number }), undefined, budget).catch(() => new Map());
     const items = all.filter((x) => {
       const s = sc.get(tmKeyOf(x));
       if (s?.imdb) x.imdb = s.imdb;

@@ -20,6 +20,7 @@ function othersWithFile() { return members.filter((m) => m.id !== myId && m.file
 const BREAK_MS = 60000; // bu kadar durduysa mola sayılır: önce "hazır mısın" sorulur
 function requestPlay() {
   if (!fileLoaded) return;
+  if (ilkPlay()) return; // film ilk kez başlıyor: herkes "Hazırım" deyince (birlikte.js)
   const others = othersWithFile().filter((m) => !m.away);
   // Uzun mola: karşı taraf ekran başında mı bilinmez; hazır deyince birlikte başla.
   if (others.length && connected && state && !state.playing && serverNow() - state.serverTime > BREAK_MS) {
@@ -450,7 +451,12 @@ function renderRoomBar() {
   roomBarFn = null;
   const others = members.filter((m) => m.id !== myId);
   const away = others.find((m) => m.away);
-  if (ask && fileLoaded) {
+  const ilk = typeof ilkBar === "function" ? ilkBar() : null; // birlikte.js: ilk başlangıç
+  if (ilk) {
+    text = ilk.text;
+    btn = ilk.btn || "";
+    roomBarFn = ilk.fn || null;
+  } else if (ask && fileLoaded) {
     if (ask.id === myId) {
       const wait = others.filter((m) => m.file && !ask.ok.includes(m.id)).map((m) => m.name);
       text = `${wait.join(", ") || "Karşı taraf"} bekleniyor…`;
@@ -465,15 +471,18 @@ function renderRoomBar() {
     }
   } else if (hold) {
     const eta = hold.buf && typeof bufEtaText === "function" ? bufEtaText(hold.eta) : "";
+    // Tahmin oturduysa süre yerine saat (hazirlik.js).
+    const at = typeof saatBekle === "function" ? saatBekle(hold) : "";
+    const go = `${at} birlikte ${state && state.position > 60 ? "devam ediyoruz" : "başlıyoruz"}`;
     if (hold.id === myId && hold.buf) {
       // Film inerken izleniyor ve inen kısım sonuna kadar yetmiyor.
-      text = eta ? `Film iniyor · takılmadan izlemek için ${eta} bekleniyor` : "Film iniyor · takılmadan izlemek için bekleniyor";
+      text = at ? `Film iniyor · ${go}` : eta ? `Film iniyor · takılmadan izlemek için ${eta} bekleniyor` : "Film iniyor · takılmadan izlemek için bekleniyor";
       btn = "Beklemeden devam et";
       roomBarFn = () => { bufSkipNow(); send({ type: "stall", on: false }); };
     } else if (hold.id === myId) text = "Video takıldı · toparlanınca birlikte devam edecek";
     else {
       text = hold.buf
-        ? (eta ? `${hold.name}: filmi iniyor, ${eta} sonra birlikte devam edecek` : `${hold.name}: filmi iniyor, bekleniyor…`)
+        ? (at ? `${hold.name}: filmi iniyor · ${go}` : eta ? `${hold.name}: filmi iniyor, ${eta} sonra birlikte devam edecek` : `${hold.name}: filmi iniyor, bekleniyor…`)
         : `${hold.name}: video takıldı, bekleniyor…`;
       btn = "Devam et";
       roomBarFn = () => send({ type: "play", position: state ? state.position : video.currentTime });

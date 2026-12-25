@@ -124,7 +124,7 @@ video.addEventListener("error", () => { if (ac && !ac.loadPending) acClear(); })
 // ---------- Bekleme ekranı ----------
 // Torrent inerken ya da film odadan indirilirken boş oynatıcıda da aynı görünüm:
 // arkada filmin görseli, kartın üstünde filmin başlık logosu. torrent.js
-// renderTorrent() ve transfer.js renderDownload() çağırır; ad boşsa kaldırılır.
+// renderTorrent() ve transfer.js renderDownload() / renderOffer() çağırır; ad boşsa kaldırılır.
 const acWait = new Map();   // kart id -> { name, seq, on }
 let acWaitSeq = 0;
 
@@ -134,6 +134,8 @@ function acWaitArt(name, box) {
   const cur = acWait.get(box.id) || { name: "", seq: 0, on: false };
   if (cur.name === name) return;
   const s = { name, seq: ++acWaitSeq, on: false };
+  // Aynı film başka kartta görünüyorsa ("İndir ve izle" → indirme) görsel yanıp sönmesin.
+  if (name) for (const o of acWait.values()) if (o.on && o.name === name) Object.assign(s, { on: true, img: o.img, poster: o.poster });
   acWait.set(box.id, s);
   box.querySelector(".acHead")?.remove();
   box.classList.remove("acHasHead");

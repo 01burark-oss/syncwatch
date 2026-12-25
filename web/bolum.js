@@ -195,6 +195,12 @@ function airFilmDraw(item) {
   p.delete("dizi");
   const q = p.toString();
   history.replaceState(history.state, "", location.pathname + (q ? "?" + q : "") + location.hash);
+  swDizi(id);
+})();
+// Uygulama açıkken bildirime dokunulunca kabuk da bunu çağırır (mobile lib.rs):
+// sayfa yeniden yüklenmez, odadaki film sürer.
+function swDizi(id) {
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); // kart tam ekranın altında kalmasın
   // Giriş yapılınca (alt çubuk görününce) kartı aç.
   let tries = 0;
   const go = async () => {
@@ -204,4 +210,4 @@ function airFilmDraw(item) {
     if (!d.error) openFilm({ id: d.id, type: "tv", title: d.title, year: d.year, poster: d.poster, rating: d.rating, overview: d.overview });
   };
   go();
-})();
+}

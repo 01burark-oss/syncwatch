@@ -1,0 +1,48 @@
+/* Film sonunda (jenerik başlayınca) çıkan küçük kart (endask.js). Kurtarma kodu gibi pencerelerin .endAsk biçimi style.css'te. */
+.endSon {
+  position: absolute; z-index: 11;
+  right: calc(14px + env(safe-area-inset-right)); bottom: calc(var(--ctrlH, 76px) + 14px);
+  display: grid; gap: var(--sp-3, 12px); width: min(340px, calc(100% - 28px));
+  max-height: calc(100% - var(--ctrlH, 76px) - 28px); overflow-y: auto; overscroll-behavior: contain;
+  padding: 12px 14px 14px; border-radius: var(--radius); background: #141414;
+  box-shadow: var(--shadow-pop);
+  opacity: 0; transform: translateY(12px);
+  transition: opacity var(--dur-2, .2s) ease, transform var(--dur-3, .25s) var(--ease-out, ease);
+}
+.endSon.open { opacity: 1; transform: none; }
+.endSon.bekle, html.pipMode .endSon { display: none; }
+.dockOpen .endSon { right: calc(min(340px, 40vw) + 34px); width: min(340px, calc(60vw - 48px)); }
+/* Telefon dik: videonun altında, sohbetin üstünde */
+.endSon.alt { position: relative; right: auto; bottom: auto; width: auto; max-height: none; flex: none; margin: 0 12px; background: var(--surface); box-shadow: none; }
+
+.endSonHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; }
+.endSonHead strong { font-size: 15px; font-weight: 600; }
+.endSonX { flex: none; width: 32px; height: 32px; padding: 0; margin: 0 -4px 0 0; display: grid; place-items: center; border-radius: 50%; position: relative; }
+.endSonX svg { width: 16px; height: 16px; }
+.endSonX::before { content: ""; position: absolute; inset: -6px; }
+.endSonRow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.endSon.alt .endSonRow { grid-template-columns: repeat(3, minmax(0, 92px)); gap: 12px; } /* sohbete yer kalsın */
+.endSonDisk { display: flex; align-items: center; gap: 8px; min-height: 36px; font-size: 13px; color: var(--muted); }
+.endSonDisk > span { flex: 1; min-width: 0; }
+.endSonDisk b { color: var(--text); font-weight: 500; }
+.endSonBtn { flex: none; min-height: 36px; padding: 0 14px; border-radius: 99px; background: var(--surface-2); color: var(--text); font-size: 13px; font-weight: 500; }
+.endSonDel { background: var(--accent); color: var(--accent-ink); }
+.endSonBtn:disabled { opacity: .6; cursor: default; }
+
+/* "Jeneriği atla" (intro.js) kartın soluna geçer; kartın üstte durduğu dik tam ekranda yerinde kalır. */
+.videoWrap.endSonVar .introSkip { right: calc(28px + env(safe-area-inset-right) + min(340px, 100% - 28px)); }
+@media (max-height: 480px) { .videoWrap.endSonVar .introSkip { right: calc(28px + env(safe-area-inset-right) + min(244px, 100% - 28px)); } }
+@media (orientation: portrait) and (max-width: 600px) { .videoWrap.endSonVar .introSkip { right: 16px; } }
+
+/* Yan tutulan telefon: alçak ekranda afişler küçülür */
+@media (max-height: 480px) {
+  .endSon:not(.alt) { width: min(244px, calc(100% - 28px)); gap: 6px; padding: 8px 12px 10px; }
+  .endSon:not(.alt) .tile small { display: none; }
+}
+/* Telefon dik ve tam ekran: köşedeki ikiniz görünsün diye kart videonun üstündeki boşlukta */
+@media (orientation: portrait) and (max-width: 600px) {
+  .endSon:not(.alt) { bottom: auto; top: calc(52px + env(safe-area-inset-top)); width: min(324px, calc(100% - 28px)); }
+  .endSon:not(.alt) .endSonRow { grid-template-columns: repeat(3, minmax(0, 92px)); }
+}
+html.calm .endSon { transition: none; transform: none; }
+@media (prefers-reduced-motion: reduce) { .endSon { transition: none; transform: none; } }

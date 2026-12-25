@@ -235,6 +235,16 @@ body:not(.immersive) .videoWrap:not(.empty) { background: #141414; box-shadow: i
   .msg.mine .msgTime { left: auto; right: calc(100% + 8px); }
   .msg:hover .msgTime { opacity: 1; }
 }
+/* Gönderildi ama sunucudan henüz dönmedi: soluk; 3 sn geçtiyse yanında küçük saat */
+.msg { transition: opacity .2s ease; }
+.msg.yolda { opacity: .6; }
+.msg.yolda.gec::before {
+  content: ""; position: absolute; right: calc(100% + 8px); bottom: 9px; width: 14px; height: 14px;
+  background: var(--text);
+  -webkit-mask: var(--saat) center / contain no-repeat; mask: var(--saat) center / contain no-repeat;
+  --saat: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 7v5l3 2'/%3E%3C/svg%3E");
+}
+@media (hover: hover) and (pointer: fine) { .msg.yolda .msgTime { visibility: hidden; } }
 .who { font-size: 12px; color: var(--muted); margin: 8px 4px 0; }
 .who.mine { align-self: flex-end; }
 .sys { align-self: center; font-size: 12px; color: var(--muted); margin: 8px 0; }

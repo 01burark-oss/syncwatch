@@ -2,8 +2,9 @@
 // Tarayıcı MKV'deki altyazı izlerini hiç göstermez; burada dosyanın kendisi
 // okunur:
 // - mkvProbe: baştaki bilgiler (izler, ekli yazı tipleri, dizin). Hızlıdır.
-// - mkvScan: kümeleri (Cluster) sırayla okuyup seçilen izin satırlarını verir.
-//   Cihazdaki dosyada baştan sona hızla gider. İnerken izlenen akışta (torrent,
+// - mkvScan: seçilen izin satırlarını verir. Cihazdaki dosyada önce dizindeki
+//   altyazı kayıtlarından yalnızca o satırlar okunur (bkz. fromIndex); dizinin tam
+//   olduğu kanıtlanamazsa kümeler (Cluster) baştan sona okunur. İnerken izlenen akışta (torrent,
 //   odadan indirme) oynatılan yerin en fazla ~1 dk ilerisine kadar okur, böylece
 //   indirmenin sırasını bozmaz; ileri sarılınca dizinle oraya atlar.
 // Kaynak: File/Blob ya da { url, size }.
@@ -19,6 +20,9 @@ const MKV = {
   Cluster: 0x1F43B675, Timestamp: 0xE7, SimpleBlock: 0xA3, BlockGroup: 0xA0, Block: 0xA1, BlockDuration: 0x9B,
   Cues: 0x1C53BB6B, CuePoint: 0xBB, CueTime: 0xB3, CueTrackPositions: 0xB7, CueClusterPosition: 0xF1,
   Tags: 0x1254C367, Chapters: 0x1043A770,
+  WritingApp: 0x5741, TrackUID: 0x73C5, CRC32: 0xBF, CueTrack: 0xF7, CueRelativePosition: 0xF0,
+  EditionEntry: 0x45B9, EditionFlagOrdered: 0x45DD, ChapterAtom: 0xB6, ChapterTimeStart: 0x91, ChapterDisplay: 0x80, ChapString: 0x85,
+  Tag: 0x7373, Targets: 0x63C0, TagTrackUID: 0x63C5, SimpleTag: 0x67C8, TagName: 0x45A3, TagString: 0x4487,
 };
 // Segment'in doğrudan altındaki öğeler: boyutu bilinmeyen bir küme bunlardan biri gelince biter.
 const MKV_TOP = new Set([MKV.SeekHead, MKV.Info, MKV.Tracks, MKV.Attachments, MKV.Cluster, MKV.Cues, MKV.Tags, MKV.Chapters]);
@@ -116,7 +120,7 @@ async function mkvProbe(src) {
     if (!s || s.id !== MKV.Segment) return null;
     const seg = e.hl + e.size + s.hl;
     const segEnd = s.size < 0 ? rd.size : Math.min(rd.size, seg + s.size);
-    const info = { tracks: [], fonts: [], scale: 1e6, seg, firstCluster: 0, cuesPos: 0, size: rd.size };
+    const info = { tracks: [], fonts: [], scale: 1e6, seg, firstCluster: 0, cuesPos: 0, tagsPos: 0, chapPos: 0, app: "", whole: s.size >= 0 && seg + s.size <= rd.size, size: rd.size };
     const seek = {};
     const done = new Set();
     const readEl = async (pos, h) => rd.read(pos + h.hl, h.size);
@@ -136,7 +140,10 @@ async function mkvProbe(src) {
       } else if (h.id === MKV.Info && h.size < 1e6) {
         done.add(h.id);
         const b = await readEl(pos, h);
-        for (const c of mkvKids(b, 0, b.length)) if (c.id === MKV.TimestampScale) info.scale = mkvUint(b, c.at, c.size) || 1e6;
+        for (const c of mkvKids(b, 0, b.length)) {
+          if (c.id === MKV.TimestampScale) info.scale = mkvUint(b, c.at, c.size) || 1e6;
+          else if (c.id === MKV.WritingApp) info.app = mkvStr(b, c.at, c.size);
+        }
       } else if (h.id === MKV.Tracks && h.size < 8e6) {
         done.add(h.id);
         info.tracks = await mkvTracks(await readEl(pos, h));
@@ -146,6 +153,10 @@ async function mkvProbe(src) {
       } else if (h.id === MKV.Cues) {
         done.add(h.id);
         info.cuesPos = pos;
+      } else if (h.id === MKV.Tags) {
+        info.tagsPos = pos;
+      } else if (h.id === MKV.Chapters) {
+        info.chapPos = pos;
       }
     };
     let pos = seg;
@@ -163,6 +174,9 @@ async function mkvProbe(src) {
       const h = mkvHead(await rd.read(seek[id], 16), 0);
       if (h && h.id === id && h.size >= 0) await handle(seek[id], h);
     }
+    // Etiketlerin yalnızca yeri: içeriği dizin sınanırken okunur (akışta hiç istenmez).
+    if (!info.tagsPos && seek[MKV.Tags] < rd.size) info.tagsPos = seek[MKV.Tags];
+    if (!info.chapPos && seek[MKV.Chapters] < rd.size) info.chapPos = seek[MKV.Chapters];
     if (!info.firstCluster) return info.tracks.length ? info : null;
     return info;
   } finally {
@@ -178,6 +192,7 @@ async function mkvTracks(b) {
     let priv = null, enc = null;
     for (const c of mkvKids(b, t.at, t.at + t.size)) {
       if (c.id === MKV.TrackNumber) tr.num = mkvUint(b, c.at, c.size);
+      else if (c.id === MKV.TrackUID) tr.uid = mkvHex(b, c.at, c.size);
       else if (c.id === MKV.TrackType) tr.type = mkvUint(b, c.at, c.size);
       else if (c.id === MKV.CodecID) tr.codec = mkvStr(b, c.at, c.size);
       else if (c.id === MKV.CodecPrivate) priv = b.slice(c.at, c.at + c.size);
@@ -303,6 +318,119 @@ async function mkvCues(rd, info) {
   return out.filter((x, i) => !i || x.pos !== out[i - 1].pos);
 }
 
+// Bölüm işaretleri: [{ t (sn), name }] sıralı; yoksa boş (jenerik.js kullanır).
+async function mkvChapters(src, info) {
+  const rd = mkvReader(src);
+  try {
+    const b = await mkvTop(rd, info.chapPos, MKV.Chapters);
+    const out = [];
+    for (const ed of b ? mkvKids(b, 0, b.length) : []) {
+      if (ed.id !== MKV.EditionEntry) continue;
+      const kids = [...mkvKids(b, ed.at, ed.at + ed.size)];
+      // Sıralı sürümde (parçalı dosya) zamanlar bu dosyanın zamanı değildir.
+      if (kids.some((k) => k.id === MKV.EditionFlagOrdered && mkvUint(b, k.at, k.size))) continue;
+      for (const a of kids) {
+        if (a.id !== MKV.ChapterAtom) continue;
+        let t = -1, name = "";
+        for (const c of mkvKids(b, a.at, a.at + a.size)) {
+          if (c.id === MKV.ChapterTimeStart) t = mkvUint(b, c.at, c.size) / 1e9;
+          else if (c.id === MKV.ChapterDisplay && !name) {
+            for (const d of mkvKids(b, c.at, c.at + c.size)) if (d.id === MKV.ChapString) name = mkvStr(b, d.at, d.size);
+          }
+        }
+        if (t >= 0) out.push({ t, name });
+      }
+      if (out.length) break;
+    }
+    return out.sort((x, y) => x.t - y.t);
+  } finally {
+    if (rd.abort) rd.abort();
+  }
+}
+
+// ---------- Dizindeki altyazı kayıtları ----------
+function mkvHex(b, i, n) { let s = ""; for (let k = 0; k < n; k++) s += b[i + k].toString(16).padStart(2, "0"); return s.replace(/^0+/, ""); }
+// Çocukların tümü; öğe sonuna kadar düzgün okunamıyorsa null.
+function mkvAll(b, i, end) {
+  const out = [...mkvKids(b, i, end)];
+  const last = out[out.length - 1];
+  return (last ? last.at + last.size : i) === end ? out : null;
+}
+function mkvCrc(b, i, end) {
+  let c = -1;
+  for (; i < end; i++) { c ^= b[i]; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xEDB88320 : c >>> 1; }
+  return ~c >>> 0;
+}
+async function mkvTop(rd, pos, id) {
+  if (!pos || pos >= rd.size) return null;
+  const h = mkvHead(await rd.read(pos, 16), 0);
+  if (!h || h.id !== id || h.size < 0 || h.size > 8e6 || pos + h.hl + h.size > rd.size) return null;
+  return rd.read(pos + h.hl, h.size);
+}
+// Seçilen izin kayıtları: { pts: [{ t (ham), cl, rel }] dosya sırasıyla, clusters, crc }.
+// Dizin yok, bozuk ya da bir kaydın küme içi yeri yazılmamışsa null.
+async function mkvTrackCues(rd, info, num) {
+  const b = await mkvTop(rd, info.cuesPos, MKV.Cues);
+  const top = b && mkvAll(b, 0, b.length);
+  if (!top) return null;
+  const pts = [], clusters = new Set();
+  let crc = false;
+  for (const cp of top) {
+    if (cp.id === MKV.CRC32 && cp.size === 4 && cp.at + 4 <= b.length) {
+      const want = (b[cp.at] | b[cp.at + 1] << 8 | b[cp.at + 2] << 16 | b[cp.at + 3] << 24) >>> 0;
+      if (cp !== top[0] || want !== mkvCrc(b, cp.at + 4, b.length)) return null;
+      crc = true;
+    }
+    if (cp.id !== MKV.CuePoint) continue;
+    const kids = mkvAll(b, cp.at, cp.at + cp.size);
+    if (!kids) return null;
+    const time = kids.find((c) => c.id === MKV.CueTime);
+    for (const c of kids) {
+      if (c.id !== MKV.CueTrackPositions) continue;
+      let n = 0, cl = -1, rel = -1;
+      for (const d of mkvAll(b, c.at, c.at + c.size) || []) {
+        if (d.id === MKV.CueTrack) n = mkvUint(b, d.at, d.size);
+        else if (d.id === MKV.CueClusterPosition) cl = info.seg + mkvUint(b, d.at, d.size);
+        else if (d.id === MKV.CueRelativePosition) rel = mkvUint(b, d.at, d.size);
+      }
+      if (!n || cl < 0) return null;
+      clusters.add(cl);
+      if (n !== num) continue;
+      if (!time || rel < 0) return null;
+      pts.push({ t: mkvUint(b, time.at, time.size), cl, rel });
+    }
+  }
+  pts.sort((x, y) => x.cl - y.cl || x.rel - y.rel);
+  return { pts, clusters: [...clusters].sort((x, y) => x - y), crc };
+}
+// Dosyayı yazan programın iz için bıraktığı sayılar: { frames, end (ms) }, yoksa -1.
+async function mkvTrackStats(rd, info, uid) {
+  const out = { frames: -1, end: -1 };
+  const b = uid ? await mkvTop(rd, info.tagsPos, MKV.Tags) : null;
+  if (!b) return out;
+  const put = (k, v) => { out[k] = out[k] === -1 || out[k] === v ? v : NaN; }; // çelişki: hiçbir şeye eşit değil
+  for (const tag of mkvKids(b, 0, b.length)) {
+    if (tag.id !== MKV.Tag) continue;
+    const kids = [...mkvKids(b, tag.at, tag.at + tag.size)];
+    const ours = kids.some((t) => t.id === MKV.Targets && [...mkvKids(b, t.at, t.at + t.size)].some((u) => u.id === MKV.TagTrackUID && mkvHex(b, u.at, u.size) === uid));
+    if (!ours) continue;
+    for (const st of kids) {
+      if (st.id !== MKV.SimpleTag) continue;
+      let name = "", val = "";
+      for (const c of mkvKids(b, st.at, st.at + st.size)) {
+        if (c.id === MKV.TagName) name = mkvStr(b, c.at, c.size);
+        else if (c.id === MKV.TagString) val = mkvStr(b, c.at, c.size);
+      }
+      if (name === "NUMBER_OF_FRAMES") put("frames", Number(val));
+      else if (name === "DURATION") {
+        const m = /^(\d+):(\d+):(\d+(?:\.\d+)?)$/.exec(val);
+        put("end", m ? (m[1] * 3600 + m[2] * 60 + +m[3]) * 1000 : NaN);
+      }
+    }
+  }
+  return out;
+}
+
 // ---------- Kümeleri tarama ----------
 // opts: { track, onEvents(list), getTime() (akışta: oynatılan sn), lead (sn) }
 // Olay: { start, end (sn), data (ham blok metni), order }
@@ -312,16 +440,19 @@ function mkvScan(src, info, opts) {
   let stopped = false;
   const tr = opts.track;
   const isUrl = !!rd.url;
-  const WIN = isUrl ? 1024 * 1024 : 4 * 1024 * 1024;
+  const SCAN_WIN = isUrl ? 1024 * 1024 : 4 * 1024 * 1024;
+  let win = SCAN_WIN;
   const LEAD = opts.lead || 75;
   const seen = new Set();
+  const given = new Set(); // dizinden okunup verilmiş satırlar
+  const evKey = (e) => `${e.startMs}|${e.order}|${e.data.length}`;
   const ranges = []; // taranmış [a, b) bayt aralıkları
   let buf = new Uint8Array(0), bufPos = 0;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   async function ensure(pos, len) {
     if (pos >= bufPos && pos + len <= bufPos + buf.length) return;
-    const want = Math.max(len, WIN);
+    const want = Math.max(len, win);
     buf = await rd.read(pos, Math.min(want, rd.size - pos));
     bufPos = pos;
   }
@@ -351,10 +482,11 @@ function mkvScan(src, info, opts) {
     const durMs = durTicks >= 0 ? Math.round(durTicks * info.scale / 1e6) : 4000;
     const text = mkvDec.decode(data);
     const order = tr.kind === "ass" ? parseInt(text, 10) : startMs;
-    const key = `${startMs}|${order}|${text.length}`;
+    const ev = { start: startMs / 1000, end: (startMs + durMs) / 1000, startMs, durMs, data: text, order };
+    const key = evKey(ev);
     if (seen.has(key)) return null;
     seen.add(key);
-    return { start: startMs / 1000, end: (startMs + durMs) / 1000, startMs, durMs, data: text, order };
+    return ev;
   }
 
   // Bir kümeyi okur; dönüş: kümenin sonu (bayt) ve bulunan olaylar.
@@ -404,7 +536,158 @@ function mkvScan(src, info, opts) {
     return { next: end < rd.size ? end : -1, events };
   }
 
+  // Dizindeki kayıtlardan yalnızca bu izin satırlarını okur. Dizinin TAM olduğu
+  // kanıtlanamazsa null döner ve baştan sona taranır (eksik altyazı göstermektense yavaş):
+  // - Dosyayı yazan program izdeki satır sayısını etikete yazmışsa (mkvmerge): sayı tutmalı.
+  // - ffmpeg sayı yazmaz ama her altyazı satırını dizine koyar (matroskaenc.c, 3.0-8.0) ve
+  //   dizini CRC ile imzalar. Yine de her satırın ardındaki bloklara bakılır, son satırın
+  //   bitişi izin süresiyle, ASS'te satır numaraları 0..n-1 ile karşılaştırılır, en uzun
+  //   boşluklardan birkaç küme de tümüyle denetlenir.
+  // - Başka programlar: tarama.
+  async function fromIndex() {
+    const idx = await mkvTrackCues(rd, info, tr.num);
+    if (!idx || !idx.pts.length) return null;
+    const { pts } = idx;
+    const st = await mkvTrackStats(rd, info, tr.uid);
+    const lavf = /^Lavf/.test(info.app);
+    if (st.frames !== pts.length && !(lavf && st.frames === -1)) return null;
+    if (lavf && !(idx.crc && info.whole && st.end >= 0)) return null;
+    // Çok sık satır (karaoke efektleri): tek küçük okuma ~64 KB taramak kadar sürer, atlamak kazandırmaz.
+    if (pts.length * 65536 > rd.size || (lavf && pts.length > 4000)) return null;
+    const known = new Set(pts.map((p) => p.cl + ":" + p.rel));
+    if (known.size !== pts.length) return null;
+    const heads = new Map();
+    const elem = async (pos) => {
+      if (pos + 2 > rd.size) return null;
+      await ensure(pos, Math.min(16, rd.size - pos));
+      return mkvHead(buf, at(pos));
+    };
+    const head = async (pos) => {
+      if (heads.has(pos)) return heads.get(pos);
+      const h = await elem(pos);
+      if (!h || h.id !== MKV.Cluster || h.size < 0 || pos + h.hl + h.size > rd.size) return null;
+      const r = { body: pos + h.hl, end: pos + h.hl + h.size, ts: -1 };
+      for (let p = r.body, k = 0; p < r.end && k < 4 && r.ts < 0; k++) {
+        const c = await elem(p);
+        if (!c || c.size < 0) return null;
+        if (c.id === MKV.Timestamp) { await ensure(p + c.hl, c.size); r.ts = mkvUint(buf, at(p + c.hl), c.size); }
+        p += c.hl + c.size;
+      }
+      if (r.ts < 0) return null;
+      heads.set(pos, r);
+      return r;
+    };
+    // Öğe bir bloksa { at, size, num, dur, next }; değilse num 0. Okunamıyorsa null.
+    const blockAt = async (pos, end) => {
+      const c = await elem(pos);
+      if (!c || c.size < 0 || pos + c.hl + c.size > end) return null;
+      const r = { at: pos + c.hl, size: c.size, num: 0, dur: -1, next: pos + c.hl + c.size };
+      if (c.id === MKV.BlockGroup) {
+        let found = false;
+        for (let q = r.at; q < r.next;) {
+          const d = await elem(q);
+          if (!d || d.size < 0) return null;
+          if (d.id === MKV.Block) { r.at = q + d.hl; r.size = d.size; found = true; }
+          else if (d.id === MKV.BlockDuration) { await ensure(q + d.hl, d.size); r.dur = mkvUint(buf, at(q + d.hl), d.size); }
+          q += d.hl + d.size;
+        }
+        if (!found) return null;
+      } else if (c.id !== MKV.SimpleBlock) return r;
+      await ensure(r.at, Math.min(r.size, 12));
+      const tn = mkvVint(buf, at(r.at), false);
+      if (!tn) return null;
+      r.num = tn.v;
+      r.rel = (buf[at(r.at) + tn.n] << 24 >> 16) | buf[at(r.at) + tn.n + 1];
+      r.laced = !!(buf[at(r.at) + tn.n + 2] & 6);
+      return r;
+    };
+    const missing = (cl, h, pos, b) => b.num === tr.num && !known.has(cl + ":" + (pos - h.body));
+
+    win = 4096;
+    // Önce oynatılan yerin satırları, sonra baştakiler (aynı anda başlayanlar ayrılmaz).
+    const now = opts.getTime ? (opts.getTime() - 15) * 1e9 / info.scale : 0;
+    const from = Math.max(0, pts.findIndex((p, i) => p.t >= now && (!i || pts[i - 1].t !== p.t)));
+    const list = [...pts.slice(from), ...pts.slice(0, from)];
+    // Küçük okumalar yan yana istenir; tek tek beklemek telefonda saniyeler sürer.
+    const GRUP = 32;
+    const ahead = new Map();
+    const fetchAll = async (at, len) => {
+      ahead.clear();
+      const got = await Promise.all(at.map((x) => (x < rd.size ? rd.read(x, Math.min(len, rd.size - x)) : null)));
+      at.forEach((x, k) => { if (got[k]) ahead.set(x, got[k]); });
+    };
+    const use = (pos) => { const w = ahead.get(pos); if (w) { buf = w; bufPos = pos; } };
+    const events = [];
+    let sent = 0;
+    const give = () => { const l = events.slice(sent); sent = events.length; for (const e of l) given.add(evKey(e)); if (l.length) opts.onEvents(l); };
+    for (let i = 0; i < list.length; i++) {
+      if (stopped) return null;
+      const p = list[i];
+      if (i % GRUP === 0) {
+        // Buraya kadarkiler doğrulanmış satırlardır; bir sınama sonradan tutmazsa tarama yalnızca eksikleri ekler.
+        give();
+        const part = list.slice(i, i + GRUP);
+        const cls = [...new Set(part.map((x) => x.cl))].filter((c) => !heads.has(c));
+        await fetchAll(cls, 64);
+        for (const c of cls) { use(c); if (!await head(c)) return null; }
+        await fetchAll(part.map((x) => heads.get(x.cl).body + x.rel), 4096);
+      }
+      use(heads.get(p.cl).body + p.rel);
+      const h = await head(p.cl);
+      const b = h && await blockAt(h.body + p.rel, h.end);
+      if (!b || b.num !== tr.num || b.laced || Math.abs(h.ts + b.rel - p.t) > 1) return null;
+      const ev = await block(b.at, b.size, h.ts, b.dur);
+      if (ev) events.push(ev);
+      if (!lavf) continue;
+      // Hemen ardında dizine yazılmamış satır var mı (küme sınırını geçebilir)?
+      let cl = p.cl, ch = h, q = b.next;
+      for (let k = 0; k < 3; k++) {
+        if (q >= ch.end) {
+          const nh = await head(ch.end);
+          if (!nh) break; // son küme
+          cl = ch.end; ch = nh; q = nh.body;
+        }
+        const nb = await blockAt(q, ch.end);
+        if (!nb || missing(cl, ch, q, nb)) return null;
+        q = nb.next;
+      }
+    }
+    if (lavf) {
+      const end = events.reduce((m, e) => Math.max(m, e.startMs + e.durMs), 0);
+      if (Math.abs(end - st.end) > 2) return null;
+      if (tr.kind === "ass") {
+        const nums = new Set(events.map((e) => e.order));
+        for (let i = 0; i < pts.length; i++) if (!nums.has(i)) return null;
+      }
+      // Baştaki ve sondaki küme ile altyazısız en uzun boşlukların ortasındakiler.
+      const used = [info.firstCluster, ...new Set(pts.map((p) => p.cl)), info.size];
+      const gaps = used.slice(1).map((e, i) => ({ mid: (used[i] + e) / 2, len: e - used[i] })).sort((a, b) => b.len - a.len).slice(0, 4);
+      const near = (x) => idx.clusters.reduce((m, c) => (Math.abs(c - x) < Math.abs(m - x) ? c : m));
+      win = 1024 * 1024;
+      for (const cl of new Set([info.firstCluster, idx.clusters[idx.clusters.length - 1], ...gaps.map((g) => near(g.mid))])) {
+        const h = await head(cl);
+        if (!h) return null;
+        for (let q = h.body; q < h.end;) {
+          if (stopped) return null;
+          const b = await blockAt(q, h.end);
+          if (!b || missing(cl, h, q, b)) return null;
+          q = b.next;
+        }
+      }
+    }
+    give();
+    return true;
+  }
+
   const done = (async () => {
+    if (!isUrl) {
+      if (await fromIndex().catch(() => null) || stopped) return;
+      // Kuşkulu dizin: tümünü tara (verilmiş satırlar `seen` ile yinelenmez).
+      seen.clear();
+      for (const k of given) seen.add(k);
+      win = SCAN_WIN;
+      buf = new Uint8Array(0); bufPos = 0;
+    }
     let pos = info.firstCluster;
     const cues = isUrl ? await mkvCues(rd, info).catch(() => []) : [];
     const cueBefore = (t) => { let r = null; for (const c of cues) { if (c.t <= t) { if (!r || c.t > r.t) r = c; } } return r; };

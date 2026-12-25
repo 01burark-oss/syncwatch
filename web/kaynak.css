@@ -54,6 +54,10 @@
 .dlMini .mSub { font-size: 12px; color: var(--muted); }
 .dlMini .dlMiniBar { grid-area: bar; width: 100%; min-width: 0; }
 .dlMini > button { grid-area: btn; white-space: nowrap; }
+/* Sıradaki bölüm arkada iniyor (siradaki.js): tek satır, göze batmasın. */
+.siraMini { display: flex; align-items: center; gap: 6px; padding: 0 18px; font-size: 13px; color: var(--muted); }
+.siraMini[hidden] { display: none; }
+.siraMini button { border: 0; background: none; color: var(--text); font: inherit; font-weight: 500; padding: 8px 6px; margin: 0 -2px; cursor: pointer; }
 .dlMini > button.primary { min-height: 36px; padding: 0 16px; border-radius: 99px; font-size: 14px; }
 
 /* Az hareket / hareketi azalt: parıltı yok, çubuk kısa sürede yerine geçer. */

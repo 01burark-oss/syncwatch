@@ -175,7 +175,9 @@ function dlsOpen(dl) {
     checkFiles();
     s.buf = { size: s.size, sequential: true, have: () => (s.file ? s.size : s.dl.sink.available ? s.dl.sink.available() : 0), done: () => !!s.file,
       // Şeritler parçaları sıra dışı getirir; hız toplam inenden ölçülür.
-      progress: () => s.dl.received };
+      progress: () => s.dl.received,
+      // İndirmenin film açılmadan önce ölçülmüş hızı: eşik sıfırdan ölçmeyi beklemez.
+      seed: () => { const d = s.dl, sn = (performance.now() - (d.ilkT || Infinity)) / 1000; return sn >= 1.5 ? (d.received - d.ilkB) / sn : -1; } };
     if (typeof bufSet === "function") bufSet(s.buf);
     diag(`inerken izleme açıldı ${video.videoWidth}x${video.videoHeight} ${Math.round(video.duration)}sn`);
     renderDownload();
@@ -206,10 +208,11 @@ function dlsOpen(dl) {
   renderDownload();
 }
 
-// İndirme ilerledikçe: açılabilecek hale geldiyse filmi aç.
-setInterval(() => {
+// İndirme ilerledikçe: açılabilecek hale geldiyse filmi aç. transfer.js her yeni
+// parçada çağırır; saniyelik yoklama başka video kapanınca vb. için durur.
+function dlsAcilabilir() {
   const dl = download;
-  if (dls) { dlsStillOurs(); return; }
+  if (dls) return;
   if (!dl || dl.state !== "receiving" || !dlsOk || dl.noStream || dl.streaming) return;
   if (fileLoaded || linkMode || myFileObj) return; // başka bir şey izleniyor
   const sink = dl.sink;
@@ -217,7 +220,8 @@ setInterval(() => {
   if (dl.source !== "cloud" && !dl.plan) return; // eski sürüm gönderici: aralık istenemez
   if (sink.available() < Math.min(DLS_MIN_START, dl.file.size)) return;
   dlsOpen(dl);
-}, 1000);
+}
+setInterval(() => { if (dls) dlsStillOurs(); else dlsAcilabilir(); }, 1000);
 
 // "Devam et" yeni bir indirme nesnesi kurar: aynı dosyaysa akış ona bağlanır.
 function dlStreamAdopt(dl) {

@@ -827,7 +827,7 @@ async function cwOnEnd() {
   if (cwLocalNext(next) || cwTorrentCan()) cwShowCard(next, "count");
   else cwShowCard(next, "manual");
 }
-// Sıradaki bölüm elde varsa geri sayım hemen başlar (endask.js bu sırada sormaz);
+// Sıradaki bölüm elde varsa geri sayım hemen başlar (endask.js kartı bekler);
 // sıradaki bölüm bilgisi henüz gelmediyse gelince gösterilir.
 function cwEndSync() {
   const dur = video.duration;

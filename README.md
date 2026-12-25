@@ -20,9 +20,10 @@ Her şey Cloudflare'de çalışır, ayrı bir sunucu yoktur.
 - **Dosya kontrolü:** İki tarafın dosyasının süresi farklıysa uyarı çıkar.
 - **Altyazı:** `.srt`, `.vtt` ya da `.ass`/`.ssa` dosyası yerelden yüklenir. `.ass` altyazılar (anime) renk, konum, yazı tipi ve efektleriyle gerçek haliyle çizilir (JASSUB, libass). MKV'nin içindeki altyazılar (ASS ya da düz SRT) ve ekli yazı tipleri de okunur; videoda Türkçe altyazı varsa kendiliğinden açılır.
 - **iPhone:** Safari kullanıcı dokunmadan video başlatmadığı için dosya seçildikten sonra bir kez "Hazırım" butonuna basılır.
-- Biri odadan çıkarsa video herkeste durur.
+- Biri odadan çıkarsa video herkeste durur. Filmi açmamış ikinci bir cihazın çıkması ya da aynı hesabın filmi başka cihazda izlemeyi sürdürmesi durdurmaz.
 - **Kısa kopmalar:** Bağlantısı kendiliğinden kopan kişi 15 saniye beklenir. O sürede dönerse film hiç durmaz, sesli sohbet ve kamera da kopmaz. Dönmezse film onun kaldığı yere alınıp durur.
 - **Takılma:** Birinin videosu 2,5 saniyeden uzun ilerlemezse film herkeste onun olduğu yerde bekler, toparlanınca birlikte devam eder.
+- **İlk başlangıç:** Film henüz oynamadıysa ikiniz de "Hazırım" deyince 3-2-1 kendiliğinden başlar. Basış 3 dakikada eskir; biri "Hazırım" demeden film başlamaz (bekleyen isterse "Hemen başlat" der).
 - **Mola:** Film 1 dakikadan uzun durduysa oynat'a basan "hazır mısın" diye sorar; karşı taraf "Hazırım" deyince 3-2-1 ile başlar.
 - **Sohbet geçmişi:** Son 200 mesaj odada saklanır; sayfa yenilenince ya da bağlantı kopunca kaybolmaz.
 - **İzleme listesi:** Üstteki liste butonu. Sıradakiler elle eklenir, sonuna kadar izlenen film kendiliğinden "İzlediklerimiz"e geçer.
@@ -76,19 +77,20 @@ Sesi AC3, E-AC3 (Dolby Digital / DDP), DTS ya da TrueHD olan MKV ve MP4'lerde se
 
 Bağlantı: `/ws?room=<oda>&cid=<sekme kimliği>`
 
-ICE/TURN: `GET /api/ice`. Dosya uçları: `POST /api/upload/start`, `PUT /api/upload/part`, `POST /api/upload/complete`, `POST /api/upload/abort`, `GET /api/files/<key>` (Range destekli). Bağlantı ölçümü: `POST /api/olcum`, `GET /api/olcum?u=<ad>` (yalnızca kendin ve arkadaşların).
+ICE/TURN: `GET /api/ice`. Dosya uçları: `POST /api/upload/start`, `PUT /api/upload/part`, `POST /api/upload/complete`, `POST /api/upload/abort`, `GET /api/files/<key>` (Range destekli). Bağlantı ölçümü: `POST /api/olcum`, `GET /api/olcum?u=<ad>` (yalnızca kendin ve arkadaşların). Davet cevabı: `POST /api/davet/cevap` `{k}` (giriş istemez; `k` davet bildirimindeki tek kullanımlık anahtar).
 
 | İstemci → sunucu | Açıklama |
 |---|---|
 | `{type:"play"\|"pause"\|"seek", position, at?}` | Oynatma eylemi. `at`: eylemin anı (sunucu saatiyle, ms); sunucu son 1,5 sn içindeyse konumu o ana yazar |
-| `{type:"chat", text}` | Sohbet mesajı |
-| `{type:"file", file:{name,size,duration}}` | Seçilen dosya bilgisi |
+| `{type:"chat", text, k?}` | Sohbet mesajı. `k`: istemcinin ürettiği kimlik (8-32 küçük harf/rakam); aynı kimlik yeniden gelirse sunucu ikinci kez yazmaz, yalnız gönderene yankılar |
+| `{type:"file", file:{name,size,duration,next?}}` | Seçilen dosya bilgisi. `next`: `{name,size}`, birlikte seçilmiş sıradaki bölüm (isteğe bağlı; `presence` içinde de gelir) |
 | `{type:"ping", t}` | Saat farkı ölçümü |
-| `{type:"signal", to, data}` | WebRTC mesajı (dosya aktarımı; `v-` ile başlayanlar ses) |
+| `{type:"signal", to, data}` | WebRTC mesajı (dosya aktarımı; `v-` ile başlayanlar ses, `s-` ile başlayanlar arkada inen sıradaki bölüm) |
 | `{type:"voice", on}` | Sesli sohbete katıl / ayrıl |
 | `{type:"cam", on}` | Kamerayı aç / kapat (`c-` ile başlayan `signal`ler kamera) |
 | `{type:"stall", on, position, buf?, eta?}` | Videom takıldı / toparlandı. `buf`: film inerken izleniyor ve inen kısım sonuna kadar yetmiyor; `eta` tahmini bekleme (sn). Bekleme sürerken aynı mesaj `eta`'yı günceller, sunucu odaya `{type:"holdEta", id, eta}` yollar |
 | `{type:"readyAsk"\|"readyOk"}` | Mola sonrası hazır mısın sorusu / cevabı |
+| `{type:"readyAsk", first:true, age}` | Film bu odada ilk kez başlayacak ve ben "Hazırım" dedim (`age`: kaç ms önce). Dosyası açık herkes son 3 dakikada deyince sunucu 3-2-1 başlatır; `readyCancel` geri çeker |
 | `{type:"listAdd"\|"listDone"\|"listDel"\|"watched", ...}` | İzleme listesi |
 | `{type:"intro", name, size, op?, ed?}` | Bu dosyada bulunan intro / bitiş jeneriği (`{start,end}` sn). Sunucu odaya `fromId` ekleyip yayar; aynı ad + boyuttaki dosyayı izleyen herkes kullanır (TV sesi kendisi incelemez) |
 | `{type:"react", emoji, t?}` | Emoji tepkisi. `t`: tepkinin filmdeki anı (sn, kendi `video.currentTime`); eski istemciler göndermez. Sunucu odaya `{type:"react", emoji, from, fromId}` yayar ve kişi başı son tepkiyi bellekte tutar (çak için) |
@@ -97,12 +99,13 @@ ICE/TURN: `GET /api/ice`. Dosya uçları: `POST /api/upload/start`, `PUT /api/up
 | Sunucu → istemci | Açıklama |
 |---|---|
 | `{type:"state", playing, position, serverTime, by, text}` | Oda durumu (`text` = eylem) |
-| `{type:"chat", from, text, time}` | Sohbet |
+| `{type:"chat", from, fromId, text, time, k?}` | Sohbet (`k` gönderenin kimliği, `history` içinde de gelir) |
 | `{type:"history", items}` | Bağlanınca: saklanan sohbet mesajları |
 | `{type:"list", items}` | İzleme listesi |
-| `{type:"ready", ask}` | Hazır mısın sorusunun durumu |
+| `{type:"ready", ask}` | Hazır mısın sorusunun durumu (`ask.first`: filmin ilk başlangıcı) |
+| `{type:"gelecek", items:[{name, at}], yeni?}` | Davet bildiriminde "10 dakikaya" diyenler ve beklenen varışları (sunucu saati, ms). `yeni`: az önce haber veren. Kişi odaya girince listeden düşer |
 | `{type:"system", text}` | Katıldı / ayrıldı bildirimi |
-| `{type:"presence", members:[{name,file}]}` | Odadakiler ve dosyaları |
+| `{type:"presence", members:[{name,file}], first}` | Odadakiler ve dosyaları; `first`: açık dosyaların hiçbiri bu odada henüz oynamadı |
 | `{type:"pong", t, serverTime}` | Ping cevabı |
 | `{type:"welcome", id, storage, shared, resumed, alone}` | Bağlanınca: kimliğin, depolama açık mı, odadaki dosya; `resumed`: kısa kopmadan sonra aynı kimlikle dönüldü, `alone`: odada başka kimse yok |
 | `{type:"shared", shared:{key,name,size,by}}` | Odaya yeni dosya yüklendi |

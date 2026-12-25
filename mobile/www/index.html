@@ -23,11 +23,33 @@
 <script>
   // Arayüz sitede duruyor. İnternet varsa siteye geç, yoksa "Tekrar dene" göster.
   const SITE = "https://syncwatch.01burark.workers.dev/";
+  // Site bu cihazda daha önce açıldıysa service worker'ı (web/sw.js) kuruludur ve ağ yoksa
+  // aynı "Bağlanılamadı" ekranını o gösterir; ayrıca sormadan geçilir (her açılışta bir
+  // gidiş geliş kazanç). İki başarılı açılış aranır: ilki yarıda kapandıysa kurulmamış olabilir.
+  // Eski Android WebView'da sw.js sayfaya karışmaz (aynı eşik orada), orada hep sorulur.
+  const KEY = "sw-acildi", GEREKEN = 2;
+  const opened = () => { try { return Number(localStorage.getItem(KEY)) || 0; } catch { return 0; } };
+  const m = /Android.*Chrome\/(\d+)/.exec(navigator.userAgent);
+  const direct = "serviceWorker" in navigator && !(m && Number(m[1]) < 110);
+  // Uygulama bildirimden ya da davet linkinden açıldıysa Rust tarafı (lib.rs open_invite) o
+  // adrese gidiyor. Buradaki geçiş onu ezmesin diye aynı adres sorulur ve oraya gidilir.
+  async function hedef() {
+    try {
+      const sor = window.__TAURI_INTERNALS__.invoke("plugin:deep-link|get_current");
+      const urls = await Promise.race([sor, new Promise((r) => setTimeout(r, 400, null))]);
+      const u = (urls || []).find((x) => String(x).startsWith(SITE + "?"));
+      if (u) return String(u);
+    } catch {}
+    return SITE;
+  }
   async function go() {
     document.getElementById("off").hidden = true;
+    const git = await hedef();
+    if (direct && navigator.onLine && opened() >= GEREKEN) { location.replace(git); return; }
     try {
       await fetch(SITE + "healthz", { mode: "no-cors", cache: "no-store" });
-      location.replace(SITE);
+      try { localStorage.setItem(KEY, String(Math.min(opened() + 1, GEREKEN))); } catch {}
+      location.replace(git);
     } catch {
       document.getElementById("off").hidden = false;
       document.getElementById("retry").focus(); // televizyonda kumandayla basılabilsin

@@ -15,13 +15,13 @@ import com.google.firebase.messaging.RemoteMessage
 
 /**
  * Sunucudan gelen bildirimler (Firebase): oda daveti, arkadaşlık isteği, sohbet mesajı.
- * Mesaj yalnızca veri taşır { title, body, url, tag, kind }; bildirimi burada kurarız ki
- * dokununca uygulama doğru odaya gitsin.
+ * Mesaj yalnızca veri taşır { title, body, url, tag, kind, k? }; bildirimi burada kurarız ki
+ * dokununca uygulama doğru odaya gitsin. Davette iki düğme de çıkar (InviteReply.kt).
  */
 class PushService : FirebaseMessagingService() {
   companion object {
-    private const val CHANNEL = "social"
-    private const val SITE = "https://syncwatch.01burark.workers.dev"
+    internal const val CHANNEL = "social"
+    internal const val SITE = "https://syncwatch.01burark.workers.dev"
     private const val PREFS = "syncwatch"
     private const val KEY_TOKEN = "fcmToken"
 
@@ -73,7 +73,7 @@ class PushService : FirebaseMessagingService() {
     // Oda daveti / sohbet: davet linki gibi aç (deep-link eklentisi odaya götürür).
     // Diğerleri: uygulamayı olduğu yerden öne getir.
     val open = Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
-    if (path.startsWith("/?oda=")) {
+    if (path.startsWith("/?oda=") || path.startsWith("/?dizi=")) {
       open.action = Intent.ACTION_VIEW
       open.data = Uri.parse(SITE + path)
     }
@@ -90,6 +90,7 @@ class PushService : FirebaseMessagingService() {
       .setCategory(NotificationCompat.CATEGORY_MESSAGE)
       .setAutoCancel(true)
       .setContentIntent(pi)
+      .apply { if (d["kind"] == "invite") InviteReply.addActions(ctx, this, open, title, tag, path, d["k"]) }
       .build()
     try {
       NotificationManagerCompat.from(ctx).notify(tag, 7400, n)

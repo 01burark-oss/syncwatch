@@ -15,7 +15,7 @@ const LOCAL_GRACE_MS = 1500;  // kendi eylemimizden sonra düzeltme yapma süres
 let ws = null;
 let myName = "";
 let roomId = "";
-let reconnectDelay = 1000;
+let reconnectDelay = 200;  // ilk deneme hemen; olmadıkça ikiye katlanır (en çok 5 sn)
 let reconnectTimer = 0;
 
 let clockOffset = 0;      // sunucu saati - yerel saat (ms)
@@ -28,6 +28,7 @@ let expectPaused = true;  // programın beklediği durum; farklıysa kullanıcı
 let ourSeek = false;
 let localActionUntil = 0;
 let ownPending = 0;       // sunucuya gönderilip yankısı henüz gelmemiş kendi eylemlerimiz
+let ownAt = 0;            // onların sonuncusunun anı (sunucu saati)
 let myFile = null;
 let myFileObj = null;     // seçilen File; karşı taraf indirmek isterse buradan gönderilir
 let myId = "";
@@ -291,6 +292,7 @@ function enterRoom(code, create) {
   $("rcCode").textContent = roomId;
   document.title = roomId + " · SyncWatch";
   renderPeople();
+  yoldaYukle();
   connect();
   if (crashedOpening) showCrashNotice(crashedOpening);
   // Sesli sohbet kendiliğinden açılmaz: isteyen mikrofon butonuna dokunup katılır.
@@ -422,14 +424,17 @@ function connect() {
   reconnectTimer = 0;
   const sock = ws = new WebSocket(url);
   let opened = false;
+  // Ağ yokken başlayan deneme dakikalarca asılı kalabiliyor; bırakıp yenisini dene.
+  setTimeout(() => { if (ws === sock && sock.readyState === WebSocket.CONNECTING) dropSilent(); }, 10000);
 
   ws.onopen = () => {
     opened = true;
     lastHeard = Date.now();
     createRoom = false; // oda artık var; yeniden bağlanırken tekrar oluşturma
     setConn(true);
-    reconnectDelay = 1000;
+    reconnectDelay = 200;
     bestRtt = Infinity;
+    rttSon = 0;
     ownPending = 0;
     for (let i = 0; i < 5; i++) setTimeout(sendPing, i * 200);
     if (myFile) send({ type: "file", file: myFile });
@@ -448,6 +453,9 @@ function connect() {
   };
   ws.onclose = async (e) => {
     if (ws !== sock) return; // yerine yenisi açıldı
+    // Ölü bağlantıya basılan oynat/durdur/sar karşıya ulaşmadı: kopukken yapılmış sayılır.
+    if (ownPending > 0) offlineAt = Math.max(offlineAt, ownAt);
+    ownPending = 0;
     setConn(false);
     // Sekme çoğaltılınca kimlik de kopyalanır; ikisi birbirini odadan atıp dururdu.
     // Yerini başkası aldıysa bu sekme yeni bir kimlikle girer.
@@ -455,7 +463,10 @@ function connect() {
     // Hiç açılamadıysa oturum düşmüş olabilir: öyleyse giriş ekranına dön.
     if (!opened) {
       try {
-        const r = await fetch("/api/auth/me", { cache: "no-store" });
+        const ctl = new AbortController(); // ağ yoksa yanıt hiç gelmeyebilir
+        const tm = setTimeout(() => ctl.abort(), 4000);
+        const r = await fetch("/api/auth/me", { cache: "no-store", signal: ctl.signal });
+        clearTimeout(tm);
         if (r.status === 401) { location.reload(); return; }
       } catch {}
       if (ws !== sock) return; // beklerken başka yoldan yeniden bağlanıldı
@@ -491,8 +502,13 @@ let crashedOpening = null;
 // (kopukken yapılan oynat/durdur gibi, kopuk tarafın son eylemi geçerli olur).
 let offlineSub = null, offlineSubOff = null;
 let subFlushed = false;
+// Kullanıcının bastığı şeyler: giderken bağlantının sağ olduğu da yoklanır (yokla).
+const BASIS = /^(chat|play|pause|seek|countdown|readyAsk|readyOk)$/;
 function send(m) {
-  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(m));
+    if (m && BASIS.test(m.type)) yokla(1);
+  }
   else if (m && (m.type === "subtitle" || m.type === "subClear")) { offlineSub = m; offlineSubOff = null; }
   else if (m && m.type === "subOffset") offlineSubOff = m;
 }
@@ -518,31 +534,61 @@ function setConn(ok) {
 }
 
 function sendPing() { send({ type: "ping", t: Date.now() }); }
-// Yarı açık bağlantı (Wi-Fi uyudu, TV bekleme kipinden döndü): soket açık görünür ama
-// hiçbir şey gelmez. 25 sn boyunca sunucudan tek mesaj gelmezse kapatıp yeniden bağlan.
+// Yarı açık bağlantı (Wi-Fi uyudu, telefon mobil veriye geçti, TV bekleme kipinden döndü):
+// soket açık görünür ama hiçbir şey gelmez. Sorulup yanıt (ya da başka mesaj) gelmezse
+// bırakılıp yeniden bağlanılır: bir tuşa basıldıysa ilk kaçan yanıtta, kendi hâlindeyken
+// üst üste ikincide.
 let lastHeard = Date.now();
 function dropSilent() {
-  lastHeard = Date.now();
   const old = ws;
+  if (!old || !old.onclose) return;
+  // close() kapanış el sıkışmasını bekler; ölü bağlantıda hiç bitmeyebilir. Beklemeden devam et.
+  const f = old.onclose;
+  old.onclose = old.onmessage = old.onopen = null;
   try { old.close(4001, "sessiz"); } catch {}
-  // close() kapanış el sıkışmasını bekler; ölü bağlantıda hiç bitmeyebilir.
-  setTimeout(() => { if (ws === old && old.onclose) { const f = old.onclose; old.onclose = null; old.onmessage = null; f({ code: 4001 }); } }, 3000);
+  f({ code: 4001 });
 }
-setInterval(() => {
+let yokT = 0, yokAt = 0, yokHak = 0, yokGec = false;
+let rttSon = 0; // son gecikmelerin yükseği (yavaşça söner)
+// Film gidip gelirken hat dolar, yanıt saniyelerce gecikebilir: o zaman daha uzun beklenir.
+function yokSure() {
+  const dolu = (typeof uploads !== "undefined" && uploads.size) ||
+    (typeof download !== "undefined" && download && download.state === "receiving") ||
+    (typeof upload !== "undefined" && upload && upload.state === "uploading") ||
+    (typeof siraAkiyor === "function" && siraAkiyor()) ||
+    ws.bufferedAmount > 65536;
+  return dolu ? 12000 : Math.min(12000, Math.max(4000, rttSon * 4));
+}
+function yokla(hak) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  // Yanıtı beklenen bir soru varsa süresi baştan başlamaz.
+  if (yokT && lastHeard < yokAt) { yokHak = Math.min(yokHak, hak); return; }
+  yokGec = false;
+  yokSor(hak);
+}
+function yokSor(hak) {
+  const sock = ws, sure = yokSure();
+  yokHak = hak;
+  yokAt = Date.now();
   sendPing();
-  if (ws && ws.readyState === WebSocket.OPEN && Date.now() - lastHeard > 25000) dropSilent();
-}, 10000);
-// Sekme öne gelince ya da ağ geri gelince 25 sn beklemeden yokla: telefon kilitten
+  clearTimeout(yokT);
+  yokT = setTimeout(() => {
+    yokT = 0;
+    if (ws !== sock || sock.readyState !== WebSocket.OPEN || lastHeard >= yokAt) return;
+    // Sayfa donmuştu (ekran kilidi, arka plan): gelen yanıt henüz işlenmemiş olabilir, bir kez daha sor.
+    if (!yokGec && Date.now() - yokAt > sure + 1500) { yokGec = true; yokSor(yokHak); return; }
+    if (yokHak > 1) yokSor(yokHak - 1); else dropSilent();
+  }, sure);
+}
+setInterval(() => yokla(2), 10000);
+// Sekme öne gelince ya da ağ geri gelince beklemeden yokla: telefon kilitten
 // açılınca bağlantı çoktan ölmüş olabilir. Kopuksa beklemeden yeniden bağlan.
 let probeAt = 0;
 function probeConn() {
   if (!roomId || !ws || Date.now() - probeAt < 3000) return;
   probeAt = Date.now();
-  if (ws.readyState === WebSocket.CLOSED && reconnectTimer) { reconnectDelay = 1000; connect(); return; }
-  if (ws.readyState !== WebSocket.OPEN) return;
-  const asked = Date.now(), sock = ws;
-  sendPing();
-  setTimeout(() => { if (ws === sock && sock.readyState === WebSocket.OPEN && lastHeard < asked) dropSilent(); }, 4000);
+  if (ws.readyState === WebSocket.CLOSED && reconnectTimer) { reconnectDelay = 200; connect(); return; }
+  yokla(1);
 }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") probeConn(); });
 window.addEventListener("online", probeConn);
@@ -552,6 +598,7 @@ function onMessage(m) {
     case "pong": {
       const now = Date.now();
       const rtt = now - m.t;
+      rttSon = Math.max(Math.min(rtt, 3000), rttSon * 0.7);
       // En düşük gecikmeli ölçüm en güvenilir olanıdır; ama zamanla saat
       // kayabileceği için eski en iyiyi yavaşça "eskitiyoruz".
       bestRtt = bestRtt * 1.05;
@@ -611,6 +658,7 @@ function onMessage(m) {
       applyState(true);
       if (typeof renderRoomBar === "function") renderRoomBar();
       renderReadyText();
+      if (typeof ilkMesaj === "function") ilkMesaj(m);
       break;
     case "holdEta":
       if (hold && hold.id === m.id) {
@@ -619,22 +667,28 @@ function onMessage(m) {
         if (typeof renderRoomBar === "function") renderRoomBar();
       }
       break;
-    case "chat":
-      if (m.fromId === myId) chatArrived(m.text);
+    case "chat": {
+      const benim = m.fromId ? m.fromId === myId : m.from === myName;
+      const p = benim || m.k ? chatArrived(m) : null;
+      if (!p && m.k && gelenler.has(m.k)) break; // yeniden yollanan mesajın ikinci yankısı
       if (Number(m.time) > lastChatT) lastChatT = Number(m.time);
-      addChat(m.from, m.text, m.fromId ? m.fromId === myId : m.from === myName, m.time);
+      addChat(m.from, m.text, benim || !!p, m.time, false, p);
       break;
+    }
     case "history":
       subFlushed = false; // bağlanınca gelen oda bilgileri bitti
       // Odaya girince (ya da bağlantı geri gelince) eski / kaçırılan mesajlar.
       for (const c of m.items || []) {
         const t = Number(c.time) || 0;
-        if (c.from === myName) chatArrived(c.text, t);
-        if (t <= lastChatT) continue;
-        lastChatT = t;
-        addChat(c.from, c.text, c.from === myName, t, true);
+        const p = c.from === myName ? chatArrived(c, t) : null;
+        if (t <= lastChatT && !p) continue;
+        lastChatT = Math.max(lastChatT, t);
+        addChat(c.from, c.text, c.from === myName, t, true, p);
       }
       resendChats();
+      break;
+    case "gelecek":
+      if (typeof onGelecek === "function") onGelecek(m);
       break;
     case "film":
       if (typeof onFilmShown === "function") onFilmShown(m);
@@ -645,6 +699,7 @@ function onMessage(m) {
     case "ready":
       ask = m.ask || null;
       if (typeof renderRoomBar === "function") renderRoomBar();
+      if (typeof ilkMesaj === "function") ilkMesaj(m);
       break;
     case "system":
       // Kendi "odaya katıldı" satırın sohbeti kalabalıklaştırmasın.
@@ -682,6 +737,8 @@ function onMessage(m) {
         if (typeof handleVoiceSignal === "function") handleVoiceSignal(m);
       } else if (m.data && typeof m.data.kind === "string" && m.data.kind.startsWith("c-")) {
         if (typeof handleCamSignal === "function") handleCamSignal(m);
+      } else if (m.data && typeof m.data.kind === "string" && m.data.kind.startsWith("s-")) {
+        if (typeof handleSiraSignal === "function") handleSiraSignal(m);
       } else if (typeof handleSignal === "function") handleSignal(m);
       break;
     case "subClear":
@@ -747,6 +804,7 @@ function onMessage(m) {
       if (typeof renderOffer === "function") renderOffer();
       if (typeof renderTorrent === "function") renderTorrent();
       if (typeof renderRoomBar === "function") renderRoomBar();
+      if (typeof ilkMesaj === "function") ilkMesaj(m);
       break;
     }
   }
@@ -931,6 +989,7 @@ function localAction(type) {
   localActionUntil = Date.now() + LOCAL_GRACE_MS;
   if (!ws || ws.readyState !== WebSocket.OPEN) { offlineAt = at; return; }
   ownPending++;
+  ownAt = at;
   send(bestRtt < 5000 ? { type, position, at: Math.round(at) } : { type, position });
 }
 
@@ -962,6 +1021,8 @@ function renderReadyText() {
   const el = $("readyText");
   if (!el || $("readyOverlay").hidden) return;
   const others = members.some((m) => m.id !== myId);
+  const ilk = typeof ilkYazi === "function" ? ilkYazi() : ""; // birlikte.js
+  if (ilk) { if (el.textContent !== ilk) el.textContent = ilk; return; }
   el.textContent = state && state.playing && others ? "Film oynuyor · dokununca sen de katılırsın"
     : others ? "Herkes hazır olunca biri oynatsın." : "Karşı taraf gelince birlikte devam edersiniz.";
 }
@@ -970,7 +1031,8 @@ new MutationObserver(renderReadyText).observe($("readyOverlay"), { attributes: t
 $("readyBtn").addEventListener("click", () => {
   unlocked = true;
   $("readyOverlay").hidden = true;
-  if (ask && ask.id !== myId && !ask.ok.includes(myId)) send({ type: "readyOk" });
+  const ilk = typeof ilkBas === "function" && ilkBas(); // film ilk kez başlayacak (birlikte.js)
+  if (!ilk && ask && ask.id !== myId && !ask.ok.includes(myId)) send({ type: "readyOk" });
   // Dokunuş anında bir kez oynatıp hemen durdurmak iOS'ta kilidi açar.
   expectPaused = false;
   const p = video.play();
@@ -1363,7 +1425,7 @@ function renderPeople() {
   const others = members.filter((m) => m.id !== myId);
   const sub = $("roomSub");
   if (!connected) sub.textContent = "Bağlanıyor…";
-  else if (!others.length) sub.textContent = "Karşı taraf bekleniyor";
+  else if (!others.length) sub.textContent = (typeof gelecekYazi === "function" && gelecekYazi()) || "Karşı taraf bekleniyor";
   else if (others.length === 1) sub.textContent = others[0].away ? `${others[0].name}: bağlantı koptu…` : `${others[0].name} burada`;
   else sub.textContent = `${others.length + 1} kişi burada`;
 
@@ -1640,33 +1702,113 @@ $("chatForm").addEventListener("submit", (e) => {
   e.preventDefault();
   const text = $("chatInput").value.trim();
   if (!text) return;
-  // Bağlantı yokken mesaj sessizce kaybolmasın; yazı kutuda kalsın.
-  if (!ws || ws.readyState !== WebSocket.OPEN) { toast("Bağlantı yok, mesaj gönderilemedi"); return; }
-  send({ type: "chat", text });
-  pendingChats.push({ text, ws, at: serverNow() });
-  if (pendingChats.length > 20) pendingChats.shift();
+  const p = { k: newKey(), text, at: serverNow(), ws: null, gitti: false, el: null };
+  // Önceki mesajlar hâlâ yeniden bağlanmayı bekliyorsa sıra bozulmasın: hepsi birlikte gider.
+  const sirada = pendingChats.some((x) => x.ws !== ws);
+  pendingChats.push(p);
+  yoldaCiz(p);
+  if (!sirada) yoldaYolla(p);
+  yoldaSakla();
   $("chatInput").value = "";
 });
-// Gönderilip yankısı gelmemiş mesajlar. Bağlantı yarı açıkken (soket açık görünür ama
-// ulaşmaz) giden mesaj sessizce kayboluyordu: yeniden bağlanınca geçmişte yoksa yeniden gönderilir.
-const pendingChats = [];
-function chatArrived(text, time) {
-  // Geçmişten geliyorsa yalnızca gönderdikten sonra yazılmış olan sayılır (dünkü aynı "tamam" değil).
-  const i = pendingChats.findIndex((p) => p.text === text && (time == null || time >= p.at - 5000));
-  if (i >= 0) pendingChats.splice(i, 1);
+// Gönderilip yankısı gelmemiş mesajlar. Balonları sohbetin sonunda soluk durur, yankı gelince
+// normale döner. Bağlantı koptuysa yeniden bağlanınca geçmişte olmayanlar yeniden gönderilir;
+// sunucu aynı kimliği (k) ikinci kez yazmaz, bu yüzden yankısı kaybolan mesaj çift olmaz.
+const pendingChats = []; // { k, text, at, ws: hangi bağlantıdan gitti, gitti, el }
+const gelenler = new Set(); // yerine oturmuş mesajlarımızın kimlikleri
+function newKey() {
+  return [...crypto.getRandomValues(new Uint8Array(8))].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+function yoldaYolla(p) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  p.ws = ws;
+  p.gitti = true;
+  send({ type: "chat", text: p.text, k: p.k });
+}
+// Gelen mesaj bekleyenlerden biriyse listeden çıkarıp döndürür. Eski sunucu kimliği geri
+// yollamaz: o zaman metne bakılır; geçmişten geliyorsa yalnızca gönderdikten sonra yazılmış
+// olan sayılır (dünkü aynı "tamam" değil).
+function chatArrived(m, time) {
+  const i = pendingChats.findIndex((p) => m.k ? p.k === m.k
+    : p.gitti && p.text === m.text && (time == null || time >= p.at - 5000));
+  if (i < 0) return null;
+  const p = pendingChats.splice(i, 1)[0];
+  gelenler.add(p.k);
+  yoldaSakla();
+  return p;
 }
 function resendChats() {
-  for (const p of pendingChats) {
-    if (p.ws === ws) continue; // bu bağlantıdan gitti, yankısı yolda
-    p.ws = ws;
-    send({ type: "chat", text: p.text });
-  }
+  for (const p of pendingChats) if (p.ws !== ws) yoldaYolla(p); // öbürleri bu bağlantıdan gitti, yankısı yolda
+  yoldaSakla();
+}
+// Kopukken sayfa yenilenirse yazılanlar kaybolmasın (yalnızca bu sekmede, bu oda için, 1 saat).
+function yoldaSakla() {
+  try {
+    if (!pendingChats.length) { sessionStorage.removeItem("sw-yolda"); return; }
+    sessionStorage.setItem("sw-yolda", JSON.stringify({ oda: roomId, ad: myName, t: Date.now(),
+      m: pendingChats.map(({ k, text, at, gitti }) => ({ k, text, at, gitti })) }));
+  } catch {}
+}
+function yoldaYukle() {
+  try {
+    const o = JSON.parse(sessionStorage.getItem("sw-yolda") || "null");
+    if (!o || o.oda !== roomId || o.ad !== myName || Date.now() - o.t > 3600e3) return;
+    for (const x of o.m) {
+      const p = { ...x, ws: null, el: null };
+      pendingChats.push(p);
+      yoldaCiz(p);
+    }
+  } catch {}
+}
+let yoldaBas = null; // bekleyen balonların üstündeki "Sen" (yukarıdaki son mesaj başkasınınsa)
+function yoldaCiz(p) {
+  p.el = msgEl(p.text, true);
+  p.el.classList.add("yolda");
+  $("chatEmpty").hidden = true;
+  $("messages").appendChild(p.el);
+  yoldaBasla();
+  chatStick = true;
+  restoreChatScroll();
+  setTimeout(() => {
+    if (!pendingChats.includes(p)) return;
+    p.el.classList.add("gec");
+    p.el.title = "Gönderiliyor, bağlantı bekleniyor";
+  }, connected ? 3000 : 0);
+}
+function yoldaBasla() {
+  const gerek = pendingChats.length && lastSender !== "\u0000" + myName;
+  if (!gerek) { if (yoldaBas) { yoldaBas.remove(); yoldaBas = null; } return; }
+  if (yoldaBas) return;
+  yoldaBas = whoEl("Sen", true);
+  $("messages").insertBefore(yoldaBas, pendingChats[0].el);
+}
+function whoEl(ad, mine) {
+  const who = document.createElement("div");
+  who.className = "who" + (mine ? " mine" : "");
+  who.textContent = ad;
+  return who;
+}
+function msgEl(text, mine) {
+  const div = document.createElement("div");
+  div.className = "msg" + (mine ? " mine" : "");
+  div.textContent = text;
+  // Saat: telefonda balonun içinde hep görünür, bilgisayarda imleç balonun üstüne gelince.
+  const t = document.createElement("span");
+  t.className = "msgTime";
+  div.appendChild(t);
+  setMsgTime(div);
+  return div;
+}
+function setMsgTime(div, time) {
+  const d = new Date(Number(time) || Date.now());
+  div.querySelector(".msgTime").textContent = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
 }
 
 let lastSender = null;
 let lastChatT = 0;   // görülen son mesajın sunucu saati (geçmiş iki kez eklenmesin)
 let lastChatDay = "";
-function addChat(from, text, mine, time, old) {
+// yolda: yankısı gelen kendi mesajımız; balonu zaten çizili, yerine oturur.
+function addChat(from, text, mine, time, old, yolda) {
   if (!mine && !old && typeof noteIncomingChat === "function") noteIncomingChat(from, text);
   // Gün değiştiyse araya tarih yaz (dünkü mesajlar bugünküyle karışmasın).
   const day = new Date(Number(time) || Date.now());
@@ -1681,22 +1823,17 @@ function addChat(from, text, mine, time, old) {
   }
   const senderKey = (mine ? "\u0000" : "") + from;
   if (senderKey !== lastSender) {
-    const who = document.createElement("div");
-    who.className = "who" + (mine ? " mine" : "");
-    who.textContent = mine ? "Sen" : from;
+    const who = (mine && yoldaBas) || whoEl(mine ? "Sen" : from, mine);
+    if (who === yoldaBas) yoldaBas = null;
     appendMsg(who);
     lastSender = senderKey;
   }
-  const div = document.createElement("div");
-  div.className = "msg" + (mine ? " mine" : "");
-  div.textContent = text;
-  // Saat: telefonda balonun içinde hep görünür, bilgisayarda imleç balonun üstüne gelince.
-  const d = new Date(Number(time) || Date.now());
-  const t = document.createElement("span");
-  t.className = "msgTime";
-  t.textContent = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
-  div.appendChild(t);
+  const div = yolda ? yolda.el : msgEl(text, mine);
+  div.firstChild.data = text; // sunucu yazıyı kısaltmış olabilir
+  setMsgTime(div, time);
+  if (yolda) { div.classList.remove("yolda", "gec"); div.removeAttribute("title"); }
   appendMsg(div);
+  yoldaBasla();
 }
 
 function addSystem(text) {
@@ -1705,6 +1842,7 @@ function addSystem(text) {
   div.className = "sys";
   div.textContent = text;
   appendMsg(div);
+  yoldaBasla();
 }
 
 // Sohbetin kaydırma konumu. Panel açılıp kapanınca, tam ekrana girip çıkınca ya da
@@ -1774,7 +1912,9 @@ function appendMsg(el) {
   $("chatEmpty").hidden = true;
   const box = $("messages");
   const atBottom = chatVisible(box) ? box.scrollHeight - box.scrollTop - box.clientHeight < 60 : chatStick;
-  box.appendChild(el);
+  // Yankısı gelmemiş kendi mesajlarımız hep en altta durur.
+  const alt = pendingChats.length ? (yoldaBas || pendingChats[0].el) : null;
+  if (el.parentNode !== box || el.nextSibling !== alt) box.insertBefore(el, alt);
   if (atBottom) { chatStick = true; box.scrollTop = box.scrollHeight; }
 }
 
