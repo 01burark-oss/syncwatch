@@ -485,6 +485,14 @@ function cwPrepErrText(code) {
 
 function cwPrepPaint(p) {
   if (!p || cwPrep !== p) return;
+  // Bölüm oynarken inme sessiz sürer, görüntünün üstünde kart durmaz. İlerleme
+  // yalnızca bölüm bitip sıradaki beklenirken görünür (cwOnEnd); hata yine çıkar.
+  const sonda = video.ended || video.duration - video.currentTime <= 1.5;
+  if (p.phase !== "error" && !(sonda && cwEndKey === p.key && cwFileKey() === p.key)) {
+    if (cwEndKey === p.key) cwEndKey = ""; // bitişten geri sarıldı: yeniden bitince cwOnEnd yine çalışsın
+    if (cwCard && cwCard.next === p.next && ["offer", "prep", "prepErr", "ready"].includes(cwCard.mode)) cwCloseCard();
+    return;
+  }
   const mode = p.phase === "ready" ? "ready" : p.phase === "error" ? "prepErr" : "prep";
   const why = p.phase === "error" ? (p.error || "Sıradaki bölüm hazırlanamadı.")
     : p.phase === "ready" ? "Bölüm bitince açılmaya hazır." : (p.why || "");
@@ -570,6 +578,7 @@ function cwPrepBegin(next, from) {
     opt: null, st: null, error: "", file: null,
   };
   cwPrepPaint(p);
+  if (!cwCard) toast("Sıradaki bölüm arkada iniyor");
   void cwPrepRun(p);
 }
 
