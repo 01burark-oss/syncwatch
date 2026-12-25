@@ -57,6 +57,7 @@ async function torrentDownloads() {
 // Bu dosya şu an odadan iniyor mu (ya da yarıda durup devam bekliyor mu)?
 // İnerken depo işçisi dosyayı açık tutar; önce indirme bırakılmazsa silinemez.
 function dlBusyWith(name) {
+  if (typeof siraTutuyor === "function" && siraTutuyor(name)) return true;
   return typeof download !== "undefined" && !!download && !!download.sink && download.sink.opfsName === name;
 }
 
@@ -65,11 +66,13 @@ async function deleteDownload(d) {
     await tInvoke("torrent_delete_saved", { id: d.id });
     return;
   }
+  if (typeof siraTutuyor === "function" && siraTutuyor(d.id)) await siraVazgec();
   if (dlBusyWith(d.id) && typeof cancelDownload === "function") await cancelDownload();
   // Açık video önce kapanır: açık dosya bazı sistemlerde silinemez.
   if (d.open && typeof closeMyFile === "function") closeMyFile();
   const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("indirilenler");
   await dir.removeEntry(d.id);
+  if (typeof siraSilindi === "function") siraSilindi(d.id);
 }
 
 // Ayarlar'daki özet için: bu cihazdaki tüm indirilenler.

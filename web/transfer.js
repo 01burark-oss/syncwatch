@@ -482,8 +482,8 @@ function renderUploads() {
 }
 
 // ---------- İndiren taraf ----------
-// Aynı anda TEK indirme vardır. İkincisi (arkada inen sıradaki bölüm) eklenirse
-// tekil olanlar: `download` (wireLane, laneNext, bulut şeridi ve saniyelik
+// Burada aynı anda TEK indirme vardır. Arkada inen sıradaki bölüm bu yüzden
+// tamamen ayrı durur (siradaki.js; yalnızca opfsSink ortak). Tekil olanlar: `download` (wireLane, laneNext, bulut şeridi ve saniyelik
 // ölçüm "download === dl" diye bakar), `peers` anahtarları (kişi#şerit: aynı
 // kişiden 1..LANES ve SIDE_LANE dolu, closePeer hepsini kapatır), autoTries /
 // autoTimer, ekrandaki kart ve mini çubuk. Gönderende onOffer yalnızca açık
@@ -875,6 +875,7 @@ async function makeSink(fileInfo) {
 
 async function opfsSink(fileInfo) {
   if (!navigator.storage || !navigator.storage.getDirectory) return null;
+  if (typeof siraDevret === "function") await siraDevret(fileInfo); // arkada iniyorsa buraya devredilir
   const root = await navigator.storage.getDirectory();
   const dir = await root.getDirectoryHandle("indirilenler", { create: true });
   const fname = `${fileInfo.size}-${fileInfo.name.replace(/[\\/:*?"<>|]/g, "_")}`;

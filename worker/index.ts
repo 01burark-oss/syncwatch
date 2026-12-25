@@ -707,7 +707,8 @@ async function netTag(req: Request, salt: string): Promise<string> {
 }
 
 // ---------- Oda ----------
-type FileInfo = { name: string; size: number; duration: number };
+// next: birlikte seçilmiş sıradaki bölüm (web/siradaki.js); yalnızca adı ve boyu, isteğe bağlı.
+type FileInfo = { name: string; size: number; duration: number; next?: { name: string; size: number } };
 type Shared = { key: string; name: string; size: number; by: string };
 // net: aynı ağdan bağlananları (ör. aynı odada iki cihaz) fark etmek için IP'nin
 // odaya özel kısa özeti. IP'nin kendisi saklanmaz ve paylaşılmaz.
@@ -1286,6 +1287,9 @@ export class Room extends DurableObject<Env> {
         if (f !== null && (!f || typeof f !== "object")) return;
         const was = me.file && fileId(me.file);
         me.file = f ? { name: cleanText(f.name, 200), size: Number(f.size) || 0, duration: Number(f.duration) || 0 } : null;
+        if (me.file && f.next && typeof f.next === "object" && Number(f.next.size) > 0) {
+          me.file.next = { name: cleanText(f.next.name, 200), size: Number(f.next.size) };
+        }
         ws.serializeAttachment(me);
         if (this.play.playing) await this.markPlayed();
         this.broadcast(this.presence());
