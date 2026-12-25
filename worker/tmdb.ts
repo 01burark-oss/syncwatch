@@ -22,6 +22,7 @@
 // Katalog bilgi gösterir; torrent seçenekleri yalnızca film kartında istenince
 // Torrentio'dan getirilir (bkz. torrentOptions).
 import { guessFromName } from "./subfind";
+import { Budget, RECS_BUDGET } from "./budget";
 import { scoresFor, scoresOne, sureImdb, type OmdbEnv, type Scores } from "./omdb";
 import { aniFor, aniFull, baseTitle, seasonKey, seasonList, type AniBrief, type AniEnv, type AniRef } from "./anilist";
 import { fanartArt, FANART_LOGO_RATIO, type FanartEnv } from "./fanart";
@@ -799,15 +800,61 @@ async function imdbOf(env: TmEnv, r: { type: TmType; id: number }): Promise<stri
     .catch((e) => { if (/^tmdb 404/.test(String(e?.message))) return null; throw e; });
   return cleanImdb(d?.imdb_id);
 }
-async function withScores<T extends TmItem>(env: TmEnv, items: T[]): Promise<Map<string, Scores>> {
-  return scoresFor(env, items, (r) => imdbOf(env, r as { type: TmType; id: number })).catch(() => new Map());
+async function withScores<T extends TmItem>(env: TmEnv, items: T[], known: Map<string, string>, b: Budget, keep = 0): Promise<Map<string, Scores>> {
+  return scoresFor(env, items, (r) => imdbOf(env, r as { type: TmType; id: number }), known, b, keep).catch(() => new Map());
 }
 
 // ---------- Öneriler ----------
+// Önerilerin TMDB listeleri R2'de saklanır (tmdb/…): sonraki açılış aynı listelere hak
+// harcamaz, kalan hak eksik puanlara gider. İstenenler sırayla haktan düşülür (en önemlisi
+// başta); hak yetmezse ya da TMDB hata verirse varsa eski kayıt, yoksa null döner ve
+// yanıt eksik sayılır (b.short).
+type Kept<T> = { v: T; t: number };
+const keptMem = new Map<string, Kept<any>>();
+async function keptLoad(env: TmEnv, k: string): Promise<Kept<any> | null> {
+  const m = keptMem.get(k);
+  if (m) return m;
+  const o = await env.FILES?.get(k).catch(() => null);
+  if (!o) return null;
+  try {
+    const s = (await o.json()) as Kept<any>;
+    if (!s || typeof s.t !== "number") return null;
+    keptMem.set(k, s);
+    return s;
+  } catch { return null; }
+}
+async function tmKept<T>(
+  env: TmEnv, b: Budget, reqs: { key: string; path: string; params: Record<string, string | number> }[],
+  ttl: number, make: (d: any, i: number) => T, none: T, keep = 0,
+): Promise<(T | null)[]> {
+  const old = await Promise.all(reqs.map((r) => keptLoad(env, r.key)));
+  return Promise.all(reqs.map(async (r, i): Promise<T | null> => {
+    const o = old[i];
+    if (o && Date.now() - o.t < ttl) return o.v;
+    if (!b.take(1, keep)) return o ? o.v : null;
+    let v: T;
+    try {
+      v = make(await tm(env, r.path, r.params, ttl / 1000), i);
+    } catch (e) {
+      if (!/^tmdb 404/.test(String((e as Error)?.message))) { b.short = true; b.bad = e; return o ? o.v : null; }
+      v = none; // TMDB'de yok: her açılışta yeniden sorulmasın
+    }
+    const s = { v, t: Date.now() };
+    keptMem.set(r.key, s);
+    if (keptMem.size > 500) keptMem.delete(keptMem.keys().next().value!);
+    await env.FILES?.put(r.key, JSON.stringify(s), { httpMetadata: { contentType: "application/json" } }).catch(() => {});
+    return v;
+  }));
+}
+const RECS_TTL = 24 * 3600_000;
+const TREND_KEEP = 3; // haftalık liste (dolgu) için ayrılan hak
+
 // Herkesin beğendiklerinden (yoksa izlediklerinden) yola çıkılır; birden fazla
 // kişinin zevkine uyan filmler öne geçer. İzlenmiş ya da beğenilmiş olanlar çıkmaz.
 async function recs(env: TmEnv, profiles: ProfItem[][]) {
-  let bad: unknown = null; // TMDB hatası: liste bu yüzden boş kaldıysa "öneri yok" yerine hata dönsün
+  // Önce liste, kalan hak puanlara. Liste TMDB hatası yüzünden boş kaldıysa (b.bad) "öneri yok" yerine hata döner.
+  const b = new Budget(RECS_BUDGET);
+  const imdbs = new Map<string, string>(); // yapım bilgisiyle birlikte gelen IMDb kimlikleri
   const known = new Set<string>();
   const seeds: { item: ProfItem; who: number }[] = [];
   profiles.forEach((items, who) => {
@@ -817,33 +864,40 @@ async function recs(env: TmEnv, profiles: ProfItem[][]) {
     for (const item of pick) if (!seeds.some((s) => keyOf(s.item) === keyOf(item))) seeds.push({ item, who });
   });
 
-  const slim = (r: any, type?: TmType): TmItem | null => {
+  const brief = (r: any, type?: TmType): TmItem | null => {
     const x = norm(r, type);
-    if (!x || !x.poster || known.has(keyOf(x))) return null;
-    delete x.overview;
+    if (x) delete x.overview;
     return x;
   };
+  const slim = (x: TmItem | null | undefined): TmItem | null => (x && x.poster && !known.has(keyOf(x)) ? { ...x } : null);
+  // Bir TMDB liste sayfası; sıra numarası korunur (geçersiz satır null kalır).
+  const rowsOf = (d: any, type?: TmType): (TmItem | null)[] => (d?.results || []).slice(0, 20).map((r: any) => brief(r, type));
   // Trakt'tan gelen yapımın afişi ve Türkçe adı TMDB'den (yalnızca ilk `cap` tanesi sorulur).
-  const hydrate = async (refs: TraktRef[], cap: number): Promise<(TmItem | null)[]> => {
-    let n = 0;
-    return Promise.all(refs.map((r) => {
-      if (known.has(keyOf(r)) || n++ >= cap) return null;
-      return tm(env, `/${r.type}/${r.id}`, { language: LANG }, 24 * 3600).then((d) => slim(d, r.type)).catch(() => null);
-    }));
+  const hydrate = async (refs: TraktRef[], cap: number, keep = 0): Promise<(TmItem | null)[]> => {
+    const ask = refs.filter((r) => !known.has(keyOf(r))).slice(0, cap);
+    const got = await tmKept(env, b, ask.map((r) => ({
+      key: `tmdb/item-${r.type}-${r.id}.json`, path: `/${r.type}/${r.id}`,
+      params: { language: LANG, append_to_response: "external_ids" },
+    })), RECS_TTL, (d, i) => ({ x: brief(d, ask[i].type), imdb: cleanImdb(d?.external_ids?.imdb_id || d?.imdb_id) }), { x: null, imdb: "" }, keep);
+    const by = new Map<string, TmItem | null>();
+    ask.forEach((r, i) => {
+      by.set(keyOf(r), slim(got[i]?.x));
+      if (got[i]?.imdb) imdbs.set(keyOf(r), got[i]!.imdb);
+    });
+    return refs.map((r) => by.get(keyOf(r)) || null);
   };
   // Bu hafta çok izlenenler: beğeni yokken tek kaynak, öneri az kalınca dolgu.
   // Trakt anahtarı varsa Trakt'ın o an çok izlenenleri TMDB'ninkilerle sırayla karışır.
   const trending = async (skip: Set<string>, max: number): Promise<TmItem[]> => {
     const [pages, tk] = await Promise.all([
-      Promise.all([1, 2, 3].map((page) =>
-        tm(env, "/trending/all/week", { language: LANG, page }, 6 * 3600).catch((e) => { bad = e; return null; }))),
-      traktTrending(env).then((refs) => hydrate(refs.filter((r) => !skip.has(keyOf(r))).slice(0, 12), 12)),
+      tmKept(env, b, [1, 2, 3].map((page) => ({ key: `tmdb/week-${page}.json`, path: "/trending/all/week", params: { language: LANG, page } })),
+        6 * 3600_000, (d) => rowsOf(d), []),
+      traktTrending(env, b, TREND_KEEP).then((refs) => hydrate(refs.filter((r) => !skip.has(keyOf(r))).slice(0, 12), 12)),
     ]);
-    const a = pages.flatMap((d) => (d?.results || []).map((r: any) => slim(r)));
-    const b = tk;
+    const a = pages.flatMap((rows) => (rows || []).map(slim));
     const out: TmItem[] = [];
-    for (let i = 0; out.length < max && (i < a.length || i < b.length); i++) {
-      for (const x of [b[i], a[i]]) {
+    for (let i = 0; out.length < max && (i < a.length || i < tk.length); i++) {
+      for (const x of [tk[i], a[i]]) {
         if (x && !skip.has(keyOf(x)) && out.length < max) { skip.add(keyOf(x)); out.push(x); }
       }
     }
@@ -852,16 +906,17 @@ async function recs(env: TmEnv, profiles: ProfItem[][]) {
 
   if (!seeds.length) {
     const items: (TmItem & { imdb?: number })[] = await trending(new Set(), MAX_RECS);
-    if (!items.length && bad) throw bad;
-    const sc = await withScores(env, items);
+    if (!items.length && b.bad) throw b.bad;
+    const sc = await withScores(env, items, imdbs, b);
     for (const x of items) { const s = sc.get(keyOf(x)); if (s?.imdb) x.imdb = s.imdb; }
-    return { basis: "trend", items };
+    return { basis: "trend", items, ...(b.short ? { partial: true } : {}) };
   }
 
   type Cand = { item: TmItem; score: number; who: Set<number>; because: string; best: number };
   const cands = new Map<string, Cand>();
   // Az film beğenilmişse her birinden daha derin bakılır (ikinci sayfa ve benzerleri),
-  // böylece liste kısa kalmaz. Toplam istek sayısı 32'yi geçmez.
+  // böylece liste kısa kalmaz. Kişi başına 8 film olduğundan
+  // kalabalık odada 48'e çıkabilir; hak yetmezse her kişinin en yeni beğenileri önce sorulur.
   const few = seeds.length <= 6;
   const jobs: { s: (typeof seeds)[number]; path: string; page: number; weight: number }[] = [];
   for (const s of seeds) {
@@ -879,14 +934,22 @@ async function recs(env: TmEnv, profiles: ProfItem[][]) {
       for (const l of byWho) if (l[i] && tSeeds.length < 6) tSeeds.push(l[i]);
     }
   }
-  const [lists, tLists] = await Promise.all([
-    Promise.all(jobs.map((j) => tm(env, j.path, { language: LANG, page: j.page }, 24 * 3600).catch(() => null))),
-    Promise.all(tSeeds.map((s) => traktRelated(env, s.item, () => imdbOf(env, s.item)).catch(() => []))),
+  // Sorma sırası (hak yetmezse sondakiler kalır); listeler yine `jobs` sırasıyla işlenir.
+  const nth = (s: (typeof seeds)[number]) => seeds.filter((x) => x.who === s.who).indexOf(s);
+  const order = jobs.map((_, i) => i).sort((x, y) => jobs[y].weight - jobs[x].weight || nth(jobs[x].s) - nth(jobs[y].s));
+  const [got, tLists] = await Promise.all([
+    tmKept(env, b, order.map((i) => {
+      const { path, page } = jobs[i];
+      return { key: `tmdb${path}-${page}.json`, path, params: { language: LANG, page } };
+    }), RECS_TTL, (d, n) => rowsOf(d, jobs[order[n]].s.item.type), [], TREND_KEEP),
+    Promise.all(tSeeds.map((s) => traktRelated(env, s.item, () => imdbOf(env, s.item), b, TREND_KEEP).catch(() => []))),
   ]);
+  const lists: (typeof got)[number][] = [];
+  order.forEach((i, n) => { lists[i] = got[n]; });
   lists.forEach((d, i) => {
     const { s, weight } = jobs[i];
-    (d?.results || []).slice(0, 20).forEach((r: any, rank: number) => {
-      const item = slim(r, s.item.type);
+    (d || []).forEach((r, rank) => {
+      const item = slim(r);
       if (!item) return;
       const w = weight / (rank + 4);
       let c = cands.get(keyOf(item));
@@ -922,11 +985,14 @@ async function recs(env: TmEnv, profiles: ProfItem[][]) {
   // Yalnızca Trakt'tan gelenler (afişsiz) TMDB'den tamamlanır; en fazla 14 istek, gerisi atılır.
   const bare = ranked.filter((x) => !x.c.item.poster);
   if (bare.length) {
-    const full = await hydrate(bare.map((x) => x.c.item as TraktRef), 14);
+    const full = await hydrate(bare.map((x) => x.c.item as TraktRef), 14, TREND_KEEP);
     bare.forEach((x, i) => { if (full[i]) x.c.item = full[i]!; });
     for (let i = ranked.length - 1; i >= 0; i--) if (!ranked[i].c.item.poster) ranked.splice(i, 1);
   }
-  const sc = await withScores(env, ranked.map((x) => x.c.item));
+  // Dolgu gerekeceği şimdiden belliyse puanlardan önce alınır: liste puandan önce gelir.
+  // Yoksa düşük puanlılar atılınca liste kısalırsa diye haftalık listenin hakkı ayrılır.
+  const pre = ranked.length < 30 ? await trending(new Set(ranked.map((x) => keyOf(x.c.item))), 30) : null;
+  const sc = await withScores(env, ranked.map((x) => x.c.item), imdbs, b, pre ? 0 : TREND_KEEP);
   const lowKeys = new Set<string>();
   const items: (TmItem & { because?: string; both?: boolean; imdb?: number })[] = ranked
     .map(({ c, base }) => {
@@ -940,12 +1006,15 @@ async function recs(env: TmEnv, profiles: ProfItem[][]) {
     .slice(0, MAX_RECS)
     .map((x) => x.item);
   if (items.length < 30) {
-    const fill: (TmItem & { imdb?: number })[] = await trending(new Set([...items.map(keyOf), ...lowKeys]), 30 - items.length);
+    const fill: (TmItem & { imdb?: number })[] = pre
+      ? pre.slice(0, 30 - items.length)
+      : await trending(new Set([...items.map(keyOf), ...lowKeys]), 30 - items.length);
     for (const x of fill) { const s = sc.get(keyOf(x)); if (s?.imdb) x.imdb = s.imdb; }
     items.push(...fill);
   }
-  if (!items.length && bad) throw bad;
-  return { basis: "likes", items };
+  if (!items.length && b.bad) throw b.bad;
+  // partial: hak yetmediği için eksik (puan ya da liste); istemci kısa süre sonraki açılışta yeniden ister.
+  return { basis: "likes", items, ...(b.short ? { partial: true } : {}) };
 }
 
 // ---------- Kategoriler ----------

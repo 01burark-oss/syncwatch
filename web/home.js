@@ -286,6 +286,7 @@ async function loadHome(force) {
   if (my !== homeSeq || homeGenre) return;
   box.classList.remove("homeSwap");
   if (home.nokey || home.error) homeLoaded = 0;
+  else if (recs.partial) homeLoaded = Date.now() - HOME_TTL + CAT_MORE_MS; // puanları eksik öneriler sonraki açılışta tamamlansın
   if (stale) {
     // Tazesi gelmediyse (bağlantı yok, oturum henüz doğrulanmadı) son görülen kalır.
     if (home.error) return;

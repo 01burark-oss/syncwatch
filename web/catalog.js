@@ -36,12 +36,14 @@ async function catApi(path, body) {
 // sıralama değiştirince, aynı filmi yeniden açınca boş ekran ve titreme olmasın).
 // Hatalı yanıt saklanmaz.
 const catMemo = new Map(); // adres -> { t, p }
+const CAT_MORE_MS = 30 * 1000;
 function catGet(path, ttl = 10 * 60 * 1000) {
   const hit = catMemo.get(path);
   if (hit && Date.now() - hit.t < ttl) return hit.p;
   const rec = { t: Date.now(), p: null, done: false };
   rec.p = catApi(path).then((d) => {
     rec.done = true;
+    if (d.partial) rec.t = Date.now() - ttl + CAT_MORE_MS; // eksik yanıt: sonraki açılış tamamlasın
     if (d.error && catMemo.get(path) === rec) catMemo.delete(path);
     else if (!d.error && CAT_SNAP_PATHS.test(path)) catSnapPut(path, d);
     return d;

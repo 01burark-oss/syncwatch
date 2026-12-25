@@ -8,6 +8,8 @@
 //   trakt/trend.json                          (6 saat)
 // Hak dolarsa (429) Retry-After kadar, anahtar geçersizse bir saat hiç sorulmaz.
 
+import type { Budget } from "./budget";
+
 export type TraktEnv = { TRAKT_CLIENT_ID?: string; TRAKT_BASE?: string; FILES?: R2Bucket };
 export type TraktRef = { type: "movie" | "tv"; id: number; title: string; year: number | null };
 
@@ -98,17 +100,20 @@ export async function relatedCached(env: TraktEnv, r: { type: "movie" | "tv"; id
 
 // Bir yapımı sevenlerin sevdikleri (Trakt "related"), en benzer olan başta.
 // imdbOf yalnızca önbellekte yoksa çağrılır (Trakt IMDb kimliğini doğrudan kabul eder).
+// b verilirse iki istek (kimlik + liste) o haktan düşülür; yetmezse boş döner (b.short).
 export async function related(
   env: TraktEnv, r: { type: "movie" | "tv"; id: number }, imdbOf: () => Promise<string>,
+  b?: Budget, keep = 0,
 ): Promise<TraktRef[]> {
   if (!traktOn(env)) return [];
   const k = `trakt/rel-${r.type}-${r.id}.json`;
   const c = await load(env, k, REL_TTL);
   if (c) return c;
   if (await limited(env)) return [];
+  if (b && !b.take(2, keep)) return [];
   try {
     const imdb = await imdbOf();
-    if (!imdb) return [];
+    if (!imdb) { if (b) b.left++; return []; }
     const rows = await get(env, `/${r.type === "tv" ? "shows" : "movies"}/${imdb}/related`, { limit: 20 });
     const out = (Array.isArray(rows) ? rows : []).map((o: any) => ref(o, r.type)).filter((x): x is TraktRef => !!x);
     await save(env, k, out);
@@ -119,12 +124,13 @@ export async function related(
 }
 
 // Trakt'ta şu an en çok izlenen filmler ve diziler (izleyen sayısına göre, karışık).
-export async function trending(env: TraktEnv): Promise<TraktRef[]> {
+export async function trending(env: TraktEnv, b?: Budget, keep = 0): Promise<TraktRef[]> {
   if (!traktOn(env)) return [];
   const k = "trakt/trend.json";
   const c = await load(env, k, TREND_TTL);
   if (c) return c;
   if (await limited(env)) return [];
+  if (b && !b.take(2, keep)) return [];
   try {
     const [mv, tv] = await Promise.all([
       get(env, "/movies/trending", { limit: 30 }),
