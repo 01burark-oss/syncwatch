@@ -340,7 +340,7 @@ else if (!desktopApp && onWindows) {
 // "Spider-Man.Brand.New.Day.2026.1080p.WEBRip.x264-[YTS].mp4" -> "Spider-Man Brand New Day (2026)"
 let filmLabelNow = "";
 let filmLabelFor = ""; // eşleşen dosyanın asıl adı (başka dosyaya eski ad yazılmasın)
-const VIDEO_EXT = /\.(mp4|mkv|webm|avi|mov|m4v|ts|m2ts|mts|wmv|flv|mpg|mpeg|vob|3gp|ogv)$/i;
+const VIDEO_EXT = /\.(mp4|mkv|webm|avi|mov|m4v|ts|m2ts|mts|wmv|flv|mpg|mpeg|vob|3gp|ogv|asf|rm|rmvb|divx|m2t|tp|trp|mpe|m1v|m2v|3g2|3gpp|f4v|ogm|dv|mxf|wtv|nut|nsv|qt|mk3d|amv|y4m|vro)$/i;
 function niceName(raw) {
   let n = String(raw || "").trim();
   if (!n) return "";
@@ -1283,7 +1283,6 @@ function openDiag(f, text) {
 function openErrorMsg(ext, e) {
   if (ext === "mkv" && IS_SAFARI) return "Safari MKV dosyalarını açamıyor. Chrome ya da Edge ile açarsan oynar.";
   if (ext === "webm" && IS_SAFARI) return "Safari bu webm dosyasını açamıyor. Chrome, Edge ya da Firefox ile açarsan oynar.";
-  if (/^(wmv|asf|rm|rmvb)$/.test(ext)) return "Bu dosya türü (" + ext.toUpperCase() + ") açılamıyor. Dosyayı MP4'e çevirip tekrar dene.";
   if (e && e.code === 4) return "Bu dosyanın görüntü biçimi tarayıcıda desteklenmiyor. Chrome ya da Edge'in güncel sürümünü dene, olmazsa MP4'e (H.264) çevir.";
   return "Bu dosya tarayıcıda açılamadı. Dosyayı MP4'e çevirip tekrar dene.";
 }
@@ -1297,7 +1296,8 @@ function videoCodecMsg(ext) {
 async function badAudioCodec(f) {
   const mkv = /\.(mkv|webm)$/i.test(f.name);
   const names = mkv
-    ? { "A_AC3": "AC3", "A_EAC3": "E-AC3", "A_DTS": "DTS", "A_TRUEHD": "TrueHD" }
+    ? { "A_AC3": "AC3", "A_EAC3": "E-AC3", "A_DTS": "DTS", "A_TRUEHD": "TrueHD",
+      "A_MPEG/L2": "MP2", "A_ALAC": "ALAC", "A_MS/ACM": "WMA", "A_TTA1": "TTA", "A_WAVPACK4": "WavPack", "A_REAL": "RealAudio" }
     : { "ac-3": "AC3", "ec-3": "E-AC3", "dtsc": "DTS", "dtsh": "DTS", "dtsl": "DTS", "mlpa": "TrueHD" };
   const scan = async (a, b) => {
     const buf = new Uint8Array(await f.slice(a, b).arrayBuffer());
@@ -1318,24 +1318,31 @@ async function badAudioCodec(f) {
   } catch { return null; }
 }
 function watchAudio(f, ext) {
-  if (!/^(mkv|mp4|m4v|mov)$/.test(ext)) return;
+  if (!/^(mkv|webm|mp4|m4v|mov|3gp|3g2|f4v)$/.test(ext)) return;
+  // Chrome/Edge gerçekten ses çözülüp çözülmediğini söylüyor: orada kodek adı bilinmese
+  // de (Speex, ADPCM, MP4'te ALAC ...) denenir. Diğerlerinde yalnızca adı bilinenler.
+  const counts = "webkitAudioDecodedByteCount" in video;
   badAudioCodec(f).then((codec) => {
-    if (!codec || myFileObj !== f) return;
-    if (IS_SAFARI && /AC3/.test(codec)) return; // Safari AC3'ü kendisi çalabiliyor
+    if ((!codec && !counts) || myFileObj !== f) return;
+    if (IS_SAFARI && /AC3|ALAC/.test(codec)) return; // Safari bunları kendisi çalabiliyor
     const say = () => {
       if (myFileObj !== f) return;
       openDiag(f, `ses çalınamıyor ${codec}`);
       setCodecWarn(`Bu videonun sesi ${codec} biçiminde ve bu tarayıcı o sesi çalamıyor: görüntü oynar ama ses gelmez. Sesli izlemek için sesi AAC olan bir sürüm kullan.`, f);
     };
-    // AC3 / E-AC3 / DTS / TrueHD: sesi uygulama kendisi çözüp çalar (sescoz.js); olmazsa uyar.
+    // Çalınamayan sesi uygulama kendisi çözüp çalar (sescoz.js); olmazsa uyar.
     const own = typeof sesCoz === "function";
-    if (own) sesCozHazirla(codec).catch(() => {});
+    if (own && codec) sesCozHazirla(codec).catch(() => {});
     const warn = () => {
       if (myFileObj !== f) return;
-      if (!own) { say(); return; }
-      sesCoz({ file: f }).then((ok) => { if (!ok) say(); });
+      if (!own) { if (codec) say(); return; }
+      sesCoz({ file: f }).then((ok) => {
+        if (ok || myFileObj !== f) return;
+        if (!codec) codec = scOther.toUpperCase(); // ses izi hiç yoksa boş: uyarma
+        if (codec) say();
+      });
     };
-    if (!("webkitAudioDecodedByteCount" in video)) { warn(); return; }
+    if (!counts) { warn(); return; }
     // Chrome/Edge: birkaç saniye oynadıktan sonra gerçekten ses çözülüyor mu bak.
     let from = null;
     const check = () => {
@@ -1371,7 +1378,7 @@ for (const id of ["fileInput", "fileInput2"]) {
       e.preventDefault();
       window.showOpenFilePicker({
         multiple: true,
-        types: [{ description: "Video ve altyazı", accept: { "video/*": [".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".ts", ".m2ts", ".mts", ".mpg", ".mpeg", ".vob", ".flv", ".3gp", ".ogv"], "text/plain": [".srt", ".vtt", ".ass", ".ssa"] } }],
+        types: [{ description: "Video ve altyazı", accept: { "video/*": [".mp4", ".mkv", ".webm", ".avi", ".mov", ".m4v", ".ts", ".m2ts", ".mts", ".wmv", ".flv", ".mpg", ".mpeg", ".vob", ".3gp", ".ogv", ".asf", ".rm", ".rmvb", ".divx", ".m2t", ".tp", ".trp", ".mpe", ".m1v", ".m2v", ".3g2", ".3gpp", ".f4v", ".ogm", ".dv", ".mxf", ".wtv", ".nut", ".nsv", ".qt", ".mk3d", ".amv", ".y4m", ".vro"], "text/plain": [".srt", ".vtt", ".ass", ".ssa"] } }],
       }).then(async (hs) => {
         const files = [];
         for (const h of hs) {

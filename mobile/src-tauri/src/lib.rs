@@ -228,6 +228,8 @@ async fn stream_response(engine: Arc<Engine>, request: tauri::http::Request<Vec<
     let base = || {
         Response::builder()
             .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, format!("https://{SITE_HOST}"))
+            // Yedek oynatıcı dosyanın toplam boyutunu buradan öğrenir.
+            .header(header::ACCESS_CONTROL_EXPOSE_HEADERS, "Content-Range")
             .header(header::CACHE_CONTROL, "no-store")
     };
     let plain = |code: StatusCode, text: &str| base().status(code).header(header::CONTENT_TYPE, "text/plain").body(text.as_bytes().to_vec()).unwrap();

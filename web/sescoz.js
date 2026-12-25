@@ -1,4 +1,6 @@
 // Tarayıcının çalamadığı AC3 / E-AC3 / DTS / TrueHD sesi uygulama içinde çözüp çalar.
+// Diğer biçimlerde (MP2, ALAC, WMA, ADPCM, WavPack, TTA, Speex ...) sesi ffoynat.js'teki
+// FFmpeg çözer (FfSes).
 // Video sessiz oynar; ses dosyadan ayrıca okunur (mediabunny), WASM ile çözülür
 // ve Web Audio ile videonun saatine bağlı çalınır. Kitaplıklar yalnızca böyle
 // bir dosya açılınca, yalnızca gereken çözücü yüklenir. Cihazdaki dosyada da
@@ -151,6 +153,7 @@ function scPlace(s, n) {
 
 // Videonun şu anki yerinden çalmaya başla (oynamıyorsa yalnızca sus).
 async function scRun(s) {
+  if (!s.sink || !scCtx) return; // hâlâ açılıyor (çözücü iniyor)
   scStopNodes(s);
   if (sc !== s || video.paused || video.seeking || video.ended || video.readyState < 3) return;
   const run = s.run;
@@ -227,6 +230,13 @@ function sesCozKapat() {
   try { s.input.dispose(); } catch {}
 }
 
+// mediabunny'nin tanımadığı ses biçimi: FFmpeg ile yalnızca sesi çöz.
+async function scFf(src) {
+  if (!window.FfSes) return null;
+  const f = new FfSes(src.file || swAuxUrl(src.url), src.file ? src.file.name : "", src.size || 0);
+  try { f.bilgi = (await f.ready).bilgi; return f; } catch (e) { scDiag("FFmpeg " + (e && e.message)); f.dispose(); return null; }
+}
+
 // src: { file } ya da { url, size }. Ses çalınabiliyorsa true döner.
 async function sesCoz(src) {
   if (!window.AudioContext && !window.webkitAudioContext) return false;
@@ -250,15 +260,26 @@ async function sesCoz(src) {
       if (await t.canDecode()) { track = t; break; }
     }
     if (sc !== s) { try { s.input.dispose(); } catch {} return false; }
-    if (!track) {
+    let ff = null;
+    if (!track && tracks.length) {
+      ff = await scFf(src);
+      if (sc !== s) { if (ff) ff.dispose(); return false; }
+    }
+    if (!track && !ff) {
       scDiag("uygun ses izi yok: " + tracks.map((t) => t.codec).join(","));
       scOther = tracks.length ? String(tracks[0].codec || "bilinmeyen") : "";
       sc = null;
       try { s.input.dispose(); } catch {}
       return false;
     }
-    s.codec = track.codec;
-    s.sink = new Mediabunny.AudioBufferSink(track);
+    if (ff) {
+      try { s.input.dispose(); } catch {}
+      s.input = s.sink = ff;
+      s.codec = ff.bilgi;
+    } else {
+      s.codec = track.codec;
+      s.sink = new Mediabunny.AudioBufferSink(track);
+    }
     if (!scCtx) {
       scCtx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: "playback" });
       scGain = scCtx.createGain();

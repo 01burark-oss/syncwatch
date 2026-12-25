@@ -27,7 +27,10 @@ use serde::Serialize;
 
 type ManagedTorrentHandle = Arc<ManagedTorrent>;
 
-const VIDEO_EXT: &[&str] = &["mp4", "mkv", "webm", "mov", "m4v", "avi", "ts", "m2ts", "wmv", "flv", "mpg", "mpeg"];
+const VIDEO_EXT: &[&str] = &[
+    "mp4", "mkv", "webm", "mov", "m4v", "avi", "ts", "m2ts", "mts", "wmv", "asf", "flv", "f4v", "mpg", "mpeg", "vob",
+    "rm", "rmvb", "divx", "ogv", "ogm", "3gp", "wtv", "mk3d",
+];
 /// İndirme klasöründe, inen videonun adını tutan dosya.
 const NAME_FILE: &str = ".syncwatch-ad";
 /// Magnet linkinde dosya listesi eşlerden gelir; kimse yoksa sonsuza dek beklemesin.
