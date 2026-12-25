@@ -20,7 +20,7 @@ Her şey Cloudflare'de çalışır, ayrı bir sunucu yoktur.
 - **Dosya kontrolü:** İki tarafın dosyasının süresi farklıysa uyarı çıkar.
 - **Altyazı:** `.srt`, `.vtt` ya da `.ass`/`.ssa` dosyası yerelden yüklenir. `.ass` altyazılar (anime) renk, konum, yazı tipi ve efektleriyle gerçek haliyle çizilir (JASSUB, libass). MKV'nin içindeki altyazılar (ASS ya da düz SRT) ve ekli yazı tipleri de okunur; videoda Türkçe altyazı varsa kendiliğinden açılır.
 - **iPhone:** Safari kullanıcı dokunmadan video başlatmadığı için dosya seçildikten sonra bir kez "Hazırım" butonuna basılır.
-- Biri odadan çıkarsa video herkeste durur.
+- Biri odadan çıkarsa video herkeste durur. Filmi açmamış ikinci bir cihazın çıkması ya da aynı hesabın filmi başka cihazda izlemeyi sürdürmesi durdurmaz.
 - **Kısa kopmalar:** Bağlantısı kendiliğinden kopan kişi 15 saniye beklenir. O sürede dönerse film hiç durmaz, sesli sohbet ve kamera da kopmaz. Dönmezse film onun kaldığı yere alınıp durur.
 - **Takılma:** Birinin videosu 2,5 saniyeden uzun ilerlemezse film herkeste onun olduğu yerde bekler, toparlanınca birlikte devam eder.
 - **Mola:** Film 1 dakikadan uzun durduysa oynat'a basan "hazır mısın" diye sorar; karşı taraf "Hazırım" deyince 3-2-1 ile başlar.

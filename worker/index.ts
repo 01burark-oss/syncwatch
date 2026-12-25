@@ -1308,19 +1308,28 @@ export class Room extends DurableObject<Env> {
 
   private async finalLeave(me: Attachment, rest: WebSocket[], g: Ghost | null) {
     const now = Date.now();
+    // Çıkan zaten izlemiyorduysa (dosyası kapalı ikinci cihaz, bakıp çıkan) ya da aynı
+    // hesap başka cihazında dosyayla izliyorsa film durmaz. Dönmesi beklenenler de sayılır;
+    // dönmezlerse kendi sıraları gelince durur. İzleyen kimse kalmadıysa saat boşa işlemesin.
+    const watching = [...rest.map((w) => w.deserializeAttachment() as Attachment | null), ...Object.values(this.ghosts).map((g) => g.att)]
+      .filter((a): a is Attachment => !!a?.file && a.id !== me.id);
+    const keep = watching.length > 0 && (!me.file || (!!me.uid && watching.some((a) => a.uid === me.uid)));
     if (this.hold && this.hold.id === me.id) {
       // Film zaten durmuş bekliyor; kalanlar gidenin toparlanmasını beklemesin.
       this.hold = null;
+      if (keep) this.play = { playing: true, position: this.play.position, serverTime: now + RESUME_LEAD_MS, touched: true };
       await this.savePlay();
-      this.broadcast({ ...this.stateMsg(me.name), byId: me.id, text: "left" }, rest);
+      this.broadcast({ ...this.stateMsg(me.name), byId: me.id, text: keep ? "unstall" : "left" }, rest);
     }
     if (this.ask) {
-      if (this.ask.id === me.id) this.clearAsk(rest);
-      else await this.maybeStart(rest);
+      const ask = this.ask;
+      if (ask.id === me.id) this.clearAsk(rest);
+      // Bağlantısı kopmuş ama dönmesi beklenen biri daha hazır demediyse onsuz başlama.
+      else if (!Object.values(this.ghosts).some((g) => g.att.file && g.att.id !== ask.id && !ask.ok.includes(g.att.id))) await this.maybeStart(rest);
     }
     // Biri çıkınca diğerinin videosu yalnız oynamaya devam etmesin.
     let rewound = false;
-    if (this.play.playing) {
+    if (this.play.playing && !keep) {
       // Beklenirken kimse sarmadıysa film, kopan kişinin kaldığı yere alınır:
       // döndüğünde kaçırdığı kısım olmaz.
       if (g && g.att.file && this.play.serverTime <= g.leftAt) {

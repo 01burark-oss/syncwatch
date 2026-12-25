@@ -73,7 +73,7 @@ class PushService : FirebaseMessagingService() {
     // Oda daveti / sohbet: davet linki gibi aç (deep-link eklentisi odaya götürür).
     // Diğerleri: uygulamayı olduğu yerden öne getir.
     val open = Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
-    if (path.startsWith("/?oda=")) {
+    if (path.startsWith("/?oda=") || path.startsWith("/?dizi=")) {
       open.action = Intent.ACTION_VIEW
       open.data = Uri.parse(SITE + path)
     }
