@@ -555,6 +555,7 @@ function yokSure() {
   const dolu = (typeof uploads !== "undefined" && uploads.size) ||
     (typeof download !== "undefined" && download && download.state === "receiving") ||
     (typeof upload !== "undefined" && upload && upload.state === "uploading") ||
+    (typeof siraAkiyor === "function" && siraAkiyor()) ||
     ws.bufferedAmount > 65536;
   return dolu ? 12000 : Math.min(12000, Math.max(4000, rttSon * 4));
 }
@@ -736,6 +737,8 @@ function onMessage(m) {
         if (typeof handleVoiceSignal === "function") handleVoiceSignal(m);
       } else if (m.data && typeof m.data.kind === "string" && m.data.kind.startsWith("c-")) {
         if (typeof handleCamSignal === "function") handleCamSignal(m);
+      } else if (m.data && typeof m.data.kind === "string" && m.data.kind.startsWith("s-")) {
+        if (typeof handleSiraSignal === "function") handleSiraSignal(m);
       } else if (typeof handleSignal === "function") handleSignal(m);
       break;
     case "subClear":

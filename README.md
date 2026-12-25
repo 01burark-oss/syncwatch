@@ -83,9 +83,9 @@ ICE/TURN: `GET /api/ice`. Dosya uçları: `POST /api/upload/start`, `PUT /api/up
 |---|---|
 | `{type:"play"\|"pause"\|"seek", position, at?}` | Oynatma eylemi. `at`: eylemin anı (sunucu saatiyle, ms); sunucu son 1,5 sn içindeyse konumu o ana yazar |
 | `{type:"chat", text, k?}` | Sohbet mesajı. `k`: istemcinin ürettiği kimlik (8-32 küçük harf/rakam); aynı kimlik yeniden gelirse sunucu ikinci kez yazmaz, yalnız gönderene yankılar |
-| `{type:"file", file:{name,size,duration}}` | Seçilen dosya bilgisi |
+| `{type:"file", file:{name,size,duration,next?}}` | Seçilen dosya bilgisi. `next`: `{name,size}`, birlikte seçilmiş sıradaki bölüm (isteğe bağlı; `presence` içinde de gelir) |
 | `{type:"ping", t}` | Saat farkı ölçümü |
-| `{type:"signal", to, data}` | WebRTC mesajı (dosya aktarımı; `v-` ile başlayanlar ses) |
+| `{type:"signal", to, data}` | WebRTC mesajı (dosya aktarımı; `v-` ile başlayanlar ses, `s-` ile başlayanlar arkada inen sıradaki bölüm) |
 | `{type:"voice", on}` | Sesli sohbete katıl / ayrıl |
 | `{type:"cam", on}` | Kamerayı aç / kapat (`c-` ile başlayan `signal`ler kamera) |
 | `{type:"stall", on, position, buf?, eta?}` | Videom takıldı / toparlandı. `buf`: film inerken izleniyor ve inen kısım sonuna kadar yetmiyor; `eta` tahmini bekleme (sn). Bekleme sürerken aynı mesaj `eta`'yı günceller, sunucu odaya `{type:"holdEta", id, eta}` yollar |
