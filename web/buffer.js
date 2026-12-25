@@ -9,6 +9,7 @@
 //   have()      inmiş bayt (sıralı kaynakta baştan itibaren kesintisiz kısım)
 //   done()      indirme bitti mi
 //   progress()  isteğe bağlı: hız ölçümü için toplam inen bayt (have() sıçramalı ilerliyorsa)
+//   seed()      isteğe bağlı: kendi ölçümü oluşana kadar kullanılacak hız (bilinmiyorsa -1)
 //   gate(dur, pos, speed)  isteğe bağlı: kaynağın kendi hesabı (önbellekle izleme)
 //   sequential  true ise have() baştan itibaren kesintisizdir (odadan indirme);
 //               torrentte parçalar karışık iner, motor izlenen yeri öne alır
@@ -34,6 +35,10 @@ function bufClear(src) {
 
 // Son bir dakikanın ortalama hızı (bayt/sn). Henüz ölçülemediyse -1.
 function bufSpeed() {
+  const v = bufOwnSpeed();
+  return v < 0 && bufSrc && bufSrc.seed ? bufSrc.seed() : v;
+}
+function bufOwnSpeed() {
   if (bufSamples.length < 2) return -1;
   const a = bufSamples[0], b = bufSamples[bufSamples.length - 1];
   const dt = (b[0] - a[0]) / 1000;
