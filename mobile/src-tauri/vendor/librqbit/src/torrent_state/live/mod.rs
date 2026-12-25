@@ -91,7 +91,7 @@ use crate::{
     peer_connection::{
         PeerConnection, PeerConnectionHandler, PeerConnectionOptions, WriterRequest,
     },
-    piece_tracker::{AcquireRequest, AcquireResult, PieceTracker},
+    piece_tracker::{AcquireRequest, AcquireResult, ChunkClaim, PieceTracker},
     session::CheckedIncomingConnection,
     session_stats::SessionStats,
     stream_connect::ConnectionKind,
@@ -114,7 +114,7 @@ use self::{
 use super::{
     ManagedTorrentShared, TorrentMetadata,
     paused::TorrentStatePaused,
-    streaming::TorrentStreams,
+    streaming::{PER_STREAM_BUF_DEFAULT, PER_STREAM_BUF_WIDE, TorrentStreams},
     utils::{TimedExistence, timeit},
 };
 
@@ -1068,6 +1068,10 @@ const DEFAULT_PEER_REQUEST_WINDOW: usize = 128;
 struct PeerFlowControl {
     i_am_choked: bool,
     request_window: usize,
+    // SYNCWATCH: eşin ölçülen hızı (bayt/sn) ve ölçümün sürdüğü aralık.
+    rate: Option<f64>,
+    span_bytes: u64,
+    span_start: Instant,
 }
 
 impl PeerFlowControl {
@@ -1075,7 +1079,34 @@ impl PeerFlowControl {
         Self {
             i_am_choked: true,
             request_window: max_request_window,
+            rate: None,
+            span_bytes: 0,
+            span_start: Instant::now(),
         }
+    }
+
+    // SYNCWATCH: gelen bloklardan eşin hızını ölçer.
+    fn on_received(&mut self, bytes: u64) {
+        self.span_bytes += bytes;
+        let dt = self.span_start.elapsed().as_secs_f64();
+        if dt >= 0.5 {
+            let now = self.span_bytes as f64 / dt;
+            self.rate = Some(self.rate.map_or(now, |r| (r + now) / 2.0));
+            self.span_bytes = 0;
+            self.span_start = Instant::now();
+        }
+    }
+
+    // SYNCWATCH: film izlenirken eşten en çok ~1 sn'lik blok önden istenir.
+    // Yavaş eşte 128 blokluk (2 MB) kuyruk, ileri sarınca yeni yerin eski
+    // blokların arkasında saniyelerce beklemesi demekti. Hızlı eşte (ya da
+    // gecikme düşükken) pencere kendiliğinden büyür, hız düşmez.
+    fn streaming_window(&self) -> usize {
+        let blocks = match self.rate {
+            Some(r) => (r / CHUNK_SIZE as f64).ceil() as usize,
+            None => 32,
+        };
+        blocks.max(16).min(self.request_window)
     }
 }
 
@@ -1513,29 +1544,16 @@ impl PeerHandler {
                     ..
                 } = &mut **g;
                 let pieces = pieces.as_mut().ok_or(Error::ChunkTrackerEmpty)?;
-                // SYNCWATCH: önce oynatıcının beklediği parçayı yavaş eşten devral.
-                let urgent = self.state.streams.urgent_pieces(&self.state.lengths);
-                let urgent = if urgent.is_empty() {
-                    None
+                // SYNCWATCH
+                let ahead = if pieces.chunks().has_window() {
+                    PER_STREAM_BUF_DEFAULT
                 } else {
-                    pieces.try_steal_urgent(
-                        self.addr,
-                        self.counters.average_piece_download_time(),
-                        &urgent,
-                        |p| bf.get(p.get() as usize).map(|v| *v) == Some(true),
-                        |p| {
-                            self.state.per_piece_locks[p.get_usize()]
-                                .try_write()
-                                .is_some()
-                        },
-                    )
+                    PER_STREAM_BUF_WIDE
                 };
-                let result = match urgent {
-                    Some(r) => r,
-                    None => pieces.acquire_piece(AcquireRequest {
+                let result = pieces.acquire_piece(AcquireRequest {
                     peer: self.addr,
                     peer_avg_time: self.counters.average_piece_download_time(),
-                    priority_pieces: self.state.streams.iter_next_pieces(&self.state.lengths),
+                    priority_pieces: self.state.streams.iter_next_pieces(&self.state.lengths, ahead),
                     file_priorities,
                     file_infos: &self.state.metadata.file_infos,
                     peer_has_piece: |p| bf.get(p.get() as usize).map(|v| *v) == Some(true),
@@ -1544,8 +1562,7 @@ impl PeerHandler {
                             .try_write()
                             .is_some()
                     },
-                    }),
-                };
+                });
 
                 match result {
                     AcquireResult::Reserved(piece) => {
@@ -1764,6 +1781,25 @@ impl PeerHandler {
             update_interest(self, true)?;
             aframe!(self.wait_for_request_slot()).await;
 
+            // SYNCWATCH: önce oynatıcının beklediği yer, sonra yardımla inen
+            // kendi parçalarımızda ortada kalmış bloklar.
+            if !self.request_urgent_chunks().await? {
+                return Ok(());
+            }
+            if !self.is_choked() {
+                let left = self
+                    .state
+                    .lock_write("claim_leftover")
+                    .get_pieces_mut()?
+                    .claim_leftover(handle);
+                if let Some(c) = left {
+                    if !self.request_chunk(c).await? {
+                        return Ok(());
+                    }
+                    continue;
+                }
+            }
+
             // Acquire a piece using the strategy: try steal (10x) → reserve → steal (3x).
             let new_piece_notify = self.state.new_pieces_notify.notified();
             let next = match self.acquire_next_piece()? {
@@ -1785,73 +1821,107 @@ impl PeerHandler {
             };
 
             for chunk in self.state.lengths.iter_chunk_infos(next) {
-                // SYNCWATCH: devralınan parçada önceki eşten gelmiş blokları atla.
-                if self
-                    .state
-                    .lock_read("chunk_downloaded")
-                    .get_pieces()
-                    .is_ok_and(|p| p.chunks().is_chunk_downloaded(&chunk))
-                {
-                    continue;
+                // SYNCWATCH: her istekten önce oynatıcının beklediği yere bak.
+                if !self.request_urgent_chunks().await? {
+                    return Ok(());
                 }
-                let request = Request {
-                    index: next.get(),
-                    begin: chunk.offset,
-                    length: chunk.size,
-                };
-
                 aframe!(self.wait_for_request_slot()).await;
-
-                self.state
-                    .ratelimits
-                    .prepare_for_download(NonZeroU32::new(request.length).unwrap())
-                    .await?;
-
-                if let Some(session) = self.state.torrent().session.upgrade() {
-                    session
-                        .ratelimits
-                        .prepare_for_download(NonZeroU32::new(request.length).unwrap())
-                        .await?;
-                }
-
-                aframe!(self.wait_for_request_slot()).await;
-
-                match self
+                // SYNCWATCH: inmiş ya da başka eşten istenmiş bloğu atla; parça
+                // devralındıysa ya da bittiyse kalanını isteme.
+                let claim = self
                     .state
-                    .peers
-                    .with_live_mut(handle, "add chunk request", |live| {
-                        live.add_inflight_request(chunk)
-                    }) {
-                    Some(true) => {}
-                    Some(false) => {
-                        // This request was already in-flight for this peer for this chunk.
-                        // This might happen in theory, but not very likely.
-                        //
-                        // Example:
-                        // someone stole a piece from us, and then died, the piece became "needed" again, and we reserved it
-                        // all before the piece request was processed by us.
-                        warn!(
-                            id = self.state.shared.id,
-                            info_hash = ?self.state.shared.info_hash,
-                            addr = ?self.addr,
-                            "we already requested {:?} previously",
-                            chunk
-                        );
-                        continue;
-                    }
-                    // peer died
-                    None => return Ok(()),
-                };
-
-                if self
-                    .tx
-                    .send(WriterRequest::Message(Message::Request(request)))
-                    .is_err()
-                {
+                    .lock_write("claim_own")
+                    .get_pieces_mut()?
+                    .claim_own(&chunk, handle);
+                match claim {
+                    ChunkClaim::Request => {}
+                    ChunkClaim::Skip => continue,
+                    ChunkClaim::Lost => break,
+                }
+                if !self.request_chunk(chunk).await? {
                     return Ok(());
                 }
             }
         }
+    }
+
+    // SYNCWATCH: oynatıcının beklediği parçaların bu eşe düşen bloklarını ister.
+    // Eş düştüyse false.
+    async fn request_urgent_chunks(&self) -> crate::Result<bool> {
+        loop {
+            let urgent = self.state.streams.urgent_pieces(&self.state.lengths);
+            if urgent.is_empty() {
+                return Ok(true);
+            }
+            aframe!(self.wait_for_request_slot()).await;
+            let chunk = self
+                .state
+                .peers
+                .with_live_mut(self.addr, "claim_urgent", |live| {
+                    let bf = &live.bitfield;
+                    let mut g = self.state.lock_write("claim_urgent");
+                    Ok::<_, crate::Error>(g.get_pieces_mut()?.claim_urgent(
+                        self.addr,
+                        &urgent,
+                        |p| bf.get(p.get() as usize).map(|v| *v) == Some(true),
+                    ))
+                })
+                .transpose()?;
+            match chunk {
+                None => return Ok(false),
+                Some(None) => return Ok(true),
+                Some(Some(c)) => {
+                    if !self.request_chunk(c).await? {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+    }
+
+    // Tek bloğu eşten ister. Eş düştüyse false.
+    async fn request_chunk(&self, chunk: ChunkInfo) -> crate::Result<bool> {
+        let request = Request {
+            index: chunk.piece_index.get(),
+            begin: chunk.offset,
+            length: chunk.size,
+        };
+
+        self.state
+            .ratelimits
+            .prepare_for_download(NonZeroU32::new(request.length).unwrap())
+            .await?;
+
+        if let Some(session) = self.state.torrent().session.upgrade() {
+            session
+                .ratelimits
+                .prepare_for_download(NonZeroU32::new(request.length).unwrap())
+                .await?;
+        }
+
+        aframe!(self.wait_for_request_slot()).await;
+
+        match self
+            .state
+            .peers
+            .with_live_mut(self.addr, "add chunk request", |live| {
+                live.add_inflight_request(chunk)
+            }) {
+            Some(true) => {}
+            Some(false) => {
+                // This request was already in-flight for this peer for this chunk:
+                // someone stole the piece from us and died, or we were choked.
+                debug!(addr = ?self.addr, "we already requested {:?} previously", chunk);
+                return Ok(true);
+            }
+            // peer died
+            None => return Ok(false),
+        };
+
+        Ok(self
+            .tx
+            .send(WriterRequest::Message(Message::Request(request)))
+            .is_ok())
     }
 
     fn on_i_am_choked(&self) {
@@ -1892,6 +1962,8 @@ impl PeerHandler {
             .fetched_bytes
             .fetch_add(piece.len() as u64, Ordering::Relaxed);
         self.counters.fetched_chunks.fetch_add(1, Ordering::Relaxed);
+        self.lock_flow_control("on_received") // SYNCWATCH
+            .on_received(piece.len() as u64);
 
         let should_process = self
             .state
@@ -1950,7 +2022,7 @@ impl PeerHandler {
                     .map(|l| l.read());
 
                 match g.get_pieces()?.get_inflight(chunk_info.piece_index) {
-                    Some(inflight) if inflight.peer == addr => {}
+                    Some(inflight) if inflight.accepts(addr) => {}
                     Some(inflight) => {
                         debug!(
                             "in-flight piece {} was stolen by {}, ignoring",
@@ -1989,6 +2061,8 @@ impl PeerHandler {
                 };
             }
 
+            // SYNCWATCH: parça birkaç eşten mi toplandı.
+            let mut shared = false;
             let full_piece_download_time = {
                 let mut g = state.lock_write("mark_chunk_downloaded");
                 let chunk_marking_result = g.get_pieces_mut()?.mark_chunk_downloaded(piece);
@@ -1998,7 +2072,11 @@ impl PeerHandler {
                     Some(ChunkMarkingResult::Completed) => {
                         trace!("piece={} done, will write and checksum", piece.index);
                         // Remove from inflight to prevent others from stealing it during hash check.
-                        g.get_pieces_mut()?.take_inflight(chunk_info.piece_index)
+                        let p = g.get_pieces_mut()?;
+                        shared = p
+                            .get_inflight(chunk_info.piece_index)
+                            .is_some_and(|i| i.shared);
+                        p.take_inflight(chunk_info.piece_index)
                     }
                     Some(ChunkMarkingResult::PreviouslyCompleted) => {
                         // TODO: we might need to send cancellations here.
@@ -2023,6 +2101,12 @@ impl PeerHandler {
                 Some(t) => t,
                 None => return Ok(()),
             };
+
+            // SYNCWATCH: aynı bloğu iki eş getirdiyse öbürünün yazması bitsin;
+            // özet denetlendikten sonra parçaya kimse yazmamalı.
+            if shared && let Some(l) = state.per_piece_locks.get(piece.index as usize) {
+                drop(l.write());
+            }
 
             match state
                 .file_ops()
@@ -2061,7 +2145,10 @@ impl PeerHandler {
                     );
 
                     // Per-peer piece counters.
-                    counters.on_piece_completed(piece_len, full_piece_download_time);
+                    // SYNCWATCH: ortak inen parça bu eşin tek başına hızını göstermez.
+                    if !shared {
+                        counters.on_piece_completed(piece_len, full_piece_download_time);
+                    }
                     state.peers.reset_peer_backoff(addr);
 
                     trace!(piece = index, "successfully downloaded and verified");
@@ -2069,6 +2156,15 @@ impl PeerHandler {
                     state.on_piece_completed(chunk_info.piece_index)?;
 
                     state.transmit_haves(chunk_info.piece_index);
+                }
+                // SYNCWATCH
+                false if shared => {
+                    warn!(piece = index, "checksum of a shared piece did not validate, retrying from one peer");
+                    state
+                        .lock_write("mark_shared_piece_bad")
+                        .get_pieces_mut()?
+                        .mark_shared_piece_bad(chunk_info.piece_index);
+                    state.new_pieces_notify.notify_waiters();
                 }
                 false => {
                     warn!(
@@ -2162,7 +2258,12 @@ impl PeerHandler {
     fn can_send_request(&self) -> bool {
         let (i_am_choked, request_window) = {
             let flow = self.lock_flow_control("can_send_request");
-            (flow.i_am_choked, flow.request_window)
+            let window = if self.state.streams.is_empty() {
+                flow.request_window
+            } else {
+                flow.streaming_window()
+            };
+            (flow.i_am_choked, window)
         };
 
         if i_am_choked {

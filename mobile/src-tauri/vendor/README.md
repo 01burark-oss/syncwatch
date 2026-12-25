@@ -17,13 +17,17 @@ connect_burst` ile verilir; verilmezse eskisi gibi sınırsızdır.
 - src/peer_connection.rs: bağlanmadan önce `connect_slot` beklenir
 - src/session.rs: seçenekler bağlayıcıya geçirilir
 
-İleri sarınca donmasın diye (2026-12): oynatıcının beklediği parça yavaş bir
-eşte kaldıysa (1.5x, en az 1.5 sn) hızlı eş devralır; devralınan parçada
-önceki eşten gelmiş bloklar yeniden istenmez.
-- src/piece_tracker.rs: `try_steal_urgent`
-- src/torrent_state/streaming.rs: `urgent_pieces`
-- src/chunk_tracker.rs: `is_chunk_downloaded`
-- src/torrent_state/live/mod.rs: `acquire_next_piece` ve parça isteme döngüsü
+İleri sarınca beklenmesin diye (2026-12): oynatıcının hemen gereksindiği 2 MB'ın
+parçalarını bütün eşler birlikte getirir (her eş farklı 16 KB'lık blokları ister,
+yarıda kalan blok 0,7 sn sonra başka eşten de istenir). Eskiden parça tek eşindi:
+4 MB'lık parçada sarma ~9 sn sürüyordu, şimdi ~2 sn (`torrent/tests/seek.rs`).
+- src/piece_tracker.rs: `claim_urgent`, `claim_own`, `claim_leftover`, `solo`
+  (ortak parçanın özeti tutmazsa eş atılmaz, parça bir kez de tek eşten istenir)
+- src/torrent_state/streaming.rs: `urgent_pieces`, `PER_STREAM_BUF_WIDE`
+- src/chunk_tracker.rs: `is_chunk_downloaded`, `requeue_keeping_chunks`
+- src/torrent_state/live/mod.rs: parça isteme döngüsü (`request_urgent_chunks`,
+  `request_chunk`), `streaming_window` (izlerken eşten en çok ~1 sn'lik blok
+  önden istenir; 2 MB'lık kuyruk sarılan yeri bekletiyordu)
 
 Kullanılmayan web arayüzü (webui/) ve test kaynakları (resources/) silindi.
 Yeni librqbit sürümüne geçerken bu yamaları yeniden uygulamak gerekir.

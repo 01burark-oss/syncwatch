@@ -15,7 +15,7 @@ use std::{
 };
 
 use buffers::ByteBuf;
-use librqbit_core::lengths::ValidPieceIndex;
+use librqbit_core::lengths::{ChunkInfo, ValidPieceIndex};
 use peer_binary_protocol::Piece;
 
 use crate::{
@@ -29,6 +29,55 @@ use crate::{
 pub struct InflightPiece {
     pub peer: PeerHandle,
     pub started: Instant,
+    // SYNCWATCH: hangi blok kimden, ne zaman istendi (parça içi sıra -> eş).
+    asked: HashMap<u32, (PeerHandle, Instant)>,
+    // SYNCWATCH: acil parçanın bloklarını getiren öbür eşler.
+    helpers: Vec<PeerHandle>,
+    // SYNCWATCH: parçaya en az bir kez başka eş yardım etti.
+    pub shared: bool,
+    // SYNCWATCH: oynatıcı beklediği için alındı. Kullanıcı yarıda başka yere
+    // sararsa kalan blokları sahibi tamamlar (claim_leftover).
+    urgent: bool,
+}
+
+// SYNCWATCH
+impl InflightPiece {
+    fn new(peer: PeerHandle) -> Self {
+        Self {
+            peer,
+            started: Instant::now(),
+            asked: HashMap::new(),
+            helpers: Vec::new(),
+            shared: false,
+            urgent: false,
+        }
+    }
+
+    /// Bu eşin getirdiği blok yazılabilir mi?
+    pub fn accepts(&self, peer: PeerHandle) -> bool {
+        self.peer == peer || self.helpers.contains(&peer)
+    }
+
+    fn steal(&mut self, peer: PeerHandle) {
+        self.peer = peer;
+        self.started = Instant::now();
+        self.asked.clear();
+    }
+}
+
+// SYNCWATCH: acil parçada boşta blok kalmayınca bekleyen blok bu süre sonra
+// başka eşten de istenir; sahibin geride kalan blokları için süre daha uzun.
+const URGENT_REASK: Duration = Duration::from_millis(700);
+const LEFTOVER_REASK: Duration = Duration::from_secs(3);
+
+/// Parçanın sahibi bir bloğu istemeden önce (SYNCWATCH).
+#[derive(Debug, PartialEq, Eq)]
+pub enum ChunkClaim {
+    Request,
+    /// İndi ya da başka eşten istendi.
+    Skip,
+    /// Parça bitti ya da başka eş devraldı.
+    Lost,
 }
 
 /// Result of attempting to acquire a piece.
@@ -79,6 +128,8 @@ where
 pub struct PieceTracker {
     chunks: ChunkTracker,
     inflight: HashMap<ValidPieceIndex, InflightPiece>,
+    // SYNCWATCH: yardımla inince özeti tutmayan parçalar (bir daha yardım alınmaz).
+    solo: HashSet<ValidPieceIndex>,
 }
 
 impl PieceTracker {
@@ -89,6 +140,7 @@ impl PieceTracker {
         Self {
             chunks,
             inflight: HashMap::new(),
+            solo: HashSet::new(),
         }
     }
 
@@ -168,41 +220,120 @@ impl PieceTracker {
         AcquireResult::NoneAvailable
     }
 
-    // SYNCWATCH: oynatıcının beklediği parça (ileri sarınca) yavaş bir eşte
-    // kaldıysa daha hızlı bir eş hemen devralsın. Gelmiş bloklar yeniden
-    // istenmez (bkz. is_chunk_downloaded). Normal çalma eşiği 3x/10x idi; sarınca
-    // görüntü o tek parçayı beklediği için burada eşik 1.5x ve en az 1.5 sn.
-    pub fn try_steal_urgent<P, S>(
+    // SYNCWATCH: oynatıcının beklediği parçalar (ileri sarınca) tek eşin hızını
+    // beklemesin: parçaya sahip bütün eşler farklı bloklarını ister. Bu eşin
+    // isteyeceği sıradaki bloğu verir; istenecek acil blok yoksa None.
+    // Boşta blok kalmadıysa en eski bekleyen blok bir kez de bu eşten istenir.
+    pub fn claim_urgent<P>(
         &mut self,
         peer: PeerHandle,
-        peer_avg_time: Option<Duration>,
-        urgent: &[ValidPieceIndex],
+        urgent: &[(ValidPieceIndex, bool)],
         peer_has_piece: P,
-        can_steal: S,
-    ) -> Option<AcquireResult>
+    ) -> Option<ChunkInfo>
     where
         P: Fn(ValidPieceIndex) -> bool,
-        S: Fn(ValidPieceIndex) -> bool,
     {
-        let my_avg = peer_avg_time?;
-        let min_elapsed = Duration::from_secs_f64((my_avg.as_secs_f64() * 1.5).max(1.5));
-        let (piece, old_peer) = urgent
-            .iter()
-            .filter_map(|p| self.inflight.get(p).map(|i| (*p, i)))
-            .filter(|(_, i)| i.peer != peer && i.started.elapsed() >= min_elapsed)
-            .filter(|(p, _)| peer_has_piece(*p))
-            .max_by_key(|(_, i)| i.started.elapsed())
-            .map(|(p, i)| (p, i.peer))?;
-        if !can_steal(piece) {
+        for &(piece, current) in urgent {
+            // Önbellekle izlerken pencere dışını önden almak oynayan yeri atardı.
+            if !current && !self.chunks.in_window(piece) {
+                continue;
+            }
+            if self.chunks.is_piece_have(piece) || !peer_has_piece(piece) {
+                continue;
+            }
+            if !self.inflight.contains_key(&piece) {
+                // Özeti denetlenen parça ne sırada ne de iniyor: dokunma.
+                if !self.chunks.is_piece_queued(piece) || self.solo.contains(&piece) {
+                    continue;
+                }
+                self.reserve_piece(piece, peer);
+                if let Some(i) = self.inflight.get_mut(&piece) {
+                    i.urgent = true;
+                }
+            }
+            if let Some(c) = self.claim_any(piece, peer, URGENT_REASK) {
+                return Some(c);
+            }
+        }
+        None
+    }
+
+    // Parçanın istenmemiş ilk bloğu; hepsi istendiyse `reask`ten uzun süredir
+    // başka bir eşten beklenen en eski blok.
+    fn claim_any(
+        &mut self,
+        piece: ValidPieceIndex,
+        peer: PeerHandle,
+        reask: Duration,
+    ) -> Option<ChunkInfo> {
+        let info = self.inflight.get_mut(&piece)?;
+        if info.peer != peer && self.solo.contains(&piece) {
             return None;
         }
-        let info = self.inflight.get_mut(&piece)?;
-        info.peer = peer;
-        info.started = Instant::now();
-        Some(AcquireResult::Stolen {
-            piece,
-            from_peer: old_peer,
-        })
+        let mut oldest: Option<(ChunkInfo, Instant)> = None;
+        let mut pick = None;
+        for c in self.chunks.get_lengths().iter_chunk_infos(piece) {
+            if self.chunks.is_chunk_downloaded(&c) {
+                continue;
+            }
+            match info.asked.get(&c.chunk_index) {
+                None => {
+                    pick = Some(c);
+                    break;
+                }
+                Some((p, at)) => {
+                    if *p != peer
+                        && at.elapsed() >= reask
+                        && oldest.as_ref().is_none_or(|(_, o)| at < o)
+                    {
+                        oldest = Some((c, *at));
+                    }
+                }
+            }
+        }
+        let c = pick.or(oldest.map(|(c, _)| c))?;
+        info.asked.insert(c.chunk_index, (peer, Instant::now()));
+        if info.peer != peer && !info.helpers.contains(&peer) {
+            info.helpers.push(peer);
+            info.shared = true;
+        }
+        Some(c)
+    }
+
+    // Parçanın sahibi sıradaki bloğunu isteyecek mi?
+    pub fn claim_own(&mut self, chunk: &ChunkInfo, peer: PeerHandle) -> ChunkClaim {
+        let Some(info) = self.inflight.get_mut(&chunk.piece_index) else {
+            return ChunkClaim::Lost;
+        };
+        if info.peer != peer {
+            return ChunkClaim::Lost;
+        }
+        if self.chunks.is_chunk_downloaded(chunk) || info.asked.contains_key(&chunk.chunk_index) {
+            return ChunkClaim::Skip;
+        }
+        info.asked
+            .insert(chunk.chunk_index, (peer, Instant::now()));
+        ChunkClaim::Request
+    }
+
+    // Yardım alınan parçada yardımcı gittiyse ya da sustuysa eksik bloklar
+    // ortada kalmasın: sahibi yeni parça almadan önce onları ister.
+    pub fn claim_leftover(&mut self, peer: PeerHandle) -> Option<ChunkInfo> {
+        let mine: Vec<_> = self
+            .inflight
+            .iter()
+            .filter(|(_, i)| i.peer == peer && (i.shared || i.urgent))
+            .map(|(p, _)| *p)
+            .collect();
+        mine.into_iter()
+            .find_map(|p| self.claim_any(p, peer, LEFTOVER_REASK))
+    }
+
+    // Birkaç eşten toplanan parçanın özeti tutmadı: hangisinin bozuk verdiği
+    // bilinmez, parça bir daha tek eşten istenir (o zaman suçlu belli olur).
+    pub fn mark_shared_piece_bad(&mut self, piece: ValidPieceIndex) {
+        self.solo.insert(piece);
+        self.chunks.mark_piece_broken_if_not_have(piece);
     }
 
     /// Reserve a piece: remove from queue, add to inflight.
@@ -210,10 +341,7 @@ impl PieceTracker {
         self.chunks.reserve_needed_piece(piece);
         self.inflight.insert(
             piece,
-            InflightPiece {
-                peer,
-                started: Instant::now(),
-            },
+            InflightPiece::new(peer),
         );
         AcquireResult::Reserved(piece)
     }
@@ -250,8 +378,7 @@ impl PieceTracker {
 
         // Update ownership (piece stays in inflight, just changes owner)
         let info = self.inflight.get_mut(&piece)?;
-        info.peer = req.peer;
-        info.started = Instant::now();
+        info.steal(req.peer); // SYNCWATCH
 
         Some(AcquireResult::Stolen {
             piece,
@@ -296,8 +423,17 @@ impl PieceTracker {
 
         let count = pieces_to_release.len();
         for piece in pieces_to_release {
-            self.inflight.remove(&piece);
-            self.chunks.mark_piece_broken_if_not_have(piece);
+            // SYNCWATCH: yardımla inen parçanın gelmiş blokları boşa gitmesin.
+            if self.inflight.remove(&piece).is_some_and(|i| i.shared) {
+                self.chunks.requeue_keeping_chunks(piece);
+            } else {
+                self.chunks.mark_piece_broken_if_not_have(piece);
+            }
+        }
+        // SYNCWATCH: giden yardımcının bekleyen blokları yeniden istenebilsin.
+        for info in self.inflight.values_mut().filter(|i| i.shared) {
+            info.helpers.retain(|p| *p != peer);
+            info.asked.retain(|_, (p, _)| *p != peer);
         }
         count
     }
@@ -413,6 +549,61 @@ mod tests {
 
     fn make_default_file_priorities(file_infos: &FileInfos) -> FilePriorities {
         (0..file_infos.len()).collect()
+    }
+
+    // SYNCWATCH: 4 bloklu parçalar.
+    fn four_chunk_tracker() -> PieceTracker {
+        let pl = 65536u32;
+        let total = pl as u64 * 4;
+        let lengths = Lengths::new(total, pl).unwrap();
+        let n = lengths.piece_bitfield_bytes();
+        let have = BF::from_boxed_slice(vec![0u8; n].into_boxed_slice());
+        let mut selected = have.clone();
+        selected.get_mut(0..4).unwrap().fill(true);
+        let mut f = make_test_file_infos(4);
+        f[0].len = total;
+        PieceTracker::new(ChunkTracker::new(have.into_dyn(), selected, lengths, &f).unwrap())
+    }
+
+    #[test]
+    fn urgent_piece_is_shared_and_survives_a_leaving_helper() {
+        let mut t = four_chunk_tracker();
+        let p = t.chunks().get_lengths().validate_piece_index(2).unwrap();
+        let (a, b) = (peer(1), peer(2));
+        let c0 = t.claim_urgent(a, &[(p, true)], |_| true).unwrap();
+        let c1 = t.claim_urgent(b, &[(p, true)], |_| true).unwrap();
+        assert_eq!((c0.chunk_index, c1.chunk_index), (0, 1));
+        let i = t.get_inflight(p).unwrap();
+        assert!(i.peer == a && i.shared && i.accepts(b) && !i.accepts(peer(3)));
+        // Yardımcı gitti: istediği blok sahibine kalır.
+        assert_eq!(t.release_pieces_owned_by(b), 0);
+        assert_eq!(t.claim_leftover(a).unwrap().chunk_index, 1);
+        // Sahibin kendi bekleyen bloğu yeniden istenmez.
+        assert_eq!(t.claim_leftover(a).unwrap().chunk_index, 2);
+        assert_eq!(t.claim_leftover(a).unwrap().chunk_index, 3);
+        assert!(t.claim_leftover(a).is_none());
+    }
+
+    #[test]
+    fn urgent_piece_is_finished_after_seeking_away() {
+        let mut t = four_chunk_tracker();
+        let p = t.chunks().get_lengths().validate_piece_index(1).unwrap();
+        t.claim_urgent(peer(1), &[(p, true)], |_| true).unwrap();
+        // Tek eş var, kullanıcı başka yere sardı: parça ortada kalmaz.
+        assert_eq!(t.claim_leftover(peer(1)).unwrap().chunk_index, 1);
+    }
+
+    #[test]
+    fn bad_shared_piece_is_retried_from_one_peer() {
+        let mut t = four_chunk_tracker();
+        let p = t.chunks().get_lengths().validate_piece_index(0).unwrap();
+        t.claim_urgent(peer(1), &[(p, true)], |_| true).unwrap();
+        t.claim_urgent(peer(2), &[(p, true)], |_| true).unwrap();
+        t.take_inflight(p);
+        t.mark_shared_piece_bad(p);
+        assert!(t.claim_urgent(peer(1), &[(p, true)], |_| true).is_none());
+        t.reserve_piece(p, peer(1));
+        assert!(t.claim_urgent(peer(2), &[(p, true)], |_| true).is_none());
     }
 
     #[test]

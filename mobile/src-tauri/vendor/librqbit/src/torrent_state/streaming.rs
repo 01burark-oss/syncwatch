@@ -26,7 +26,12 @@ use super::{ManagedTorrentHandle, TorrentMetadata};
 type StreamId = usize;
 
 // 32 mb lookahead by default.
-const PER_STREAM_BUF_DEFAULT: u64 = 32 * 1024 * 1024;
+pub(crate) const PER_STREAM_BUF_DEFAULT: u64 = 32 * 1024 * 1024;
+// SYNCWATCH: pencere yokken (dosyanın tamamı iniyor) izlenen yerden ileriye bu
+// kadar öncelik. Yoksa sarılan yerin 32 MB'ı inince sıra atlanan kısma dönüyordu.
+pub(crate) const PER_STREAM_BUF_WIDE: u64 = 192 * 1024 * 1024;
+// SYNCWATCH: bütün eşlerin birlikte getirdiği acil kısım.
+const URGENT_BYTES: u64 = 2 * 1024 * 1024;
 
 struct StreamState {
     file_id: usize,
@@ -41,9 +46,9 @@ impl StreamState {
         lengths.compute_current_piece(self.position, self.file_abs_offset)
     }
 
-    fn queue<'a>(&self, lengths: &'a Lengths) -> impl Iterator<Item = ValidPieceIndex> + use<'a> {
+    fn queue<'a>(&self, lengths: &'a Lengths, ahead: u64) -> impl Iterator<Item = ValidPieceIndex> + use<'a> {
         let start = self.file_abs_offset + self.position;
-        let end = (start + PER_STREAM_BUF_DEFAULT).min(self.file_abs_offset + self.file_len);
+        let end = (start + ahead).min(self.file_abs_offset + self.file_len);
         let dpl = lengths.default_piece_length();
         let start_id = (start / dpl as u64).try_into().unwrap();
         let end_id = end.div_ceil(dpl as u64).try_into().unwrap();
@@ -73,6 +78,7 @@ impl TorrentStreams {
     pub(crate) fn iter_next_pieces<'a>(
         &'a self,
         lengths: &'a Lengths,
+        ahead: u64,
     ) -> impl Iterator<Item = ValidPieceIndex> + 'a {
         struct Interleave<I> {
             all: VecDeque<I>,
@@ -92,7 +98,7 @@ impl TorrentStreams {
             }
         }
 
-        let mut all: Vec<_> = self.streams.iter().map(|s| s.queue(lengths)).collect();
+        let mut all: Vec<_> = self.streams.iter().map(|s| s.queue(lengths, ahead)).collect();
 
         // Shuffle to decrease determinism and make queueing fairer.
         use rand::seq::SliceRandom;
@@ -101,16 +107,28 @@ impl TorrentStreams {
         Interleave { all: all.into() }
     }
 
-    // SYNCWATCH: her akışın şu an beklediği parça (oynatıcı tam burada duruyor).
-    pub(crate) fn urgent_pieces(&self, lengths: &Lengths) -> Vec<ValidPieceIndex> {
-        let mut v: Vec<_> = self
+    // SYNCWATCH
+    pub(crate) fn is_empty(&self) -> bool {
+        self.streams.is_empty()
+    }
+
+    // SYNCWATCH: her akışın hemen gereken parçaları (okuduğu yerden URGENT_BYTES
+    // ileriye kadar), en yakını önde. Oynatıcı ileri sarınca tam burada bekler.
+    // true: akışın tam okuduğu parça.
+    pub(crate) fn urgent_pieces(&self, lengths: &Lengths) -> Vec<(ValidPieceIndex, bool)> {
+        let mut v: Vec<(usize, ValidPieceIndex)> = self
             .streams
             .iter()
-            .filter_map(|s| s.value().current_piece(lengths).map(|p| p.id))
+            .flat_map(|s| s.queue(lengths, URGENT_BYTES).enumerate().collect::<Vec<_>>())
             .collect();
-        v.sort_unstable_by_key(|p| p.get());
-        v.dedup();
-        v
+        v.sort_unstable_by_key(|(n, p)| (*n, p.get()));
+        let mut out: Vec<(ValidPieceIndex, bool)> = Vec::with_capacity(v.len());
+        for (n, p) in v {
+            if !out.iter().any(|(o, _)| *o == p) {
+                out.push((p, n == 0));
+            }
+        }
+        out
     }
 
     pub(crate) fn wake_streams_on_piece_completed(

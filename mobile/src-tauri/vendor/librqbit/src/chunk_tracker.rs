@@ -338,6 +338,30 @@ impl ChunkTracker {
             .unwrap_or(false)
     }
 
+    // SYNCWATCH
+    pub(crate) fn is_piece_queued(&self, id: ValidPieceIndex) -> bool {
+        self.queue_pieces[id.get() as usize]
+    }
+
+    // SYNCWATCH: parçayı inmiş bloklarını unutmadan sıraya geri koyar.
+    pub(crate) fn requeue_keeping_chunks(&mut self, id: ValidPieceIndex) {
+        if !self.is_piece_have(id) {
+            self.queue_pieces.set(id.get() as usize, true);
+        }
+    }
+
+    // SYNCWATCH
+    pub(crate) fn in_window(&self, id: ValidPieceIndex) -> bool {
+        self.window
+            .as_ref()
+            .is_none_or(|w| w.get(id.get() as usize).map(|b| *b).unwrap_or(false))
+    }
+
+    // SYNCWATCH
+    pub(crate) fn has_window(&self) -> bool {
+        self.window.is_some()
+    }
+
     // SYNCWATCH: devralınan parçada önceki eşten gelmiş blok yeniden istenmesin.
     pub(crate) fn is_chunk_downloaded(&self, chunk: &ChunkInfo) -> bool {
         let range = self.lengths.chunk_range(chunk.piece_index);
