@@ -108,7 +108,7 @@ html.calm .acilis.acArt .acTitle, html.calm .acilis.acArt .acSub, html.calm .acL
 
 /* Kart kutusuz, doğrudan görselin üstünde durur (Stremio'daki gibi). */
 .dropzone.phArt .torrentBox, .dropzone.phArt .download { background: transparent; }
-.dropzone.phArt .torrentBox :is(p, small), .dropzone.phArt .download :is(p, small) { text-shadow: 0 1px 10px rgba(0, 0, 0, .8); }
+.dropzone.phArt :is(.torrentBox, .download, .offer) :is(p, small) { text-shadow: 0 1px 10px rgba(0, 0, 0, .8); }
 .dropzone.phArt .roomCode {
   background: rgba(14, 14, 16, .55);
   -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
@@ -123,10 +123,14 @@ html.calm .acilis.acArt .acTitle, html.calm .acilis.acArt .acSub, html.calm .acL
 .acHead .acTitle { display: flex; justify-content: center; width: 100%; }
 .acHead .acLogo { max-width: 86%; max-height: 110px; }
 .acHead .acLogo.tall { max-height: 150px; }
-.acHead .acText { font-size: clamp(22px, 3.2vw, 34px); }
+.acHead .acText { font-size: clamp(22px, 3.2vw, 34px); padding-bottom: .22em; } /* ş, ç, ğ altı kesilmesin */
 .acHasHead > .tText, .acHasHead > .dlTitle { font-size: 12px; color: var(--muted); }
 /* Başlık zaten görünüyorsa kart başlığındaki "torrent kaynağı" etiketine gerek yok. */
-.torrentBox.acHasHead > .or { display: none; }
+.torrentBox.acHasHead > .or, .offer.acHasHead > .or { display: none; }
+/* "İndir ve izle" kartı: afiş varken dosya adı yerine kısa yazı. */
+.offer .offerSure { color: var(--text); }
+.offer .ofShort, .offer.acHasHead .ofLong { display: none; }
+.offer.acHasHead .ofShort { display: inline; }
 
 html.calm .acHead { animation: none; }
 @media (prefers-reduced-motion: reduce) { .acHead { animation: none; } }
