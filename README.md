@@ -81,7 +81,7 @@ ICE/TURN: `GET /api/ice`. Dosya uçları: `POST /api/upload/start`, `PUT /api/up
 | İstemci → sunucu | Açıklama |
 |---|---|
 | `{type:"play"\|"pause"\|"seek", position, at?}` | Oynatma eylemi. `at`: eylemin anı (sunucu saatiyle, ms); sunucu son 1,5 sn içindeyse konumu o ana yazar |
-| `{type:"chat", text}` | Sohbet mesajı |
+| `{type:"chat", text, k?}` | Sohbet mesajı. `k`: istemcinin ürettiği kimlik (8-32 küçük harf/rakam); aynı kimlik yeniden gelirse sunucu ikinci kez yazmaz, yalnız gönderene yankılar |
 | `{type:"file", file:{name,size,duration}}` | Seçilen dosya bilgisi |
 | `{type:"ping", t}` | Saat farkı ölçümü |
 | `{type:"signal", to, data}` | WebRTC mesajı (dosya aktarımı; `v-` ile başlayanlar ses) |
@@ -97,7 +97,7 @@ ICE/TURN: `GET /api/ice`. Dosya uçları: `POST /api/upload/start`, `PUT /api/up
 | Sunucu → istemci | Açıklama |
 |---|---|
 | `{type:"state", playing, position, serverTime, by, text}` | Oda durumu (`text` = eylem) |
-| `{type:"chat", from, text, time}` | Sohbet |
+| `{type:"chat", from, fromId, text, time, k?}` | Sohbet (`k` gönderenin kimliği, `history` içinde de gelir) |
 | `{type:"history", items}` | Bağlanınca: saklanan sohbet mesajları |
 | `{type:"list", items}` | İzleme listesi |
 | `{type:"ready", ask}` | Hazır mısın sorusunun durumu |

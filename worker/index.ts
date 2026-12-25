@@ -688,7 +688,8 @@ type Shared = { key: string; name: string; size: number; by: string };
 type Attachment = { id: string; name: string; file: FileInfo | null; voice?: boolean; cam?: boolean; net?: string; cid?: string; uid?: string; origin?: string };
 // Bağlantısı kopmuş ama henüz "ayrıldı" sayılmayan kişi.
 type Ghost = { att: Attachment; until: number; leftAt: number; pos: number };
-type ChatMsg = { from: string; text: string; time: number };
+// k: istemcinin ürettiği mesaj kimliği (isteğe bağlı); yeniden yollanan mesaj iki kez yazılmaz.
+type ChatMsg = { from: string; text: string; time: number; k?: string };
 type ListItem = { id: string; title: string; by: string; t: number; done?: number; tm?: TmRef };
 type PlayState = { playing: boolean; position: number; serverTime: number; touched: boolean };
 // film: altyazının ait olduğu yapım ("tt0133093" ya da "tt0944947:1:3"); otomatik altyazı buna bakar.
@@ -1132,14 +1133,18 @@ export class Room extends DurableObject<Env> {
       case "chat": {
         const text = cleanText(m.text, MAX_CHAT);
         if (!text) return;
+        const k = typeof m.k === "string" && /^[a-z0-9]{8,32}$/.test(m.k) ? m.k : undefined;
+        // Yankısı kaybolduğu için yeniden yollanmış: yalnız gönderene yeniden yankıla.
+        const dup = k && this.chat.find((c) => c.k === k && c.from === me.name);
+        if (dup) { this.sendTo(ws, { type: "chat", fromId: me.id, ...dup }); return; }
         // Saat her mesajda artar: istemci yeniden bağlanınca kaçırdıklarını buna göre ayırır.
         const last = this.chat.length ? this.chat[this.chat.length - 1].time : 0;
         const time = Math.max(now, last + 1);
-        this.chat.push({ from: me.name, text, time });
+        this.chat.push({ from: me.name, text, time, k });
         let chars = this.chat.reduce((n, c) => n + c.text.length, 0);
         while (this.chat.length > MAX_HISTORY || chars > MAX_HISTORY_CHARS) chars -= this.chat.shift()!.text.length;
         await this.ctx.storage.put("chat", this.chat);
-        this.broadcast({ type: "chat", from: me.name, fromId: me.id, text, time });
+        this.broadcast({ type: "chat", from: me.name, fromId: me.id, text, time, k });
         this.chatPush(me, text, now);
         break;
       }
