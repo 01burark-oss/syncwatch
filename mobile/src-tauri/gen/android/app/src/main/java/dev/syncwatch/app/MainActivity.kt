@@ -72,9 +72,16 @@ class MainActivity : TauriActivity() {
         android.window.OnBackInvokedCallback { if (isTv) tvBack() else phoneBack() },
       )
     }
+    InviteReply.opened(this, intent)
     if (pipSupported) {
       ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(PIP_TOGGLE), ContextCompat.RECEIVER_NOT_EXPORTED)
     }
+  }
+
+  // Bildirimdeki "Geliyorum" düğmesiyle öne gelindi: bildirimi kapat (odaya deep-link götürür).
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    InviteReply.opened(this, intent)
   }
 
   override fun onWebViewCreate(webView: WebView) {

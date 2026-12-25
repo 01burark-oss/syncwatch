@@ -76,7 +76,7 @@ Sesi AC3, E-AC3 (Dolby Digital / DDP), DTS ya da TrueHD olan MKV ve MP4'lerde se
 
 Bağlantı: `/ws?room=<oda>&cid=<sekme kimliği>`
 
-ICE/TURN: `GET /api/ice`. Dosya uçları: `POST /api/upload/start`, `PUT /api/upload/part`, `POST /api/upload/complete`, `POST /api/upload/abort`, `GET /api/files/<key>` (Range destekli). Bağlantı ölçümü: `POST /api/olcum`, `GET /api/olcum?u=<ad>` (yalnızca kendin ve arkadaşların).
+ICE/TURN: `GET /api/ice`. Dosya uçları: `POST /api/upload/start`, `PUT /api/upload/part`, `POST /api/upload/complete`, `POST /api/upload/abort`, `GET /api/files/<key>` (Range destekli). Bağlantı ölçümü: `POST /api/olcum`, `GET /api/olcum?u=<ad>` (yalnızca kendin ve arkadaşların). Davet cevabı: `POST /api/davet/cevap` `{k}` (giriş istemez; `k` davet bildirimindeki tek kullanımlık anahtar).
 
 | İstemci → sunucu | Açıklama |
 |---|---|
@@ -101,6 +101,7 @@ ICE/TURN: `GET /api/ice`. Dosya uçları: `POST /api/upload/start`, `PUT /api/up
 | `{type:"history", items}` | Bağlanınca: saklanan sohbet mesajları |
 | `{type:"list", items}` | İzleme listesi |
 | `{type:"ready", ask}` | Hazır mısın sorusunun durumu |
+| `{type:"gelecek", items:[{name, at}], yeni?}` | Davet bildiriminde "10 dakikaya" diyenler ve beklenen varışları (sunucu saati, ms). `yeni`: az önce haber veren. Kişi odaya girince listeden düşer |
 | `{type:"system", text}` | Katıldı / ayrıldı bildirimi |
 | `{type:"presence", members:[{name,file}]}` | Odadakiler ve dosyaları |
 | `{type:"pong", t, serverTime}` | Ping cevabı |
