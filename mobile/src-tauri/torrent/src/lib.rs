@@ -299,6 +299,16 @@ impl Engine {
         })
     }
 
+    /// İki motor aynı DHT/eş oturumunu paylaşsın. Sıradaki bölümü önden indiren
+    /// ikinci motor böylece ev modemi için ayrı bir DHT dinleyicisi açmaz.
+    /// Her motor kendi klasörüne indirir; oturum yalnızca eşleri paylaşır.
+    pub async fn share_session(owner: &Arc<Self>, follower: &Arc<Self>) -> anyhow::Result<()> {
+        let session = owner.session().await?;
+        // Zaten kendi oturumu açılmışsa dokunma.
+        let _ = follower.session.set(session);
+        Ok(())
+    }
+
     /// Sonraki indirmeler için hız sınırı koyar (test için).
     pub fn set_download_limit(&self, bps: Option<u32>) {
         *self.limit_bps.lock().unwrap() = bps;

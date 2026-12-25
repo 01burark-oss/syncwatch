@@ -29,6 +29,13 @@ fn open_invite(app: &AppHandle, urls: &[Url]) {
 // link iner; indirme bitince dosyayı sayfa parça parça okuyup kendi deposuna alır.
 type Torrent<'a> = State<'a, Arc<Engine>>;
 
+/// Sıradaki bölümü ana oynatmadan ayrı, kendi klasöründe önden indiren motor.
+/// Ana motorla aynı eş/DHT oturumunu paylaşır; iki DHT dinleyicisi açılmaz.
+struct Prefetch {
+    main: Arc<Engine>,
+    next: Arc<Engine>,
+}
+
 /// `link`: magnet ya da .torrent adresi; `data`: .torrent dosyasının içeriği (base64).
 /// `cache`: önbellekle izleme (bayt; TV'de 500 MB). Verilmezse yalnızca cihazda
 /// filme yetecek yer yoksa kullanılır; 0 verilirse hiç kullanılmaz.
@@ -95,6 +102,71 @@ async fn torrent_delete_saved(engine: Torrent<'_>, id: String) -> Result<(), Str
 #[tauri::command]
 async fn torrent_read(engine: Torrent<'_>, offset: u64, len: usize) -> Result<String, String> {
     let engine = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        engine
+            .read(offset, len)
+            .map(|b| base64::engine::general_purpose::STANDARD.encode(b))
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+// ---------- Sıradaki bölümü önden indir ----------
+// Ana torrent oynatılırken ikinci motor ayrı klasöre indirir; oynatılan akış
+// bozulmaz. İndirme bitince web kopyayı okuyup cihaz depolarına alır.
+#[tauri::command]
+async fn torrent_prefetch_start(
+    state: State<'_, Prefetch>,
+    link: Option<String>,
+    data: Option<String>,
+    want_name: Option<String>,
+    want_size: Option<u64>,
+) -> Result<(), String> {
+    let source = match (data, link) {
+        (Some(d), _) => Source::Bytes(
+            base64::engine::general_purpose::STANDARD
+                .decode(d.as_bytes())
+                .map_err(|e| e.to_string())?,
+        ),
+        (None, Some(l)) => Source::Link(l),
+        (None, None) => return Err("link gerekli".into()),
+    };
+    let want = match (want_name, want_size) {
+        (Some(name), Some(size)) => Some(Want { name, size }),
+        _ => None,
+    };
+    Engine::share_session(&state.main, &state.next)
+        .await
+        .map_err(|e| e.to_string())?;
+    state.next.start_with(source, want, CacheMode::Off).await;
+    Ok(())
+}
+
+#[tauri::command]
+fn torrent_prefetch_status(state: State<'_, Prefetch>) -> Status {
+    state.next.status()
+}
+
+#[tauri::command]
+async fn torrent_prefetch_choose(state: State<'_, Prefetch>, index: usize) -> Result<(), String> {
+    state.next.choose(index).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn torrent_prefetch_cancel(state: State<'_, Prefetch>, delete: bool) -> Result<(), String> {
+    state.next.cancel(delete).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn torrent_prefetch_read(
+    state: State<'_, Prefetch>,
+    offset: u64,
+    len: usize,
+) -> Result<String, String> {
+    let engine = state.next.clone();
     tauri::async_runtime::spawn_blocking(move || {
         engine
             .read(offset, len)
@@ -336,6 +408,11 @@ pub fn run() {
             torrent_status,
             torrent_cancel,
             torrent_read,
+            torrent_prefetch_start,
+            torrent_prefetch_status,
+            torrent_prefetch_choose,
+            torrent_prefetch_cancel,
+            torrent_prefetch_read,
             app_build,
             update_fetch,
             update_status,
@@ -347,7 +424,12 @@ pub fn run() {
             let handle = app.handle().clone();
             // İnen dosyalar uygulamanın kendi alanında durur; izin gerekmez.
             let dir = app.path().app_data_dir()?.join("torrent");
-            app.manage(Engine::new(dir));
+            let main = Engine::new(dir);
+            app.manage(main.clone());
+            // Sıradaki bölümün ön indirmesi ayrı klasörde durur; ana indirmenin
+            // "eski dosyaları temizle" adımı bu klasöre dokunmaz.
+            let prefetch_dir = app.path().app_data_dir()?.join("torrent-sonraki");
+            app.manage(Prefetch { main, next: Engine::new(prefetch_dir) });
             app.manage(Update(std::sync::Mutex::new(UpdateState::default())));
             // Uygulama bir davet linkiyle açıldıysa
             if let Ok(Some(urls)) = app.deep_link().get_current() {

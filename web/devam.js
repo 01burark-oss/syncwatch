@@ -18,6 +18,7 @@
 const CW_MIN_DUR = 300;      // bundan kısa videolar (klip, deneme) sayılmaz
 const CW_DONE_AT = 0.92;     // bu kadarı izlenince bitmiş sayılır (player.js ile aynı)
 const CW_COUNT_S = 10;       // sıradaki bölüme geçmeden önceki geri sayım
+const CW_PREP_AT = 0.92;     // sıradaki bölümü önceden sorma eşiği (bölüm bitmeden)
 
 let cwItems = [];
 let cwLoaded = false;
@@ -27,6 +28,14 @@ let cwSentAt = 0;
 let cwDoneKey = "";          // bittiği bildirilen dosya
 let cwNext = null;           // { key, tm, season, episode, name } | { key, none: true }
 const cwQueue = [];          // birlikte seçilen diğer video dosyaları
+
+// Sıradaki bölümün ön indirmesi. Ana torrent motoru oynatmayı sürdürürken
+// uygulamadaki ikinci motor ayrı klasöre indirir; bitince OPFS'e alınır.
+let cwPrep = null;           // { key, next, from, cur, phase, why, error, st, pct, file, opt }
+let cwPrepOk = null;         // uygulama ön indirmeyi destekliyor mu (null: henüz bilinmiyor)
+const cwPrepOffered = new Set();
+const cwPrepSkip = new Set();
+let cwPrepOps = Promise.resolve(); // ön indirme komutları sırayla gitsin
 
 const cwFileKey = () => (myFile ? myFile.name + "|" + Math.round(video.duration || 0) : "");
 const cwEpLabel = (x) => `${x.season}. sezon ${x.episode}. bölüm`;
@@ -135,13 +144,19 @@ function cwFinish(b, key) {
       cwFailAt = Date.now();
       return;
     }
-    cwNext = d.next ? { key, tm, ...d.next } : { key, none: true };
+    const next = d.next ? { key, tm, ...d.next } : { key, none: true };
+    cwNext = next;
+    if (!next.none) void cwMaybeOfferPrep(next, key);
   });
   cwFinishing = { key, p };
   return p;
 }
 
 video.addEventListener("timeupdate", () => { void cwReport(false); });
+// Başka dosyaya geçildiyse sıradaki bölüm hazırlığı anlamsız kaldı; iptal et.
+video.addEventListener("timeupdate", () => {
+  if (cwPrep && cwFileKey() !== cwPrep.key) cwPrepDrop();
+});
 video.addEventListener("pause", () => { void cwReport(true); });
 // Odadan çıkarken / sekme kapanırken son konum da gitsin.
 function cwFlush() {
@@ -418,6 +433,282 @@ function cwTorrentCan() {
     && (!tJob || tJob.url === roomTorrent.url);
 }
 
+// ---------- Sıradaki bölümü önden indir ----------
+// Ana torrent oynatılırken ikinci motor (torrent_prefetch_*) ayrı klasöre indirir.
+// Bölüm bitmeden sorulur; kabul edilirse inen dosya OPFS'e alınır ve bitişte
+// cwGo bu hazır kopyayı doğrudan açar. Eski uygulamada komutlar yoktur.
+function cwPrepCmd(cmd, args) {
+  const run = cwPrepOps.then(() => tInvoke(cmd, args || {}));
+  cwPrepOps = run.catch(() => {});
+  return run;
+}
+
+async function cwPrepSupported() {
+  if (cwPrepOk !== null) return cwPrepOk;
+  if (typeof tNative === "undefined" || tNative !== true || typeof tInvoke !== "function") {
+    cwPrepOk = false;
+    return false;
+  }
+  try {
+    const st = await cwPrepCmd("torrent_prefetch_status");
+    cwPrepOk = !!(st && typeof st === "object" && typeof st.phase === "string");
+  } catch {
+    cwPrepOk = false;
+  }
+  return cwPrepOk;
+}
+
+function cwPrepFileOk(f, p) {
+  if (!f || !f.name) return false;
+  if (p.opt && p.opt.file && (f.name === p.opt.file || f.path === p.opt.file)) return true;
+  return cwIsEp(f.name, p.next, p.cur);
+}
+
+function cwPrepPick(items, from) {
+  const all = (Array.isArray(items) ? items : []).filter((x) => x && typeof x.magnet === "string" && x.magnet);
+  if (!all.length) return null;
+  const name = String(from || "");
+  const res = /\b2160p\b|\b4k\b/i.test(name) ? "2160p" : /\b1080p\b/i.test(name) ? "1080p" : /\b720p\b/i.test(name) ? "720p" : "";
+  let pool = res ? all.filter((x) => x.res === res) : [];
+  if (!pool.length) {
+    const hd = all.filter((x) => x.res === "1080p");
+    pool = hd.length ? hd : all;
+  }
+  return [...pool].sort((a, b) =>
+    ((Number(b.match) || 0) - (Number(a.match) || 0)) || ((Number(b.seeds) || 0) - (Number(a.seeds) || 0)))[0] || null;
+}
+
+function cwPrepErrText(code) {
+  if (typeof T_ERRORS !== "undefined" && T_ERRORS[code]) return T_ERRORS[code];
+  return "Sıradaki bölüm hazırlanamadı.";
+}
+
+function cwPrepPaint(p) {
+  if (!p || cwPrep !== p) return;
+  const mode = p.phase === "ready" ? "ready" : p.phase === "error" ? "prepErr" : "prep";
+  const why = p.phase === "error" ? (p.error || "Sıradaki bölüm hazırlanamadı.")
+    : p.phase === "ready" ? "Bölüm bitince açılmaya hazır." : (p.why || "");
+  if (cwCard && cwCard.next === p.next && ["offer", "prep", "prepErr", "ready"].includes(cwCard.mode)) {
+    cwCard.mode = mode;
+    cwCard.why = why;
+    cwCardDraw();
+  } else if (!cwCard) {
+    cwShowCard(p.next, mode, why);
+  }
+}
+
+function cwPrepFail(p, err) {
+  if (cwPrep !== p) return;
+  const msg = typeof err === "string" ? err : (err && err.message) || "Sıradaki bölüm hazırlanamadı.";
+  p.phase = "error";
+  p.error = msg;
+  p.why = msg;
+  cwPrepCmd("torrent_prefetch_cancel", { delete: true }).catch(() => {});
+  if (cwEndKey === p.key && cwFileKey() === p.key) {
+    // Bölüm bitti: hata kartında kilitlenme, eski bitiş yoluna dön.
+    cwPrep = null;
+    cwPrepSkip.add(p.key);
+    cwEndKey = "";
+    toast("Sıradaki bölüm hazırlanamadı");
+    void cwOnEnd();
+    return;
+  }
+  cwPrepPaint(p);
+}
+
+function cwPrepDrop() {
+  const p = cwPrep;
+  if (!p) return;
+  cwPrep = null;
+  if (p.phase !== "ready" && p.phase !== "error") {
+    cwPrepCmd("torrent_prefetch_cancel", { delete: true }).catch(() => {});
+  }
+  if (cwCard && cwCard.next === p.next && ["prep", "prepErr", "ready"].includes(cwCard.mode)) cwCloseCard();
+}
+
+function cwPrepCancel() {
+  const c = cwCard;
+  if (!c) return;
+  if (c.mode === "offer") {
+    const key = c.next && (c.next.key || cwFileKey());
+    if (key) cwPrepSkip.add(key);
+    cwCloseCard();
+    return;
+  }
+  if (c.mode !== "prep") return;
+  const p = cwPrep;
+  if (p && p.next === c.next) {
+    cwPrepSkip.add(p.key);
+    cwPrep = null;
+    cwPrepCmd("torrent_prefetch_cancel", { delete: true }).catch(() => {});
+    const ended = cwEndKey === p.key && cwFileKey() === p.key;
+    cwCloseCard();
+    if (ended) { cwEndKey = ""; void cwOnEnd(); }
+    return;
+  }
+  cwCloseCard();
+}
+
+function cwPrepAccept() {
+  const c = cwCard;
+  if (!c || c.mode !== "offer") return;
+  cwPrepBegin(c.next, c.from);
+}
+
+function cwPrepRetry() {
+  const c = cwCard;
+  if (!c || c.mode !== "prepErr") return;
+  cwPrepBegin(c.next, c.from);
+}
+
+function cwPrepBegin(next, from) {
+  if (!next || !myFile || !next.key || next.key !== cwFileKey()) return;
+  cwPrepSkip.delete(next.key);
+  const p = cwPrep = {
+    key: next.key, next, from: from || myFile.name, cur: cwEpOf(from || myFile.name),
+    phase: "find", why: "Sıradaki bölümün torrent kaynağı aranıyor…", pct: 0,
+    opt: null, st: null, error: "", file: null,
+  };
+  cwPrepPaint(p);
+  void cwPrepRun(p);
+}
+
+async function cwPrepRun(p) {
+  try {
+    if (typeof ftNextOptions !== "function") throw new Error("Torrent kaynakları bulunamadı.");
+    const d = await ftNextOptions(p.next.tm, p.next.season, p.next.episode);
+    if (cwPrep !== p) return;
+    if (!d || d.error) throw new Error((d && d.error) || "Torrent kaynağı bulunamadı.");
+    const opt = cwPrepPick(d.items, p.from);
+    if (!opt) throw new Error("Bu bölüm için torrent kaynağı bulunamadı.");
+    p.opt = opt;
+    p.phase = "download";
+    p.why = "Torrent kaynağına bağlanılıyor…";
+    cwPrepPaint(p);
+    await cwPrepCmd("torrent_prefetch_start", {
+      link: opt.magnet, wantName: opt.file || "", wantSize: 0, data: null,
+    });
+    if (cwPrep !== p) return;
+    await cwPrepPoll(p);
+  } catch (err) {
+    if (cwPrep === p) cwPrepFail(p, err);
+  }
+}
+
+async function cwPrepPoll(p) {
+  let idle = 0;
+  await new Promise((r) => setTimeout(r, 250));
+  while (cwPrep === p) {
+    let st;
+    try { st = await cwPrepCmd("torrent_prefetch_status"); }
+    catch { cwPrepFail(p, new Error("Sıradaki bölüm hazırlanamadı.")); return; }
+    if (cwPrep !== p) return;
+    p.st = st || {};
+    const phase = p.st.phase;
+    if (phase === "meta" || phase === "idle") {
+      if (phase === "idle") {
+        idle++;
+        if (idle > 8) { cwPrepFail(p, new Error("Sıradaki bölüm hazırlanamadı.")); return; }
+      } else idle = 0;
+      p.why = phase === "meta" ? "Torrent bilgisi alınıyor…" : "Torrent kaynağına bağlanılıyor…";
+      cwPrepPaint(p);
+    } else if (phase === "choose") {
+      idle = 0;
+      const files = Array.isArray(p.st.files) ? p.st.files : [];
+      const f = files.find((x) => cwPrepFileOk(x, p));
+      if (!f) { cwPrepFail(p, new Error("Bu kaynakta sıradaki bölüm yok.")); return; }
+      if (p.choosing !== f.index) {
+        p.choosing = f.index;
+        p.why = "Sıradaki bölüm seçiliyor…";
+        cwPrepPaint(p);
+        try { await cwPrepCmd("torrent_prefetch_choose", { index: f.index }); }
+        catch { cwPrepFail(p, new Error("Sıradaki bölüm seçilemedi.")); return; }
+      }
+    } else if (phase === "downloading") {
+      idle = 0;
+      if (p.st.file && !cwPrepFileOk(p.st.file, p)) {
+        cwPrepFail(p, new Error("Kaynak sıradaki bölümü içermiyor.")); return;
+      }
+      const total = Number(p.st.total_bytes) || (p.st.file && Number(p.st.file.size)) || 0;
+      const pct = total > 0 ? Math.min(100, Math.floor(((Number(p.st.done_bytes) || 0) / total) * 100)) : 0;
+      p.pct = pct;
+      p.why = `Sıradaki bölüm iniyor · %${pct}` + (p.st.speed > 0 ? ` · ${fmtSize(p.st.speed)}/sn` : "");
+      if (p.st.peers > 0) p.why += ` · ${p.st.peers} kaynak`;
+      cwPrepPaint(p);
+    } else if (phase === "done") {
+      if (!p.st.file || !cwPrepFileOk(p.st.file, p)) {
+        cwPrepFail(p, new Error("Kaynak sıradaki bölümü içermiyor.")); return;
+      }
+      p.phase = "copy";
+      p.why = "Sıradaki bölüm kaydediliyor…";
+      cwPrepPaint(p);
+      await cwPrepSave(p);
+      return;
+    } else if (phase === "error") {
+      cwPrepFail(p, new Error(cwPrepErrText(p.st.error)));
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
+
+async function cwPrepSave(p) {
+  const info = p.st.file;
+  let sink = null;
+  try {
+    sink = typeof opfsSink === "function" ? await opfsSink({ name: info.name, size: info.size }) : null;
+    if (!sink) throw new Error("Bu cihazda dosya saklanamıyor.");
+    const had = await sink.reopen();
+    if (had > info.size) throw new Error("Depodaki kopya bozuk.");
+    let copied = had;
+    const CHUNK = 2 * 1024 * 1024;
+    while (copied < info.size) {
+      if (cwPrep !== p) { await sink.abort().catch(() => {}); return; }
+      const part = unb64(await cwPrepCmd("torrent_prefetch_read", { offset: copied, len: CHUNK }));
+      if (cwPrep !== p) { await sink.abort().catch(() => {}); return; }
+      if (!part.length) throw new Error("Sıradaki bölüm okunamadı.");
+      sink.write(part);
+      await sink.flush();
+      if (sink.failed) throw sink.failed;
+      copied += part.length;
+      p.pct = Math.min(100, Math.floor((copied / info.size) * 100));
+      p.why = `Sıradaki bölüm kaydediliyor · %${p.pct}`;
+      cwPrepPaint(p);
+    }
+    const file = await sink.finish(info);
+    if (file.size !== info.size) throw new Error("Sıradaki bölüm eksik kaydedildi.");
+    if (cwPrep !== p) return;
+    p.file = file;
+    p.phase = "ready";
+    p.why = "";
+    cwPrepCmd("torrent_prefetch_cancel", { delete: true }).catch(() => {});
+    cwPrepPaint(p);
+    if (cwEndKey === p.key && cwFileKey() === p.key && cwCard && cwCard.next === p.next) {
+      cwShowCard(p.next, "count");
+    }
+  } catch (err) {
+    if (cwPrep !== p) return;
+    if (sink) sink.abort().catch(() => {});
+    cwPrepFail(p, err);
+  }
+}
+
+async function cwMaybeOfferPrep(next, key) {
+  if (!next || next.none || next.air || !next.season || !next.episode) return;
+  if (key !== cwFileKey() || !fileLoaded || !myFile || !nowTm || nowTm.type !== "tv" || !nowEp) return;
+  if (cwPrepOffered.has(key) || cwPrepSkip.has(key)) return;
+  if (cwPrep && cwPrep.key === key) return;
+  if (cwLocalNext(next) || cwCard) return;
+  const dur = video.duration;
+  if (!(dur > CW_MIN_DUR) || !isFinite(dur)) return;
+  if (video.ended || dur - video.currentTime <= 1.5 || video.currentTime < dur * CW_PREP_AT - 1) return;
+  cwPrepOffered.add(key);
+  if (!(await cwPrepSupported())) return;
+  if (key !== cwFileKey() || cwNext !== next || cwCard) return;
+  if (video.ended || (isFinite(dur) && dur - video.currentTime <= 1.5)) return;
+  cwShowCard(next, "offer", "Sıradaki bölüm hazırlansın mı? İzlerken indirmeye başlayayım mı?");
+}
+
 let cwCard = null;           // { el, next, mode, timer, from }
 function cwCloseCard() {
   const c = cwCard;
@@ -430,7 +721,8 @@ function cwCloseCard() {
 function cwAdvancing() {
   if (cwCard) return cwCard.mode !== "manual";
   const n = cwNext;
-  return !!n && !n.none && !n.air && n.key === cwFileKey() && !!nowTm && nowTm.type === "tv" && (!!cwLocalNext(n) || cwTorrentCan());
+  return !!n && !n.none && !n.air && n.key === cwFileKey() && !!nowTm && nowTm.type === "tv"
+    && (!!cwLocalNext(n) || cwTorrentCan() || !!(cwPrep && cwPrep.key === cwFileKey() && cwPrep.phase !== "error"));
 }
 
 function cwCardDraw() {
@@ -441,10 +733,17 @@ function cwCardDraw() {
   el.dataset.mode = c.mode;
   const head = catEl("div", "cwCardText");
   const top = c.mode === "load" ? "Sıradaki bölüm hazırlanıyor…" : c.mode === "manual" ? "Bölüm bitti · sıradaki"
-    : c.mode === "wait" ? `Bölüm bitti · yeni bölüm ${cwAirText(c.next)}` : `Sıradaki bölüm · ${c.left} sn`;
+    : c.mode === "wait" ? `Bölüm bitti · yeni bölüm ${cwAirText(c.next)}`
+      : c.mode === "offer" ? "Bölüm bitmeye yakın · sıradaki bölüm"
+        : c.mode === "prep" ? "Sıradaki bölüm hazırlanıyor…"
+          : c.mode === "ready" ? "Sıradaki bölüm hazır"
+            : c.mode === "prepErr" ? "Sıradaki bölüm hazırlanamadı"
+              : `Sıradaki bölüm · ${c.left} sn`;
   head.appendChild(catEl("small", "", top));
   head.appendChild(catEl("strong", "", cwEpLabel(c.next) + (c.next.name ? ` · ${c.next.name}` : "")));
-  if (c.mode === "manual" && c.why) head.appendChild(catEl("small", "cwWhy", c.why));
+  if (c.why && ["manual", "offer", "prep", "prepErr", "ready"].includes(c.mode)) {
+    head.appendChild(catEl("small", "cwWhy", c.why));
+  }
   el.appendChild(head);
   const acts = catEl("div", "cwCardActs");
   const btn = (cls, text, fn) => {
@@ -454,6 +753,15 @@ function cwCardDraw() {
     acts.appendChild(b);
   };
   if (c.mode === "count") { btn("primary small", "Şimdi oynat", cwGo); btn("ghost small", "Vazgeç", cwCloseCard); }
+  else if (c.mode === "offer") {
+    btn("primary small", "Hazırla", cwPrepAccept);
+    btn("ghost small", "Gerek yok", cwPrepCancel);
+  } else if (c.mode === "prep") btn("ghost small", "Vazgeç", cwPrepCancel);
+  else if (c.mode === "ready") btn("ghost small", "Gizle", () => { c.el.hidden = true; });
+  else if (c.mode === "prepErr") {
+    btn("primary small", "Tekrar dene", cwPrepRetry);
+    btn("ghost small", "Kapat", cwCloseCard);
+  }
   else if (c.mode === "manual") {
     btn("primary small", "Bölümü aç", () => { const tm = c.next.tm; cwCloseCard(); openFilm(tm); });
     btn("ghost small", "Kapat", cwCloseCard);
@@ -508,6 +816,14 @@ async function cwOnEnd() {
   }
   if (!next || next.key !== key || next.none || cwFileKey() !== key) return;
   if (next.air) { cwShowCard(next, "wait"); return; }
+  const prep = cwPrep && cwPrep.key === key
+    && cwPrep.next.season === next.season && cwPrep.next.episode === next.episode ? cwPrep : null;
+  if (prep && prep.phase !== "error") {
+    if (prep.phase === "ready") { cwShowCard(next, "count"); return; }
+    // Hazırlık sürüyor: herkesi bekletmeden ilerlemeyi başlatma; kart ilerlemeyi göstersin.
+    cwShowCard(next, "prep", prep.why);
+    return;
+  }
   if (cwLocalNext(next) || cwTorrentCan()) cwShowCard(next, "count");
   else cwShowCard(next, "manual");
 }
@@ -533,9 +849,16 @@ function cwGo() {
   c.started = Date.now();
   cwCardDraw();
   const fail = (why) => { if (cwCard === c) cwShowCard(next, "manual", why); };
-  const f = cwLocalNext(next);
+  const prep = cwPrep && cwPrep.key === next.key && cwPrep.phase === "ready" ? cwPrep : null;
+  const f = cwLocalNext(next) || (prep ? prep.file : null);
   let job = null;
-  if (f) loadFile(f);
+  if (f) {
+    if (prep) cwPrep = null; // hazır kopya artık açılıyor; eski hazırlık kaydı kalmasın
+    // Önceki bölüm hâlâ ana torrent motorunda iniyor/oynatılıyorsa bırak;
+    // yoksa bitince eski bölümü açıp yeni bölümün önüne geçebilir.
+    if ((typeof tJob !== "undefined" && tJob) || (typeof tStream !== "undefined" && tStream)) stopJob(true);
+    loadFile(f);
+  }
   else if (cwTorrentCan()) {
     // Tahmini ad: şimdiki dosya adında bölüm numarası değiştirilir. Tutmazsa
     // indirici dosya listesini verir, oradan bölüm numarasına göre seçilir.
