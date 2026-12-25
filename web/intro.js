@@ -479,5 +479,7 @@ window.addEventListener("keydown", (e) => {
 }, true);
 
 window.introMatched = introMatched;
+// Bitiş jeneriği: { start, end } ya da null (jenerik.js).
+window.introEd = () => (intro && intro.key === inSrcKey() && intro.ed) || null;
 window.onIntroMessage = onIntroMessage;
 }
