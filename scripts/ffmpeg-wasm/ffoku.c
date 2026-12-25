@@ -132,6 +132,26 @@ E double ff_duration(void) {
   }
   return d;
 }
+// Süresi yazmayan dosya (yarıda kalmış kayıt): paketleri sona kadar okuyup süreyi bul.
+// En çok ms kadar sürer; yetişmezse okunan kısımdan kestirir. Dizin de bu sırada dolar.
+E double ff_scan(double ms) {
+  double until = emscripten_get_now() + ms, last = 0;
+  AVPacket *p = av_packet_alloc();
+  int r;
+  while ((r = av_read_frame(fc, p)) >= 0) {
+    int64_t ts = p->pts != AV_NOPTS_VALUE ? p->pts : p->dts;
+    if (ts != AV_NOPTS_VALUE) {
+      double t = (ts + p->duration) * av_q2d(fc->streams[p->stream_index]->time_base) - start_s;
+      if (t > last) last = t;
+    }
+    av_packet_unref(p);
+    if (emscripten_get_now() > until) break;
+  }
+  av_packet_free(&p);
+  if (r >= 0 && avio_tell(fc->pb) > 0) last *= js_size() / avio_tell(fc->pb);
+  if (last > 0) fc->duration = (int64_t)(last * AV_TIME_BASE);
+  return last;
+}
 E int ff_width(void) { return V.dec->width; }
 E int ff_height(void) { return V.dec->height; }
 E double ff_sar(void) {

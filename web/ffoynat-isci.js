@@ -145,6 +145,8 @@ async function open(m) {
   if (r < 0) throw new Error(M.UTF8ToString(M._ff_err(r)));
   aEof = !M._ff_has_audio();
   if (m.yalnizSes) { vEof = true; postMessage({ t: "acildi", bilgi: M.UTF8ToString(M._ff_info()) }); return; }
+  // Süre yazmıyor (yarıda kalmış kayıt): cihazdaki dosyada baştan sona bakıp bul.
+  if (!(M._ff_duration() > 0) && typeof src !== "string") M._ff_scan(20000);
   postMessage({ t: "acildi", w: M._ff_width(), h: M._ff_height(), sar: M._ff_sar(), rot: M._ff_rotation(), dur: M._ff_duration(),
     ses: !aEof, sesVar: M._ff_audio_streams() > 0, bilgi: M.UTF8ToString(M._ff_info()) });
 }
