@@ -104,6 +104,44 @@ function ftReload() {
   void ftLoad(ftSeq);
 }
 
+// Sıradaki bölüm için Torrentio seçenekleri: film kartını açmadan, aynı doğrudan
+// cihaz yolunu kullanarak kaynakları hazırlar. (devam.js ön indirme için çağırır.)
+async function ftNextOptions(item, season, episode) {
+  const query = `type=tv&id=${encodeURIComponent(item.id)}&s=${season}&e=${episode}`;
+  let imdb = item.imdb ? String(item.imdb) : "";
+  if (!imdb) {
+    const info = await catGet(`/api/tmdb/info?type=tv&id=${encodeURIComponent(item.id)}`).catch(() => null);
+    imdb = info && info.imdb ? String(info.imdb) : "";
+  }
+  let streams = null;
+  if (imdb) {
+    try {
+      const r = await fetch(`${FT_TORRENTIO}/stream/series/${encodeURIComponent(`${imdb}:${season}:${episode}`)}.json`);
+      if (!r.ok) throw new Error(`Torrentio ${r.status}`);
+      const j = await r.json();
+      if (!j || !Array.isArray(j.streams)) throw new Error("Torrentio yanıtı okunamadı");
+      streams = j.streams.slice(0, 1500).map((s) => {
+        const x = s && typeof s === "object" ? s : {};
+        return {
+          name: x.name,
+          title: x.title,
+          infoHash: x.infoHash,
+          behaviorHints: x.behaviorHints && typeof x.behaviorHints === "object" ? { filename: x.behaviorHints.filename } : undefined,
+          sources: Array.isArray(x.sources) ? x.sources.slice(0, 12) : undefined,
+        };
+      });
+    } catch {
+      streams = null;
+    }
+  }
+  if (streams) {
+    if (!streams.length) return { imdb, items: [] };
+    return await catApi("/api/tmdb/torrents/parse?" + query, { streams });
+  }
+  // Doğrudan istek olmadıysa sunucu ucunu dene (önbelleğe düşmüş olabilir).
+  return await catApi("/api/tmdb/torrents?" + query);
+}
+
 // Sezonun bölüm adlarını TMDB'den alır; seçim listesi bununla dolar.
 async function ftLoadEpisodes(st, season) {
   if (!st || st.item.type !== "tv") return;
