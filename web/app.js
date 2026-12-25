@@ -611,6 +611,7 @@ function onMessage(m) {
       applyState(true);
       if (typeof renderRoomBar === "function") renderRoomBar();
       renderReadyText();
+      if (typeof ilkMesaj === "function") ilkMesaj(m);
       break;
     case "holdEta":
       if (hold && hold.id === m.id) {
@@ -645,6 +646,7 @@ function onMessage(m) {
     case "ready":
       ask = m.ask || null;
       if (typeof renderRoomBar === "function") renderRoomBar();
+      if (typeof ilkMesaj === "function") ilkMesaj(m);
       break;
     case "system":
       // Kendi "odaya katıldı" satırın sohbeti kalabalıklaştırmasın.
@@ -747,6 +749,7 @@ function onMessage(m) {
       if (typeof renderOffer === "function") renderOffer();
       if (typeof renderTorrent === "function") renderTorrent();
       if (typeof renderRoomBar === "function") renderRoomBar();
+      if (typeof ilkMesaj === "function") ilkMesaj(m);
       break;
     }
   }
@@ -962,6 +965,8 @@ function renderReadyText() {
   const el = $("readyText");
   if (!el || $("readyOverlay").hidden) return;
   const others = members.some((m) => m.id !== myId);
+  const ilk = typeof ilkYazi === "function" ? ilkYazi() : ""; // birlikte.js
+  if (ilk) { if (el.textContent !== ilk) el.textContent = ilk; return; }
   el.textContent = state && state.playing && others ? "Film oynuyor · dokununca sen de katılırsın"
     : others ? "Herkes hazır olunca biri oynatsın." : "Karşı taraf gelince birlikte devam edersiniz.";
 }
@@ -970,7 +975,8 @@ new MutationObserver(renderReadyText).observe($("readyOverlay"), { attributes: t
 $("readyBtn").addEventListener("click", () => {
   unlocked = true;
   $("readyOverlay").hidden = true;
-  if (ask && ask.id !== myId && !ask.ok.includes(myId)) send({ type: "readyOk" });
+  const ilk = typeof ilkBas === "function" && ilkBas(); // film ilk kez başlayacak (birlikte.js)
+  if (!ilk && ask && ask.id !== myId && !ask.ok.includes(myId)) send({ type: "readyOk" });
   // Dokunuş anında bir kez oynatıp hemen durdurmak iOS'ta kilidi açar.
   expectPaused = false;
   const p = video.play();
