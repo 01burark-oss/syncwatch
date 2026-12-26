@@ -19,7 +19,8 @@
 const CW_MIN_DUR = 300;      // bundan kısa videolar (klip, deneme) sayılmaz
 const CW_DONE_AT = 0.92;     // bu kadarı izlenince bitmiş sayılır (player.js ile aynı)
 const CW_COUNT_S = 10;       // sıradaki bölüme geçmeden önceki geri sayım
-const CW_PREP_AT = 0.92;     // sıradaki bölümü önceden sorma eşiği (bölüm bitmeden)
+const CW_PREP_AT = 0.5;      // sıradaki bölümü önceden sorma eşiği (yarısı: inmesine vakit kalsın)
+const CW_SON_SN = 30;        // jenerik bulunamazsa sıradaki eldeyken geri sayım bitişe bu kadar kala
 
 let cwItems = [];
 let cwLoaded = false;
@@ -456,18 +457,20 @@ function cwLocalNext(next) {
   return [...cwQueue, ...recentFiles].find((f) => f !== myFileObj && cwIsEp(f.name, next, cur)) || null;
 }
 // Odadaki torrentten izleniyorsa sıradaki bölüm aynı torrentte olabilir (sezon paketi).
-// Adında tek bir bölüm yazan torrentte (S01E05) sıradaki yoktur; boşuna denenirse
-// oynayan bölüm de kapanıyordu. "S01E01-E10" gibi aralık pakettir.
-function cwTekBolum(url) {
-  const t = parseTorrentLink(url);
-  return !!t && !!cwEpOf(t.name) && !/e\d{1,3}\s*[-–~]\s*e?\d{1,3}(?![\dp])/i.test(t.name);
+// Tek bölümlük torrentte sıradaki yoktur; boşuna denenirse oynayan bölüm de kapanır.
+// Torrentin kendi adına bakılır (S01E05); linkteki ada bakılmaz: film kartından eklenen
+// linkte sezon paketinde bile seçilen bölümün dosya adı yazar. "S01E01-E10" pakettir.
+const cwTorrentYok = new Set(); // denenip sıradaki bölüm bulunamayanlar: url|dosya
+function cwTekBolum() {
+  const ad = tBaslik && roomTorrent && tBaslik.url === roomTorrent.url ? tBaslik.ad : "";
+  return !!cwEpOf(ad) && !/e\d{1,3}\s*[-–~]\s*e?\d{1,3}(?![\dp])/i.test(ad);
 }
 function cwTorrentCan() {
   return typeof roomTorrent !== "undefined" && !!roomTorrent && typeof tNative !== "undefined" && tNative === true
     && !!myFile && !!roomTorrent.file
     // Karşı taraf sıradakine geçtiyse odanın torrentinde artık o bölüm yazar.
     && (roomTorrent.file.name === myFile.name || cwSonraki(roomTorrent.file.name))
-    && !cwTekBolum(roomTorrent.url)
+    && !cwTekBolum() && !cwTorrentYok.has(roomTorrent.url + "|" + myFile.name)
     && (!tJob || tJob.url === roomTorrent.url);
 }
 
@@ -525,15 +528,23 @@ function cwPrepPaint(p) {
   if (!p || cwPrep !== p) return;
   // Bölüm oynarken inme sessiz sürer, görüntünün üstünde kart durmaz. İlerleme
   // yalnızca bölüm bitip sıradaki beklenirken görünür (cwOnEnd); hata yine çıkar.
+  // Jenerikte ve "Sonraki bölüm"e basılınca da görünür: geçiş onu bekliyor.
   const sonda = video.ended || video.duration - video.currentTime <= 1.5;
-  if (p.phase !== "error" && !(sonda && cwEndKey === p.key && cwFileKey() === p.key)) {
+  const bekleyen = cwFileKey() === p.key && (p.elle || cwJenerikte());
+  if (p.elle && p.phase === "ready" && cwFileKey() === p.key) {
+    cwShowCard(p.next, "count");
+    cwCard.elle = true;
+    cwGo();
+    return;
+  }
+  if (p.phase !== "error" && !bekleyen && !(sonda && cwEndKey === p.key && cwFileKey() === p.key)) {
     if (cwEndKey === p.key) cwEndKey = ""; // bitişten geri sarıldı: yeniden bitince cwOnEnd yine çalışsın
     if (cwCard && cwCard.next === p.next && ["offer", "prep", "prepErr", "ready"].includes(cwCard.mode)) cwCloseCard();
     return;
   }
   const mode = p.phase === "ready" ? "ready" : p.phase === "error" ? "prepErr" : "prep";
   const why = p.phase === "error" ? (p.error || "Sıradaki bölüm hazırlanamadı.")
-    : p.phase === "ready" ? "Bölüm bitince açılmaya hazır." : (p.why || "");
+    : p.phase === "ready" ? "Bölüm bitince açılmaya hazır." : (p.why || "") + (bekleyen ? " · hazır olunca geçilecek" : "");
   if (cwCard && cwCard.next === p.next && ["offer", "prep", "prepErr", "ready"].includes(cwCard.mode)) {
     cwCard.mode = mode;
     cwCard.why = why;
@@ -751,10 +762,21 @@ async function cwMaybeOfferPrep(next, key) {
   if (video.ended || dur - video.currentTime <= 1.5 || video.currentTime < dur * CW_PREP_AT - 1) return;
   cwPrepOffered.add(key);
   if (!(await cwPrepSupported())) return;
-  if (key !== cwFileKey() || cwNext !== next || cwCard) return;
+  if (key !== cwFileKey() || cwCard || (cwPrep && cwPrep.key === key)) return;
   if (video.ended || (isFinite(dur) && dur - video.currentTime <= 1.5)) return;
   cwShowCard(next, "offer", "Sıradaki bölüm hazırlansın mı? İzlerken indirmeye başlayayım mı?");
 }
+
+// Bölümün yarısında sıradaki bölüm öğrenilip hazırlık sorulur (bölüm "bitti" sayılmaz).
+let cwPrepBakKey = "";
+setInterval(() => {
+  const key = cwFileKey(), dur = video.duration;
+  if (!key || key === cwPrepBakKey || cwCard || video.paused || !unlocked) return;
+  if (!fileLoaded || !nowTm || nowTm.type !== "tv" || !nowEp || !(dur > CW_MIN_DUR) || !isFinite(dur)) return;
+  if (video.currentTime < dur * CW_PREP_AT || !cwWatched()) return;
+  cwPrepBakKey = key;
+  void cwNextBul(key).then((n) => cwMaybeOfferPrep(n, key));
+}, 2000);
 
 let cwCard = null;           // { el, next, mode, timer, from }
 function cwCloseCard() {
@@ -781,7 +803,7 @@ function cwCardDraw() {
   const head = catEl("div", "cwCardText");
   const top = c.mode === "load" && c.bekle ? "Karşı taraf bekleniyor…" : c.mode === "load" ? "Sıradaki bölüm hazırlanıyor…" : c.mode === "manual" ? (c.elle ? "Sıradaki bölüm bu cihazda yok" : "Bölüm bitti · sıradaki")
     : c.mode === "wait" ? `Bölüm bitti · yeni bölüm ${cwAirText(c.next)}`
-      : c.mode === "offer" ? "Bölüm bitmeye yakın · sıradaki bölüm"
+      : c.mode === "offer" ? "Sıradaki bölüm"
         : c.mode === "prep" ? "Sıradaki bölüm hazırlanıyor…"
           : c.mode === "ready" ? "Sıradaki bölüm hazır"
             : c.mode === "prepErr" ? "Sıradaki bölüm hazırlanamadı"
@@ -902,14 +924,28 @@ const cwKarsiGecti = (n) => {
   const cur = cwEpOf(myFile.name);
   return members.some((m) => m.id !== myId && m.file && !sameFile(m.file, myFile) && cwIsEp(m.file.name, n, cur));
 };
+// Şu an jenerik mi akıyor? Bulunamadıysa (resim üstüne yazılan jenerikler) konuşma da
+// bitmişken son yarım dakika öyle sayılır.
+function cwJenerikte() {
+  const dur = video.duration, t = video.currentTime;
+  if (!(dur > CW_MIN_DUR) || !isFinite(dur) || dur - t <= 1.5 || video.paused || video.seeking) return false;
+  const bas = jenBasi();
+  if (bas !== null) return t >= bas - 0.5;
+  return dur - t <= CW_SON_SN
+    && !jenAltyazi(typeof subCues !== "undefined" ? subCues : null, typeof subOffset === "number" ? subOffset : 0, dur, t).yakin;
+}
 function cwJenerik() {
-  const c = cwCard, dur = video.duration;
+  let c = cwCard;
+  const dur = video.duration;
+  // İlerleme kartı jenerikte açıksa ve bölüm hazır olduysa geri sayıma yer açar.
+  if (c && ["prep", "ready"].includes(c.mode) && cwPrep && cwPrep.phase === "ready" && !video.ended) { cwCloseCard(); c = null; }
+  // Yanıtlanmamış "hazırlansın mı" sorusu geçişi engellemesin (bölüm zaten eldeyse).
+  if (c && c.mode === "offer" && cwErkenVar(c.next) && cwJenerikte()) { cwCloseCard(); c = null; }
   if (c && !(c.erken && c.mode === "count")) return;
   const key = cwFileKey();
   if (!fileLoaded || !myFile || !unlocked || !nowTm || nowTm.type !== "tv" || !nowEp || !(dur > CW_MIN_DUR) || !isFinite(dur)) return;
-  const bas = jenBasi();
   const t = video.currentTime;
-  const jenerikte = bas !== null && t >= bas - 0.5 && dur - t > 1.5 && !video.paused && !video.seeking;
+  const jenerikte = cwJenerikte();
   const n = cwNext && cwNext.key === key ? cwNext : null;
   const gecti = !!n && !n.none && !n.air && !(ayri && ayri.kal) && cwKarsiGecti(n);
   if (c) {
@@ -1120,7 +1156,7 @@ async function cwSonrakiBas() {
   if (n.air) { toast(`Yeni bölüm ${cwAirText({ ...n, id: n.tm && n.tm.id })}`); return; }
   if (cwErkenVar(n)) { cwShowCard(n, "count"); cwCard.elle = true; cwGo(); return; }
   const prep = cwPrep && cwPrep.key === key && cwPrep.phase !== "error" ? cwPrep : null;
-  if (prep) { cwShowCard(prep.next, "prep", prep.why); return; }
+  if (prep) { prep.elle = true; cwPrepPaint(prep); return; }
   const cur = cwEpOf(myFile.name);
   const o = members.find((m) => m.id !== myId && m.file && m.file.next && cwIsEp(m.file.next.name, n, cur));
   cwShowCard(n, "manual", o ? `Bölüm ${o.name} tarafında var. O geçince sen de indirip geçebilirsin.` : "");
@@ -1148,12 +1184,12 @@ function cwGo() {
   };
   const prep = cwPrep && cwPrep.key === next.key && cwPrep.phase === "ready" ? cwPrep : null;
   const f = cwLocalNext(next) || (prep ? prep.file : null);
-  let job = null;
+  let job = null, akisti = false;
   if (f) {
     if (prep) cwPrep = null; // hazır kopya artık açılıyor; eski hazırlık kaydı kalmasın
     // Önceki bölüm hâlâ ana torrent motorunda iniyor/oynatılıyorsa bırak;
     // yoksa bitince eski bölümü açıp yeni bölümün önüne geçebilir.
-    if ((typeof tJob !== "undefined" && tJob) || (typeof tStream !== "undefined" && tStream)) stopJob(true);
+    if ((typeof tJob !== "undefined" && tJob) || (typeof tStream !== "undefined" && tStream)) { stopJob(true); akisti = true; }
     loadFile(f);
   }
   else if (cwTorrentCan()) {
@@ -1165,7 +1201,9 @@ function cwGo() {
       onNone: () => {
         fail("Bu torrentte sıradaki bölüm yok.");
         // Bölümün ortasında basıldıysa izlenen bölüm geri açılsın, kaldığı yerden sürsün.
-        if (!c.elle) return;
+        cwTorrentYok.add(roomTorrent.url + "|" + c.from);
+        cwErkenNo.add(next.key);
+        if (!c.elle && !c.erken) return;
         if (nowTm && nowEp) {
           cwResumeKey = "";
           cwPending = { key: tmKey(nowTm), season: nowEp.season, episode: nowEp.episode, pos: at + 5, until: Date.now() + 10 * 60 * 1000 };
@@ -1195,7 +1233,7 @@ function cwGo() {
       if (wasUnlocked) { unlocked = true; $("readyOverlay").hidden = true; }
       // Odanın konumu hâlâ eski bölümün sonunda: yeni bölümün başına al.
       const watched = members.some((m) => m.id !== myId && sameFile(m.file, myFile));
-      if (!watched && (!state || state.playing || state.position > 5) && !(f && state && !state.playing && state.position < video.duration - 5)) {
+      if (!watched && (!state || state.playing || state.position > 5) && !(f && !akisti && state && !state.playing && state.position < video.duration - 5)) {
         send({ type: "pause", position: 0, gecis: myFile.name });
       }
       return;
