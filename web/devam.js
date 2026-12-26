@@ -741,7 +741,7 @@ function cwCardDraw() {
   el.textContent = "";
   el.dataset.mode = c.mode;
   const head = catEl("div", "cwCardText");
-  const top = c.mode === "load" ? "Sıradaki bölüm hazırlanıyor…" : c.mode === "manual" ? "Bölüm bitti · sıradaki"
+  const top = c.mode === "load" && c.bekle ? "Karşı taraf bekleniyor…" : c.mode === "load" ? "Sıradaki bölüm hazırlanıyor…" : c.mode === "manual" ? "Bölüm bitti · sıradaki"
     : c.mode === "wait" ? `Bölüm bitti · yeni bölüm ${cwAirText(c.next)}`
       : c.mode === "offer" ? "Bölüm bitmeye yakın · sıradaki bölüm"
         : c.mode === "prep" ? "Sıradaki bölüm hazırlanıyor…"
@@ -774,7 +774,8 @@ function cwCardDraw() {
   else if (c.mode === "manual") {
     btn("primary small", "Bölümü aç", () => { const tm = c.next.tm; cwCloseCard(); openFilm(tm); });
     btn("ghost small", "Kapat", cwCloseCard);
-  } else if (c.mode === "wait") btn("ghost small", "Kapat", cwCloseCard);
+  } else if (c.mode === "load" && c.bekle) btn("ghost small", "Beklemeden başlat", () => { cwCloseCard(); if (unlocked) void video.play().catch(() => {}); });
+  else if (c.mode === "wait") btn("ghost small", "Kapat", cwCloseCard);
   else btn("ghost small", "Gizle", () => { c.el.hidden = true; });
   el.appendChild(acts);
 }
@@ -871,14 +872,14 @@ function cwJenerik() {
   const t = video.currentTime;
   const jenerikte = bas !== null && t >= bas - 0.5 && dur - t > 1.5 && !video.paused && !video.seeking;
   const n = cwNext && cwNext.key === key ? cwNext : null;
-  const gecti = !!n && !n.none && !n.air && cwKarsiGecti(n);
+  const gecti = !!n && !n.none && !n.air && !(ayri && ayri.kal) && cwKarsiGecti(n);
   if (c) {
     // Geri sarıldı ya da durduruldu: sayım kalkar, jenerik yine akınca baştan başlar.
     if (!jenerikte && !gecti && !video.ended && dur - t > 1.5) cwCloseCard();
     return;
   }
   if (!jenerikte && !gecti) return;
-  if (key === cwEndKey || !cwWatched() || cwErkenNo.has(key)) return;
+  if (key === cwEndKey || !cwWatched() || (cwErkenNo.has(key) && !gecti)) return;
   if (!n) {
     // Jenerik %92'den önce başladı: bölüm bitmiş sayılır, sıradaki sorulur.
     const b = key !== cwDoneKey && Date.now() - cwFailAt >= 20000 ? cwBody() : null;
@@ -890,6 +891,122 @@ function cwJenerik() {
   cwCard.erken = true;
 }
 setInterval(cwJenerik, 1000);
+
+// ---------- Karşı taraf sıradaki bölüme geçti, burada henüz yok ----------
+// Oda artık yeni bölümün başında; o konum buradaki eski bölüme uygulanırsa bölüm başa
+// sarar. Bunun yerine eski bölüm durur ve bekleme ekranı çıkar. Bölüm burada açılınca
+// (hazırlık bitti, dosya indi ya da seçildi) ekran kalkar, birlikte başlanır.
+// "Bu bölümde kal" denirse eski bölüm odadan bağımsız oynar.
+let ayri = null;       // { ad (yeni dosya), key (eski dosya), unlocked, kal, el, sig }
+let ayriSoz = null;    // { ad, t }: durdurma geldi, karşı tarafın yeni dosyası birazdan bildirilecek
+let ayriSon = null;    // { unlocked, eski, t }: bekleme bitti, yeni bölüm "Hazırım" istemeden katılsın
+const cwAyri = () => !!ayri;
+function cwSonraki(ad) {
+  const cur = myFile && cwEpOf(myFile.name);
+  if (!cur) return false;
+  if (cwIsEp(ad, { season: cur.s, episode: cur.e + 1 }, cur)) return true;
+  const n = cwNext && cwNext.key === cwFileKey() && !cwNext.none ? cwNext : null; // sezon sonu
+  return !!n && cwIsEp(ad, n, cur);
+}
+function cwGecis(ad) {
+  if (!fileLoaded || !unlocked || !cwSonraki(ad)) return;
+  ayriSoz = { ad, t: Date.now() };
+  cwAyriBak();
+}
+function cwAyriBak() {
+  // Yeni bölüm açıldı mı?
+  if (ayriSon && fileLoaded && myFile && myFile.name !== ayriSon.eski) {
+    if (ayriSon.unlocked && Date.now() - ayriSon.t < 60000 && members.some((m) => m.id !== myId && sameFile(m.file, myFile))) {
+      unlocked = true;
+      $("readyOverlay").hidden = true;
+    }
+    ayriSon = null;
+  }
+  // Dosya açılırken (fileLoaded değil) karar verilmez: ekran o ana kadar kalır.
+  if (ayri && !fileLoaded && myFile) return;
+  const others = members.filter((m) => m.id !== myId && m.file);
+  let ad = "";
+  if (roomId && fileLoaded && myFile && (ayri || unlocked) && !others.some((m) => sameFile(m.file, myFile) && !cwSonraki(m.file.name))) {
+    const o = others.find((m) => cwSonraki(m.file.name));
+    ad = o ? o.file.name : ayriSoz && Date.now() - ayriSoz.t < 5000 ? ayriSoz.ad : "";
+  }
+  // Durdurma, karşı tarafın yeni dosyasından hemen önce gelir: listede hâlâ eskisi görünür.
+  if (!ad && fileLoaded && myFile && ayriSoz && Date.now() - ayriSoz.t < 5000 && cwSonraki(ayriSoz.ad)) ad = ayriSoz.ad;
+  if (!ad) { if (ayri) cwAyriBitir(); return; }
+  const yeni = !ayri;
+  if (yeni) {
+    ayri = { ad, key: cwFileKey(), eski: myFile.name, unlocked, kal: false, el: null, sig: "" };
+    if (typeof diag === "function") diag("karşı taraf sıradaki bölüme geçti, bekleniyor");
+  }
+  ayri.ad = ad;
+  if (!ayri.kal && !video.paused) doPause();
+  cwAyriCiz();
+  if (yeni) checkFiles();
+}
+function cwAyriBitir() {
+  const a = ayri;
+  ayri = ayriSoz = null;
+  if (a.el) a.el.remove();
+  if (!fileLoaded || !myFile || myFile.name !== a.eski) {
+    ayriSon = { unlocked: a.unlocked, eski: a.eski, t: Date.now() };
+    if (fileLoaded && myFile) cwAyriBak();
+  } else {
+    // Karşı taraf eski bölüme döndü (ya da ayrıldı): oda konumu öteki bölümden kalma,
+    // burada kalınan yere alınır; yoksa eski bölüm yine başa sarardı.
+    localAction(video.paused ? "pause" : "play");
+    checkFiles();
+  }
+}
+function cwAyriCiz() {
+  const a = ayri;
+  if (!a) return;
+  if (a.kal) { if (a.el) { a.el.remove(); a.el = null; } return; }
+  const o = members.find((m) => m.id !== myId && m.file && cwSonraki(m.file.name));
+  const kim = o ? o.name : "Karşı taraf";
+  const dl = typeof download !== "undefined" ? download : null;
+  const prep = cwPrep && cwPrep.key === a.key && cwPrep.phase !== "error" ? cwPrep : null;
+  const elde = o && recentFiles.find((f) => f.name === o.file.name && f.size === o.file.size);
+  let alt = "Bölüm bu cihazda açılınca birlikte başlayacaksınız.", git = null;
+  if (cwCard && (cwCard.mode === "count" || cwCard.mode === "load")) alt = "Bölüm açılıyor…";
+  else if (dl) alt = `Bölüm iniyor${dl.file && dl.file.size ? ` · %${Math.floor((dl.received || 0) / dl.file.size * 100)}` : "…"}`;
+  else if (prep) alt = prep.why || "Bölüm hazırlanıyor…";
+  else if (elde) git = { ad: "Bölüme geç", fn: () => loadFile(elde) };
+  else if (o && o.file.size > 0) {
+    alt = "Bölüm bu cihazda yok. İnince kendiliğinden açılır.";
+    git = { ad: "Bölümü indir", fn: () => {
+      const bulut = typeof storageAvailable !== "undefined" && storageAvailable && shared && shared.name === o.file.name && shared.size === o.file.size;
+      if (bulut) startCloudDownload(shared); else startDownload(o);
+      cwAyriCiz();
+    } };
+  }
+  const sig = [kim, git && git.ad].join("|");
+  if (!a.el || a.sig !== sig) {
+    a.sig = sig;
+    if (a.el) a.el.remove();
+    const el = a.el = catEl("div", "cwBekle");
+    el.setAttribute("role", "dialog");
+    el.setAttribute("aria-label", "Sıradaki bölüm bekleniyor");
+    el.appendChild(catEl("div", "cwBekleHalka"));
+    el.appendChild(catEl("strong", "", `${kim} sıradaki bölüme geçti`));
+    a.alt = catEl("span", "", "");
+    el.appendChild(a.alt);
+    const acts = catEl("div", "cwCardActs");
+    const btn = (cls, t, fn) => {
+      const b = catEl("button", cls, t);
+      b.type = "button";
+      b.addEventListener("click", fn);
+      acts.appendChild(b);
+    };
+    if (git) btn("primary small", git.ad, git.fn);
+    btn("ghost small", "Bu bölümde kal", () => { a.kal = true; cwAyriCiz(); checkFiles(); doPlay(); });
+    el.appendChild(acts);
+    el.addEventListener("click", (e) => e.stopPropagation()); // alttaki oynat/durdur tetiklenmesin
+    $("videoWrap").appendChild(el);
+  }
+  if (a.alt.textContent !== alt) a.alt.textContent = alt;
+}
+setInterval(cwAyriBak, 1000);
+
 function cwSayimVazgec() {
   if (cwCard && cwCard.erken) cwErkenNo.add(cwFileKey());
   cwCloseCard();
@@ -938,6 +1055,7 @@ function cwGo() {
     }
     const here = fileLoaded && myFile && myFile.name !== c.from && cwIsEp(myFile.name, next, cur);
     if (!here) {
+      if (c.arrived && fileLoaded) { cwCloseCard(); return; } // beklerken başka dosya açıldı
       if (!job && Date.now() - c.started > 40000) fail("");
       return;
     }
@@ -947,22 +1065,26 @@ function cwGo() {
       // Odanın konumu hâlâ eski bölümün sonunda: yeni bölümün başına al.
       const watched = members.some((m) => m.id !== myId && sameFile(m.file, myFile));
       if (!watched && (!state || state.playing || state.position > 5) && !(f && state && !state.playing && state.position < video.duration - 5)) {
-        send({ type: "pause", position: 0 });
+        send({ type: "pause", position: 0, gecis: myFile.name });
       }
       return;
     }
     const others = members.filter((m) => m.id !== myId);
     const ready = others.every((m) => m.file && sameFile(m.file, myFile));
+    // Karşı tarafta bölüm henüz yok: beklendiği görünsün, istenirse beklenmesin.
+    if (!ready && !c.bekle && Date.now() - c.arrived > 1500) { c.bekle = true; cwCardDraw(); }
+    if (c.bekle && state && state.playing) { cwCloseCard(); return; }
     if (ready && Date.now() - c.arrived > 1200) {
       cwCloseCard();
       if (unlocked && state && !state.playing && video.paused) {
+        expectPaused = true; // dosya oynarken değiştiyse eski beklenti kalmış olabilir
         const p = video.play(); // "play" olayı odaya bildirir
         if (p && p.catch) p.catch(() => { unlocked = false; $("readyOverlay").hidden = false; });
       }
       return;
     }
     // Karşı taraf gelmediyse sonsuza dek bekleme; kullanıcı kendisi başlatır.
-    if (Date.now() - c.arrived > 180000) cwCloseCard();
+    if (Date.now() - c.arrived > 1800000) cwCloseCard();
   }, 500);
 }
 

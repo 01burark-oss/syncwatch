@@ -53,6 +53,19 @@
 .cwCardActs { display: flex; gap: 8px; }
 .cwCardActs .small { padding: 8px 14px; font-size: 13px; }
 .cwCardActs .ghost { background: var(--surface-2); }
+/* Karşı taraf sıradaki bölüme geçti, burada bekleniyor (cwAyri). */
+.cwBekle {
+  position: absolute; inset: 0; z-index: 12; border-radius: inherit;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  padding: 16px; text-align: center; background: rgba(10, 10, 10, .93);
+}
+.cwBekle strong { font-size: 17px; font-weight: 600; }
+.cwBekle span { font-size: 13.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.cwBekle .cwCardActs { margin-top: 8px; flex-wrap: wrap; justify-content: center; }
+.cwBekleHalka { width: 34px; height: 34px; margin-bottom: 6px; border-radius: 50%; border: 3px solid rgba(255, 255, 255, .14); border-top-color: var(--accent); animation: cwDon 1s linear infinite; }
+@keyframes cwDon { to { transform: rotate(1turn); } }
+@media (max-height: 480px), (max-width: 520px) { .cwBekleHalka { width: 26px; height: 26px; margin-bottom: 2px; } .cwBekle strong { font-size: 15px; } }
+@media (prefers-reduced-motion: reduce) { .cwBekleHalka { animation-duration: 3s; } }
 .filmContActs { display: flex; align-items: center; gap: 8px; flex: none; }
 .filmContGo { display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; }
 .filmContGo svg { width: 14px; height: 14px; fill: currentColor; stroke: none; }

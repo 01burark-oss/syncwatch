@@ -953,7 +953,12 @@ export class Room extends DurableObject<Env> {
         if (m.type !== "seek") this.hold = null;
         this.clearAsk();
         await this.savePlay();
-        this.broadcast({ ...this.stateMsg(me.name), byId: me.id, text: m.type });
+        // `gecis`: başka bir dosyaya geçerken gelen durdurma. Eski dosyada kalan taraf
+        // bunu kendi videosuna uygulamasın (web/devam.js cwAyri).
+        this.broadcast({
+          ...this.stateMsg(me.name), byId: me.id, text: m.type,
+          ...(typeof m.gecis === "string" && m.gecis ? { gecis: cleanText(m.gecis, 200) } : {}),
+        });
         break;
       }
 
