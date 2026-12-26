@@ -206,7 +206,8 @@ function renderScores(item, scores) {
 }
 
 // Afişli kutucuk (öneriler ve profil için).
-function filmTile(item, sub) {
+// onOpen: dokununca film kartı yerine yapılacak iş (devam.js kaldığın yerden açar).
+function filmTile(item, sub, onOpen) {
   const b = catEl("button", "tile");
   b.type = "button";
   b.title = item.title;
@@ -221,7 +222,7 @@ function filmTile(item, sub) {
     poster.appendChild(badge);
   }
   b.append(poster, catEl("strong", "", item.title), catEl("small", "", sub || tmLine(item)));
-  b.addEventListener("click", () => openFilm(item));
+  b.addEventListener("click", () => (onOpen || openFilm)(item));
   return b;
 }
 function tileGrid(items, subOf) {

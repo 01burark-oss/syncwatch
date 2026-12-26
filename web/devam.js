@@ -3,7 +3,8 @@
 // - Odada izlenen dosya katalogdaki bir film ya da dizi bölümüyle eşleşmişse
 //   konum ara ara sunucuya yazılır (/api/continue). Film bitince kayıt silinir;
 //   dizi bölümü bitince kayıt sıradaki bölüme geçer.
-// - Ana sayfada "İzlemeye devam et" sırası ve film kartında "Kaldığın yer".
+// - Ana sayfada "İzlemeye devam et" sırası (afişe dokununca son kaynak doğrudan
+//   açılır) ve film kartında "Kaldığın yer".
 // - Aynı bölüm yeniden açılınca "Kaldığın yerden devam et" önerisi.
 // - Bölüm bitince (jeneriği bulunduysa jenerik başlayınca) sıradaki bölüme geçiş: sıradaki bölüm bu cihazda seçilmiş
 //   dosyalar arasındaysa ya da odadaki torrentin içindeyse (sezon paketi)
@@ -206,7 +207,10 @@ async function cwRemove(x, el) {
 function cwTile(x) {
   const wrap = catEl("div", "cwTile");
   const isEp = x.type === "tv" && x.season != null && x.episode != null;
-  const tile = filmTile(x, isEp ? cwEpLabel(x) : cwLeft(x));
+  // Kaynağı bilinen kayıt doğrudan o kaynaktan açılır; bilinmeyende ve henüz
+  // başlanmamış sıradaki bölümde film kartı gelir.
+  const direct = !!x.src && !x.up;
+  const tile = filmTile(x, isEp ? cwEpLabel(x) : cwLeft(x), direct ? () => cwTileGo(x) : null);
   const air = isEp && x.up ? cwAirState(x) : "";
   const sub = catEl("small", "cwSub" + (air ? " cwAir-" + air : ""),
     !isEp ? "" : !x.up ? cwLeft(x) : air === "soon" ? `Yeni bölüm ${cwAirText(x)}` : air === "new" ? "Yeni bölüm çıktı" : "Sıradaki bölüm");
@@ -224,6 +228,20 @@ function cwTile(x) {
   del.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
   del.addEventListener("click", () => cwRemove(x, wrap));
   wrap.append(tile, del);
+  if (direct) {
+    tile.title = `${x.title}: ${cwSrcTitle(x.src)}`;
+    const play = catEl("span", "cwPlay");
+    play.setAttribute("aria-hidden", "true");
+    play.innerHTML = '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z"/></svg>';
+    tile.querySelector(".poster").appendChild(play);
+    const info = catEl("button", "cwDel cwInfo");
+    info.type = "button";
+    info.title = "Film bilgisi";
+    info.setAttribute("aria-label", `${x.title}: bilgisi`);
+    info.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 10.5v9M12 4.5v.01"/></svg>';
+    info.addEventListener("click", () => openFilm(x));
+    wrap.appendChild(info);
+  }
   return wrap;
 }
 function cwRenderHome() {
@@ -278,7 +296,7 @@ function cwRenderFilm() {
     go.type = "button";
     go.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5z"/></svg>';
     go.appendChild(catEl("span", "", "Devam et"));
-    go.title = x.src.k === "torrent" ? "Aynı torrentten kaldığın yerden" : x.src.k === "link" ? "Aynı linkten kaldığın yerden" : "Aynı dosyadan kaldığın yerden";
+    go.title = cwSrcTitle(x.src);
     go.addEventListener("click", () => cwResumeFrom(x));
     acts.appendChild(go);
   }
@@ -301,9 +319,19 @@ function cwInRoom(fn) {
   };
   tick();
 }
+const cwSrcTitle = (s) => s.k === "torrent" ? "Aynı torrentten kaldığın yerden" : s.k === "link" ? "Aynı linkten kaldığın yerden" : "Aynı dosyadan kaldığın yerden";
+// Ana sayfadaki afiş: son kaynağı aç. Açılamıyorsa (dosya bu cihazda yok) film kartı gelir.
+let cwGoing = false;
+async function cwTileGo(x) {
+  if (cwGoing) return; // çift dokunuş iki kez açmasın
+  cwGoing = true;
+  try { if (!(await cwResumeFrom(x))) openFilm(x); }
+  finally { cwGoing = false; }
+}
+// Kaynak açılmaya başladıysa true.
 async function cwResumeFrom(x) {
   const s = x.src;
-  if (!s) return;
+  if (!s) return false;
   let file = null;
   if (s.k === "file") {
     // Bu cihazda kayıtlı kopya (indirilenler) ya da daha önce seçilmiş dosya.
@@ -321,7 +349,7 @@ async function cwResumeFrom(x) {
         } catch {}
       }
     }
-    if (!file) { toast(`“${s.name}” bu cihazda bulunamadı; dosyayı odada kendin seç`); return; }
+    if (!file) { toast(`“${s.name}” bu cihazda bulunamadı; dosyayı odada kendin seç`); return false; }
   }
   cwPending = { key: tmKey(x), season: x.season, episode: x.episode, pos: x.pos, until: Date.now() + 10 * 60 * 1000 };
   closeFilm();
@@ -332,6 +360,7 @@ async function cwResumeFrom(x) {
     else if (typeof ftQueueInRoom === "function") ftQueueInRoom({ magnet: s.url, file: s.file || "" });
     else send({ type: "torrent", url: s.url });
   });
+  return true;
 }
 // catalog.js film kartını açınca çağırır.
 function cwFilmOpen() {
