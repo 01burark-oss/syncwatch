@@ -240,6 +240,7 @@ function openStream(job) {
     if (!tCorsYok) tCorsTamam = true;
     if (!video.videoWidth && !video.videoHeight) { giveUp("görüntü yok"); return; }
     fileLoaded = true;
+    if (video.paused) expectPaused = true; // bkz. loadFile
     // Boyut 0 gider: bu cihaz dosyayı başkasına gönderemez (henüz tam değil).
     // Aynı dosya olduğu süreden anlaşılır.
     myFile = { name: info.name, size: 0, duration: video.duration || 0 };
@@ -248,7 +249,7 @@ function openStream(job) {
     // odada izleyen yoksa başa al (loadFile da aynısını yapar).
     if (prevName && prevName !== info.name && !members.some((m) => m.id !== myId && m.file && sameFile(m.file, myFile))
       && typeof state !== "undefined" && state && (state.playing || state.position > 5)) {
-      send({ type: "pause", position: 0 });
+      send({ type: "pause", position: 0, gecis: info.name });
     }
     $("cTitle").textContent = shownName(info.name);
     if (typeof renderOffer === "function") { renderOffer(); renderUploadUi(); }

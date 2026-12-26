@@ -609,6 +609,7 @@ function onMessage(m) {
       break;
     }
     case "state":
+      if (m.gecis && m.byId !== myId && typeof cwGecis === "function") cwGecis(m.gecis);
       // Bağlantı koptuğunda odada yalnızdık: sunucu filmi durdurdu ama burada
       // izlemeye devam edildi. Ya da kopukken durdurduk / sardık, sunucu bilmiyor.
       // İkisinde de odayı buraya al; yoksa film geri sarıp duruyor ya da
@@ -787,6 +788,7 @@ function onMessage(m) {
     case "presence": {
       const wasAway = new Set(members.filter((x) => x.away).map((x) => x.id));
       members = m.members || [];
+      if (typeof cwAyriBak === "function") cwAyriBak();
       if (typeof roomRecsRefresh === "function") roomRecsRefresh();
       // Kopan / geri gelen kişiyi haber ver (kısa kopmada film durmaz).
       // Köşedeki karakterler görünürken bunu onlar gösterir (el ele, oturan.js).
@@ -853,7 +855,11 @@ function doSeek(t) {
 let soloState = null;
 let soloLate = false;
 const soloWatch = () => (connected ? members.length > 0 : soloDrop) && !members.some((m) => m.id !== myId && m.file);
+// Karşı taraf sıradaki bölüme geçti, burada eski bölüm açık (devam.js): odanın konumu
+// başka dosyaya ait, bu videoya uygulanmaz; buradaki eylemler de odaya gitmez.
+const ayriDosya = () => typeof cwAyri === "function" && cwAyri();
 function soloWait() {
+  if (ayriDosya()) return;
   if (!fileLoaded || !state || !unlocked) return;
   const late = expectedPosition() - video.currentTime;
   if (Math.abs(late) <= HARD_SYNC) { if (!soloLate) soloState = state; }
@@ -868,6 +874,7 @@ function soloWait() {
 
 function applyState(force) {
   if (!fileLoaded || !state || !unlocked) return;
+  if (ayriDosya()) return;
   if (!force && Date.now() < localActionUntil) return;
   if (video.seeking) return;
 
@@ -925,7 +932,7 @@ function stallReset() { stallAt = Date.now(); stallT = video.currentTime; }
 setInterval(() => {
   const now = Date.now();
   const t = video.currentTime;
-  const running = fileLoaded && unlocked && connected && state && state.playing &&
+  const running = fileLoaded && unlocked && !ayriDosya() && connected && state && state.playing &&
     serverNow() > state.serverTime + 500 && expectedPosition() < (video.duration || Infinity) - 1;
   const moved = Math.abs(t - stallT) > 0.05;
   if (!running || (moved && !video.paused && !video.seeking)) { stallAt = now; stallT = t; }
@@ -981,6 +988,7 @@ function setSync(ok) {
 // Eylemin anı (sunucu saatiyle) da gider: sunucu konumu o ana göre yazar, karşı
 // taraf ağ gecikmesi kadar geride kalmaz. Saat farkı henüz ölçülmediyse gönderilmez.
 function localAction(type) {
+  if (ayriDosya()) return;
   const position = video.currentTime;
   const playing = type === "play" ? true : type === "pause" ? false : (state ? state.playing : false);
   const at = serverNow();
@@ -1113,6 +1121,9 @@ function loadFile(f) {
   };
   const onMeta = () => {
     fileLoaded = true;
+    // Oynarken dosya değişince video "pause" olayı olmadan durur; eski beklenti kalırsa
+    // ilk "play" bizim yaptığımız sayılıp odaya bildirilmez, film hemen geri dururdu.
+    if (video.paused) expectPaused = true;
     myFile = { name: f.name, size: f.size, duration: video.duration || 0 };
     myFileObj = f;
     $("cTitle").textContent = shownName(f.name); // oynatıcının üstündeki ad (player.js bundan önce çalışır)
@@ -1124,7 +1135,7 @@ function loadFile(f) {
     const changed = prev ? fileKey(prev) !== fileKey(f) : !!prevLink && !sameFile(prevLink, myFile);
     if (changed && !watched) {
       const pos = loadPos(f);
-      send({ type: "pause", position: pos });
+      send({ type: "pause", position: pos, gecis: f.name });
       if (pos > 5) toast(`Kaldığın yerden: ${fmtTime(pos)}`);
     }
     if (typeof renderOffer === "function") { renderOffer(); renderUploadUi(); }
@@ -1516,7 +1527,8 @@ function checkFiles() {
   if (!myFile) { showNotice(idle, cw && cw.action); return; }
   const others = members.filter((m) => m.id !== myId && m.file);
   const odd = others.find((m) => !sameFile(m.file, myFile));
-  if (!odd) { showNotice(idle, cw && cw.action); return; }
+  // Bekleme ekranı (devam.js) aynı seçenekleri videonun üstünde veriyor.
+  if (!odd || (ayriDosya() && !ayri.kal)) { showNotice(idle, cw && cw.action); return; }
   // İki taraf farklı video açtı: hangisi izlenecekse ona geçilebilsin.
   const actions = [];
   const mine = recentFiles.find((f) => f.name === odd.file.name && f.size === odd.file.size);
