@@ -1,4 +1,5 @@
-{"items":[{"t":"Jenerik başlayınca hazır olan sıradaki bölüme kendiliğinden geçiyor","d":"2026-12-26","android":null,"windows":null,"pr":145},
+{"items":[{"t":"Sıradaki bölüme geçince eski bölüm başa sarmasın, bekleme ekranı çıksın","d":"2026-12-26","android":null,"windows":null,"pr":146},
+{"t":"Jenerik başlayınca hazır olan sıradaki bölüme kendiliğinden geçiyor","d":"2026-12-26","android":null,"windows":null,"pr":145},
 {"t":"Torrentte ileri sarınca bekleme kısaldı, kalan süre zıplamıyor","d":"2026-12-25","android":90,"windows":51,"pr":144,"app":["android","windows"]},
 {"t":"Sıradaki bölüm inerken ekranda kart kalmıyor","d":"2026-12-25","android":90,"windows":51,"pr":143},
 {"t":"WMV, RMVB, VOB ve MPG gibi çok daha fazla video türü açılıyor","d":"2026-12-25","android":88,"windows":49,"pr":142,"app":["android","windows"]},
