@@ -5,7 +5,7 @@
 //   dizi bölümü bitince kayıt sıradaki bölüme geçer.
 // - Ana sayfada "İzlemeye devam et" sırası ve film kartında "Kaldığın yer".
 // - Aynı bölüm yeniden açılınca "Kaldığın yerden devam et" önerisi.
-// - Bölüm bitince sıradaki bölüme geçiş: sıradaki bölüm bu cihazda seçilmiş
+// - Bölüm bitince (jeneriği bulunduysa jenerik başlayınca) sıradaki bölüme geçiş: sıradaki bölüm bu cihazda seçilmiş
 //   dosyalar arasındaysa ya da odadaki torrentin içindeyse (sezon paketi)
 //   geri sayımla kendiliğinden açılır. Yoksa sıradaki bölüm yalnızca gösterilir.
 //
@@ -761,7 +761,7 @@ function cwCardDraw() {
     b.addEventListener("click", (e) => { e.stopPropagation(); fn(); });
     acts.appendChild(b);
   };
-  if (c.mode === "count") { btn("primary small", "Şimdi oynat", cwGo); btn("ghost small", "Vazgeç", cwCloseCard); }
+  if (c.mode === "count") { btn("primary small", "Şimdi oynat", cwGo); btn("ghost small", "Vazgeç", cwSayimVazgec); }
   else if (c.mode === "offer") {
     btn("primary small", "Hazırla", cwPrepAccept);
     btn("ghost small", "Gerek yok", cwPrepCancel);
@@ -807,6 +807,8 @@ async function cwOnEnd() {
   if (!(dur > CW_MIN_DUR) || !isFinite(dur)) return;
   if (!video.ended && dur - video.currentTime > 1.5) return;
   const key = cwFileKey();
+  // Geçiş jenerikte başladıysa sürsün, geri sayım baştan başlamasın.
+  if (cwCard && cwCard.erken) { cwCard.erken = false; cwEndKey = key; return; }
   if (key === cwEndKey || !cwWatched()) return;
   cwEndKey = key;
   if (cwEndTryKey !== key) { cwEndTryKey = key; cwEndTry = 0; }
@@ -845,6 +847,53 @@ function cwEndSync() {
 }
 video.addEventListener("ended", cwEndSync);
 video.addEventListener("pause", cwEndSync);
+
+// ---------- Jenerik başlayınca sıradaki bölüme geç ----------
+// Sıradaki bölüm eldeyse dosyanın bitmesi beklenmez: jenerik başlayınca (jenerik.js)
+// aynı geri sayım çıkar. Hazırlık jenerik sırasında biterse o an başlar. Karşı taraf
+// sıradaki bölüme geçtiyse jenerik burada bulunmasa da ona katılınır. "Vazgeç"
+// denince jenerik izlenir; dosya bitince geri sayım yine çıkar.
+const cwErkenNo = new Set(); // jenerikte vazgeçilen dosyalar
+function cwErkenVar(n) {
+  return !!cwLocalNext(n) || cwTorrentCan()
+    || !!(cwPrep && cwPrep.key === n.key && cwPrep.phase === "ready");
+}
+const cwKarsiGecti = (n) => {
+  const cur = cwEpOf(myFile.name);
+  return members.some((m) => m.id !== myId && m.file && !sameFile(m.file, myFile) && cwIsEp(m.file.name, n, cur));
+};
+function cwJenerik() {
+  const c = cwCard, dur = video.duration;
+  if (c && !(c.erken && c.mode === "count")) return;
+  const key = cwFileKey();
+  if (!fileLoaded || !myFile || !unlocked || !nowTm || nowTm.type !== "tv" || !nowEp || !(dur > CW_MIN_DUR) || !isFinite(dur)) return;
+  const bas = jenBasi();
+  const t = video.currentTime;
+  const jenerikte = bas !== null && t >= bas - 0.5 && dur - t > 1.5 && !video.paused && !video.seeking;
+  const n = cwNext && cwNext.key === key ? cwNext : null;
+  const gecti = !!n && !n.none && !n.air && cwKarsiGecti(n);
+  if (c) {
+    // Geri sarıldı ya da durduruldu: sayım kalkar, jenerik yine akınca baştan başlar.
+    if (!jenerikte && !gecti && !video.ended && dur - t > 1.5) cwCloseCard();
+    return;
+  }
+  if (!jenerikte && !gecti) return;
+  if (key === cwEndKey || !cwWatched() || cwErkenNo.has(key)) return;
+  if (!n) {
+    // Jenerik %92'den önce başladı: bölüm bitmiş sayılır, sıradaki sorulur.
+    const b = key !== cwDoneKey && Date.now() - cwFailAt >= 20000 ? cwBody() : null;
+    if (b) void cwFinish(b, key);
+    return;
+  }
+  if (n.none || n.air || !cwErkenVar(n)) return;
+  cwShowCard(n, "count");
+  cwCard.erken = true;
+}
+setInterval(cwJenerik, 1000);
+function cwSayimVazgec() {
+  if (cwCard && cwCard.erken) cwErkenNo.add(cwFileKey());
+  cwCloseCard();
+}
 
 // Geri sayım bitti ya da "Şimdi oynat": sıradaki bölümü aç.
 function cwGo() {
