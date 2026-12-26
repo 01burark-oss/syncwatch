@@ -66,6 +66,8 @@
 @keyframes cwDon { to { transform: rotate(1turn); } }
 @media (max-height: 480px), (max-width: 520px) { .cwBekleHalka { width: 26px; height: 26px; margin-bottom: 2px; } .cwBekle strong { font-size: 15px; } }
 @media (prefers-reduced-motion: reduce) { .cwBekleHalka { animation-duration: 3s; } }
+.cwCardActs { flex-wrap: wrap; }
+.cwCardActs button { white-space: nowrap; }
 .filmContActs { display: flex; align-items: center; gap: 8px; flex: none; }
 .filmContGo { display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; }
 .filmContGo svg { width: 14px; height: 14px; fill: currentColor; stroke: none; }
