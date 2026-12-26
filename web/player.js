@@ -526,6 +526,7 @@ document.addEventListener("keydown", (e) => {
   else if (k === "ArrowUp") { video.muted = false; setVol(Math.min(1, Math.round(volNow() * 10 + 1) / 10)); showVolHud(); showCtrls(); e.preventDefault(); }
   else if (k === "ArrowDown") { setVol(Math.max(0, Math.round(volNow() * 10 - 1) / 10)); showVolHud(); showCtrls(); e.preventDefault(); }
   else if (k === "f") $("fsBtn").click();
+  else if (k === "n" && e.shiftKey && !$("cNext").hidden) $("cNext").click();
   else if (k === "m") { $("cMute").click(); showVolHud(); }
 });
 
@@ -553,7 +554,7 @@ function showVolHud() {
 // ---------- Bilgisayarda ipuçları ve kısayol listesi ----------
 // Fareyle düğmenin üstüne gelince adı ve kısayolu görünür (room-polish.css).
 const finePointer = matchMedia("(hover: hover) and (pointer: fine)").matches;
-const PLAYER_KBD = { cPlay: "K", cBack2: "←", cFwd2: "→", cMute: "M", fsBtn: "F" };
+const PLAYER_KBD = { cPlay: "K", cBack2: "←", cFwd2: "→", cMute: "M", fsBtn: "F", cNext: "Shift+N" };
 function tipButtons() {
   if (!finePointer || document.documentElement.classList.contains("tv")) return;
   for (const b of document.querySelectorAll("#ctrls .cBtn")) {
@@ -572,6 +573,7 @@ const KBD_ROWS = [
   [["↑", "↓"], "Ses aç / kıs"],
   [["M"], "Sesi kapat / aç"],
   [["F"], "Tam ekran"],
+  [["Shift", "N"], "Sonraki bölüm"],
   [["G", "H"], "Altyazı 0,5 sn geri / ileri"],
   [["C"], "Altyazıyı göster / gizle"],
   [["Esc"], "Menüyü kapat"],

@@ -427,9 +427,18 @@ function cwLocalNext(next) {
   return [...cwQueue, ...recentFiles].find((f) => f !== myFileObj && cwIsEp(f.name, next, cur)) || null;
 }
 // Odadaki torrentten izleniyorsa sıradaki bölüm aynı torrentte olabilir (sezon paketi).
+// Adında tek bir bölüm yazan torrentte (S01E05) sıradaki yoktur; boşuna denenirse
+// oynayan bölüm de kapanıyordu. "S01E01-E10" gibi aralık pakettir.
+function cwTekBolum(url) {
+  const t = parseTorrentLink(url);
+  return !!t && !!cwEpOf(t.name) && !/e\d{1,3}\s*[-–~]\s*e?\d{1,3}(?![\dp])/i.test(t.name);
+}
 function cwTorrentCan() {
   return typeof roomTorrent !== "undefined" && !!roomTorrent && typeof tNative !== "undefined" && tNative === true
-    && !!myFile && !!roomTorrent.file && roomTorrent.file.name === myFile.name
+    && !!myFile && !!roomTorrent.file
+    // Karşı taraf sıradakine geçtiyse odanın torrentinde artık o bölüm yazar.
+    && (roomTorrent.file.name === myFile.name || cwSonraki(roomTorrent.file.name))
+    && !cwTekBolum(roomTorrent.url)
     && (!tJob || tJob.url === roomTorrent.url);
 }
 
@@ -741,7 +750,7 @@ function cwCardDraw() {
   el.textContent = "";
   el.dataset.mode = c.mode;
   const head = catEl("div", "cwCardText");
-  const top = c.mode === "load" && c.bekle ? "Karşı taraf bekleniyor…" : c.mode === "load" ? "Sıradaki bölüm hazırlanıyor…" : c.mode === "manual" ? "Bölüm bitti · sıradaki"
+  const top = c.mode === "load" && c.bekle ? "Karşı taraf bekleniyor…" : c.mode === "load" ? "Sıradaki bölüm hazırlanıyor…" : c.mode === "manual" ? (c.elle ? "Sıradaki bölüm bu cihazda yok" : "Bölüm bitti · sıradaki")
     : c.mode === "wait" ? `Bölüm bitti · yeni bölüm ${cwAirText(c.next)}`
       : c.mode === "offer" ? "Bölüm bitmeye yakın · sıradaki bölüm"
         : c.mode === "prep" ? "Sıradaki bölüm hazırlanıyor…"
@@ -772,7 +781,8 @@ function cwCardDraw() {
     btn("ghost small", "Kapat", cwCloseCard);
   }
   else if (c.mode === "manual") {
-    btn("primary small", "Bölümü aç", () => { const tm = c.next.tm; cwCloseCard(); openFilm(tm); });
+    if (c.elle) btn("primary small", "Dosya seç", () => { cwCloseCard(); $("fileInput2").click(); });
+    if (c.next.tm) btn(c.elle ? "ghost small" : "primary small", "Bölümü aç", () => { const tm = c.next.tm; cwCloseCard(); openFilm(tm); });
     btn("ghost small", "Kapat", cwCloseCard);
   } else if (c.mode === "load" && c.bekle) btn("ghost small", "Beklemeden başlat", () => { cwCloseCard(); if (unlocked) void video.play().catch(() => {}); });
   else if (c.mode === "wait") btn("ghost small", "Kapat", cwCloseCard);
@@ -935,6 +945,7 @@ function cwAyriBak() {
   if (!ad) { if (ayri) cwAyriBitir(); return; }
   const yeni = !ayri;
   if (yeni) {
+    if (cwCard && cwCard.mode === "manual") cwCloseCard();
     ayri = { ad, key: cwFileKey(), eski: myFile.name, unlocked, kal: false, el: null, sig: "" };
     if (typeof diag === "function") diag("karşı taraf sıradaki bölüme geçti, bekleniyor");
   }
@@ -942,11 +953,20 @@ function cwAyriBak() {
   if (!ayri.kal && !video.paused) doPause();
   cwAyriCiz();
   if (yeni) checkFiles();
+  // Bölüm burada da eldeyse (seçilmiş dosya, aynı torrent) sormadan ona katıl.
+  const x = others.some((m) => m.file.name === ad) ? cwEpOf(ad) : null;
+  if (!x || ayri.kal || ayri.denendi === ad || cwCard) return;
+  const n = { key: cwFileKey(), tm: nowTm, season: x.s, episode: x.e, name: "" };
+  if (!cwErkenVar(n)) return;
+  ayri.denendi = ad;
+  cwShowCard(n, "count");
+  cwGo();
 }
 function cwAyriBitir() {
   const a = ayri;
   ayri = ayriSoz = null;
   if (a.el) a.el.remove();
+  if (cwCard && cwCard.mode === "manual") cwCloseCard();
   if (!fileLoaded || !myFile || myFile.name !== a.eski) {
     ayriSon = { unlocked: a.unlocked, eski: a.eski, t: Date.now() };
     if (fileLoaded && myFile) cwAyriBak();
@@ -1012,6 +1032,74 @@ function cwSayimVazgec() {
   cwCloseCard();
 }
 
+// ---------- Oynatıcıdaki "Sonraki bölüm" düğmesi ----------
+// Dizi izlenirken görünür. Bölüm eldeyse (seçilmiş dosya, hazır kopya, aynı torrent)
+// hemen geçer, oda da birlikte geçer; değilse ne yapılabileceğini kartta söyler.
+// Kaynak aramaz. Şimdiki bölüm "bitti" sayılmaz: yeni bölüm açılınca kayıt ona geçer.
+const cwNextBtn = $("cNext");
+let cwNextBusy = false;
+function cwNextBak() {
+  const son = cwNext && cwNext.key === cwFileKey() && cwNext.none;
+  const var_ = fileLoaded && !!myFile && !son && (!!cwEpOf(myFile.name) || (!!nowTm && nowTm.type === "tv" && !!nowEp));
+  if (cwNextBtn.hidden !== var_) return;
+  cwNextBtn.hidden = !var_;
+  $("videoWrap").classList.toggle("hasNext", var_);
+}
+setInterval(cwNextBak, 1000);
+video.addEventListener("loadedmetadata", () => setTimeout(cwNextBak, 0));
+video.addEventListener("emptied", () => setTimeout(cwNextBak, 0));
+
+// Sıradaki bölüm: biliniyorsa o; yoksa sezon listesinden, o da yoksa bir sonraki numara.
+async function cwNextBul(key) {
+  if (cwNext && cwNext.key === key) return cwNext;
+  const dizi = nowTm && nowTm.type === "tv" && nowEp ? nowTm : null;
+  const ad = cwEpOf(myFile.name);
+  const s = dizi ? nowEp.season : ad.s, e = dizi ? nowEp.episode : ad.e;
+  const tahmin = { key, tm: dizi, season: s, episode: e + 1, name: "" };
+  if (!dizi || cwLocalNext(tahmin)) return tahmin;
+  const al = async (n) => {
+    const d = await Promise.race([
+      catApi(`/api/tmdb/season?id=${encodeURIComponent(dizi.id)}&s=${n}`),
+      new Promise((r) => setTimeout(() => r({ error: "geç" }), 5000)),
+    ]);
+    return d && !d.error && Array.isArray(d.episodes) ? [...d.episodes].sort((a, b) => a.n - b.n) : null;
+  };
+  const bu = await al(s);
+  if (!bu || !bu.some((x) => x.n === e)) return tahmin;
+  let sezon = s, x = bu.find((y) => y.n > e);
+  if (!x) {
+    const yeni = await al(s + 1);
+    x = yeni && yeni[0];
+    sezon = s + 1;
+    if (!x) return { key, none: true };
+  }
+  const bugun = new Date().toISOString().slice(0, 10);
+  return { key, tm: dizi, season: sezon, episode: x.n, name: x.name || "", ...(x.date && x.date > bugun ? { air: x.date } : {}) };
+}
+async function cwSonrakiBas() {
+  if (cwNextBusy || !fileLoaded || !myFile) return;
+  if (cwCard && cwCard.mode === "count") { cwGo(); return; }
+  if (cwCard && cwCard.mode === "load") { cwCard.el.hidden = false; return; }
+  // Karşı taraf zaten geçti, burada "Bu bölümde kal" denmişti: ona katıl.
+  if (ayri) { ayri.kal = false; ayri.denendi = ""; cwAyriBak(); checkFiles(); return; }
+  const key = cwFileKey();
+  cwNextBusy = true;
+  let n;
+  try { n = await cwNextBul(key); } finally { cwNextBusy = false; }
+  if (key !== cwFileKey() || !fileLoaded || ayri || (cwCard && cwCard.mode === "load")) return;
+  if (n.none) { toast("Bu dizinin sıradaki bölümü yok"); return; }
+  if (n.air) { toast(`Yeni bölüm ${cwAirText({ ...n, id: n.tm && n.tm.id })}`); return; }
+  if (cwErkenVar(n)) { cwShowCard(n, "count"); cwCard.elle = true; cwGo(); return; }
+  const prep = cwPrep && cwPrep.key === key && cwPrep.phase !== "error" ? cwPrep : null;
+  if (prep) { cwShowCard(prep.next, "prep", prep.why); return; }
+  const cur = cwEpOf(myFile.name);
+  const o = members.find((m) => m.id !== myId && m.file && m.file.next && cwIsEp(m.file.next.name, n, cur));
+  cwShowCard(n, "manual", o ? `Bölüm ${o.name} tarafında var. O geçince sen de indirip geçebilirsin.` : "");
+  cwCard.elle = true;
+  cwCardDraw();
+}
+cwNextBtn.addEventListener("click", () => { void cwSonrakiBas(); });
+
 // Geri sayım bitti ya da "Şimdi oynat": sıradaki bölümü aç.
 function cwGo() {
   const c = cwCard;
@@ -1023,7 +1111,12 @@ function cwGo() {
   c.mode = "load";
   c.started = Date.now();
   cwCardDraw();
-  const fail = (why) => { if (cwCard === c) cwShowCard(next, "manual", why); };
+  const at = video.currentTime;
+  const fail = (why) => {
+    if (cwCard !== c) return;
+    cwShowCard(next, "manual", why);
+    if (c.elle) { cwCard.elle = true; cwCardDraw(); }
+  };
   const prep = cwPrep && cwPrep.key === next.key && cwPrep.phase === "ready" ? cwPrep : null;
   const f = cwLocalNext(next) || (prep ? prep.file : null);
   let job = null;
@@ -1040,7 +1133,16 @@ function cwGo() {
     startTorrent({
       name: cwBumpName(c.from, next),
       pick: (x) => cwIsEp(x.name, next, cur),
-      onNone: () => fail("Bu torrentte sıradaki bölüm yok."),
+      onNone: () => {
+        fail("Bu torrentte sıradaki bölüm yok.");
+        // Bölümün ortasında basıldıysa izlenen bölüm geri açılsın, kaldığı yerden sürsün.
+        if (!c.elle) return;
+        if (nowTm && nowEp) {
+          cwResumeKey = "";
+          cwPending = { key: tmKey(nowTm), season: nowEp.season, episode: nowEp.episode, pos: at + 5, until: Date.now() + 10 * 60 * 1000 };
+        }
+        startTorrent({ name: c.from, pick: (x) => x.name === c.from });
+      },
     });
     job = tJob;
   } else { fail(""); return; }

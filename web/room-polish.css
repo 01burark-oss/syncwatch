@@ -75,6 +75,14 @@ html:not(.tv) .ctrls .cCenter { inset: 0 0 var(--ctrlH, 76px) 0; }
   body:not(.immersive) .cRound svg { width: 26px; height: 26px; }
   body:not(.immersive) .cCenter { gap: clamp(28px, 11vw, 56px); }
 }
+/* Dizide "Sonraki bölüm" düğmesi de var: dik telefonda ses düğmesinin yerini alır (ses tuşları var). */
+@media (max-width: 480px) and (pointer: coarse) {
+  html:not(.tv) .videoWrap.hasNext #cMute { display: none; }
+}
+/* Dar bilgisayar penceresinde bir düğme fazlası tam ekranı dışarı itiyordu: ±10 ok tuşlarında zaten var. */
+@media (max-width: 1000px) and (pointer: fine) {
+  html:not(.tv) .videoWrap.hasNext :is(#cBack2, #cFwd2) { display: none; }
+}
 /* Çok dar telefonlarda düğmeler yine taşmasın. */
 @media (max-width: 360px) {
   html:not(.tv) body:not(.immersive) .cBtn { width: 40px; height: 40px; }
