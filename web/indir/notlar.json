@@ -1,4 +1,5 @@
-{"items":[{"t":"İzlemeye devam et doğrudan son kaynaktan açılsın","d":"2026-12-26","android":null,"windows":null,"pr":148},
+{"items":[{"t":"Torrentte sıradaki bölüme geçiş: paket tanıma, jenerik ve hazırlık","d":"2026-12-26","android":null,"windows":null,"pr":149},
+{"t":"İzlemeye devam et doğrudan son kaynaktan açılsın","d":"2026-12-26","android":null,"windows":null,"pr":148},
 {"t":"Oynatıcıya \"Sonraki bölüm\" düğmesi","d":"2026-12-26","android":null,"windows":null,"pr":147},
 {"t":"Sıradaki bölüme geçince eski bölüm başa sarmasın, bekleme ekranı çıksın","d":"2026-12-26","android":null,"windows":null,"pr":146},
 {"t":"Jenerik başlayınca hazır olan sıradaki bölüme kendiliğinden geçiyor","d":"2026-12-26","android":null,"windows":null,"pr":145},
