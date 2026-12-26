@@ -91,6 +91,7 @@
     if (!supported) return;
     const noPicture = e.type === "loadedmetadata" && !video.videoWidth && !video.videoHeight;
     if (e.type !== "error" && !noPicture) return;
+    if (e.type === "error" && typeof tCorsDene === "function" && tCorsDene()) return; // torrent.js yeniden dener
     const s = sourceOf();
     if (!s) return;
     // Yalnızca ses dosyaları (mp3, m4a ...) için deneme.

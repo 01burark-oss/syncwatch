@@ -185,7 +185,8 @@ function jenSayac() {
   return {
     sifir() { s = null; },
     // t: konum (sn), a ve b: ~0,4 sn arayla iki kare, yardim: konuşma bitmiş ya da bölüm adı öyle diyor
-    ekle(t, a, b, yardim) {
+    // kisa: dizi bölümünde konuşma da bitmiş; bölüm jeneriği ~30 sn sürer, 25 sn beklemek geç kalırdı
+    ekle(t, a, b, yardim, kisa) {
       if (s && (t < s.son || t - s.son > 8)) s = null;
       if (a.tur === "siyah" || b.tur === "siyah") {
         // Kartlar arası karartma sayılır, uzun siyah ekran sayılmaz.
@@ -204,6 +205,7 @@ function jenSayac() {
       if (s.kayan >= 4 && s.kayan >= s.n * 0.6 && sn >= (yardim ? 7 : 14)) return s.bas;
       // Duran kartlar: aralarda tek tük geçiş karesi olur; sürekli kıpırdayan şey yazı değildir.
       if (s.garip <= s.n * 0.35 && s.kart >= (yardim ? 6 : 8) && sn >= (yardim ? 25 : 45)) return s.bas;
+      if (kisa && s.garip <= s.n * 0.2 && s.kart >= 4 && sn >= 12) return s.bas;
       return null;
     },
   };
@@ -216,10 +218,17 @@ let jenBusy = false;
 
 const jenAnahtar = () => (myFile ? myFile.name + "|" + (myFile.size || 0) : "");
 
+// Bölüm işaretlerinin okunacağı yer: cihazdaki dosya ya da inmekte olan torrent.
+function jenKaynak() {
+  if (myFileObj) return myFileObj;
+  const st = typeof tStream !== "undefined" ? tStream : null;
+  return st && st.opened && st.size > 0 && video.currentSrc ? { url: video.currentSrc, size: st.size } : null;
+}
+
 async function jenBolumOku(j, f) {
   try {
     const info = await mkvProbe(f);
-    const list = info ? (info.chapPos ? await mkvChapters(f, info) : []) : /\.(mp4|m4v|mov)$/i.test(f.name) ? await jenMp4Bolum(f) : [];
+    const list = info ? (info.chapPos ? await mkvChapters(f, info) : []) : f instanceof Blob && /\.(mp4|m4v|mov)$/i.test(f.name) ? await jenMp4Bolum(f) : [];
     if (jen === j) j.bolum = jenBolum(list, video.duration);
   } catch (err) { if (typeof diag === "function") diag("jenerik: bölümler okunamadı " + (err && err.message)); }
 }
@@ -250,7 +259,8 @@ async function jenBakGoruntu(j) {
       b = jenCek();
     }
     const yardim = (sub.son !== null && t >= sub.son) || !!(j.bolum && t >= j.bolum.ipucu);
-    const bas = j.sayac.ekle(t, a, b, yardim);
+    const kisa = sub.son !== null && t >= sub.son && typeof nowTm !== "undefined" && !!nowTm && nowTm.type === "tv";
+    const bas = j.sayac.ekle(t, a, b, yardim, kisa);
     if (bas !== null) jenBul(j, bas, "görüntü" + (yardim ? "+altyazı" : ""));
   } catch (err) {
     j.kapali = true; // başka siteden gelen akış: kareler okunamıyor
@@ -273,7 +283,7 @@ function jenBasi() {
   const j = jen;
   if (j.bas !== null) return j.bas;
   if (t < dur * 0.7) return null;
-  if (!j.okundu) { j.okundu = true; if (myFileObj) void jenBolumOku(j, myFileObj); }
+  if (!j.okundu) { j.okundu = true; const f = jenKaynak(); if (f) void jenBolumOku(j, f); }
   const ed = typeof introEd === "function" ? introEd() : null;
   if (j.bolum && j.bolum.kesin) jenBul(j, j.bolum.kesin, "bölüm işareti");
   else if (ed && ed.start >= dur * 0.6) jenBul(j, ed.start, "AniSkip");

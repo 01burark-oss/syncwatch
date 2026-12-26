@@ -177,6 +177,10 @@ function closeStreamView() {
   checkFiles();
 }
 
+let tCorsYok = false;   // akış CORS ile açılamadı: bu oturumda CORS'suz açılır
+let tCorsTamam = false; // bir kez açıldı, sonraki hatalar CORS'tan değildir
+// yedek.js sorar: bu hata önce CORS'suz yeniden denenecek mi (yedek oynatıcı beklesin)?
+const tCorsDene = () => !!tStream && !tStream.opened && !tCorsYok && !tCorsTamam;
 // İnmekte olan dosyayı oynatıcıda aç. Açılamazsa eski yola (bitince aç) dönülür.
 function openStream(job) {
   const info = job.st.file;
@@ -233,6 +237,7 @@ function openStream(job) {
       return;
     }
     s.opened = true;
+    if (!tCorsYok) tCorsTamam = true;
     if (!video.videoWidth && !video.videoHeight) { giveUp("görüntü yok"); return; }
     fileLoaded = true;
     // Boyut 0 gider: bu cihaz dosyayı başkasına gönderemez (henüz tam değil).
@@ -265,12 +270,22 @@ function openStream(job) {
     diag(`torrent akış açıldı ${video.videoWidth}x${video.videoHeight} ${Math.round(video.duration)}sn`);
     renderTorrent();
   };
+  // Kareler okunabilsin (jenerik.js): akış CORS ile açılır. Uygulama izin vermezse
+  // eskisi gibi açılır. Ayar yalnız bu yükleme içindir, sonraki linklere bulaşmaz.
+  const ac = () => {
+    if (!tCorsYok) {
+      video.crossOrigin = "anonymous";
+      video.addEventListener("loadstart", () => video.removeAttribute("crossorigin"), { once: true });
+    }
+    video.src = src();
+  };
   s.onError = () => {
     if (tStream !== s || !streamStillOurs()) return;
     const e = video.error;
+    if (tCorsDene()) { tCorsYok = true; diag(`torrent akış: CORS olmadan (${e && e.code})`); ac(); return; }
     // Açılmadan hata: bu dosya inerken oynatılamıyor (ya da adres engelli).
     if (!s.opened) {
-      if (++s.retries <= 2) { s.retryTimer = setTimeout(() => { if (tStream === s) video.src = src(); }, 1500); return; }
+      if (++s.retries <= 2) { s.retryTimer = setTimeout(() => { if (tStream === s) ac(); }, 1500); return; }
       giveUp(`hata ${e && e.code} ${e && e.message}`);
       return;
     }
@@ -284,7 +299,7 @@ function openStream(job) {
     clearTimeout(s.retryTimer);
     s.retryTimer = setTimeout(() => {
       if (tStream !== s) return;
-      video.src = src();
+      ac();
       // Oda oynuyorsa senkron döngüsü yeniden başlatır.
     }, Math.min(8000, 1000 * s.retries));
   };
@@ -293,7 +308,7 @@ function openStream(job) {
   s.offMeta = () => video.removeEventListener("loadedmetadata", onMeta);
   // Üst bilgi (ör. sonda duran MP4 dizini) inene kadar bekleyebilir; çok uzarsa vazgeç.
   s.openTimer = setTimeout(() => giveUp("zaman aşımı"), 120000);
-  video.src = src();
+  ac();
 }
 
 // Kullanıcı başka bir dosya ya da link açtıysa akış artık bizim değil.
