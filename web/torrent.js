@@ -519,6 +519,7 @@ function sendProgress(pct, phase) {
 // Önceki sorgu yanıtlanmadan yenisi gitmez: zayıf cihazda (TV) uygulama
 // meşgulken saniyede bir gelen sorgular üst üste binip yükü artırıyordu.
 let tPolling = false;
+let tBaslik = null; // { url, ad }: torrentin kendi adı; iş bitince de bilinsin (devam.js)
 async function pollTorrent() {
   const job = tJob;
   if (!job || job.copying || tPolling) return;
@@ -528,6 +529,7 @@ async function pollTorrent() {
   if (tJob !== job || job.copying) return;
   job.st = st;
   job.phase = st.phase;
+  if (st.title) tBaslik = { url: job.url, ad: st.title };
   if (st.phase === "idle") { stopJob(); return; }
   tMeasure(job, st);
   // Sıradaki bölüm isteniyordu ama uygulama başka dosyayı seçti (torrentte tek
